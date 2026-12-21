@@ -22,6 +22,7 @@ LABEL org.opencontainers.image.title="TellZM web" \
 COPY --from=build /app/apps/web/.next/standalone /app
 COPY --from=build /app/apps/web/.next/static /app/apps/web/.next/static
 COPY --from=build /app/apps/web/public /app/apps/web/public
+COPY --from=build /app/LICENSE /app/THIRD_PARTY_LICENSES.md /app/
 # Docker sets HOSTNAME to the name of the container, and the server would listen only there.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 TELLZM_VERSION=$TELLZM_VERSION HOSTNAME=0.0.0.0 PORT=3000
 # Next keeps its image cache here.

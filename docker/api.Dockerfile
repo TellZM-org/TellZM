@@ -31,6 +31,7 @@ LABEL org.opencontainers.image.title="TellZM API" \
       org.opencontainers.image.source="https://github.com/TellZM-org/tellzm" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /out /app
+COPY --from=build /app/LICENSE /app/THIRD_PARTY_LICENSES.md /app/
 RUN printf '#!/bin/sh\nexec node /app/apps/api/dist/cli/tellzm.js "$@"\n' > /usr/local/bin/tellzm \
  && chmod 755 /usr/local/bin/tellzm \
  && mkdir -p /data/uploads /data/thumbnails && chown -R node:node /data

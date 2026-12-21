@@ -235,6 +235,8 @@ Releases have no fixed dates: one comes when it is ready and has run on tellzm.c
 
 TypeScript throughout: Next.js and React for the web, Fastify for the API, PostgreSQL and Redis for data, Yjs for writing together, and Docker Compose with Caddy to run it.
 
+Whiteboards are drawn with Excalidraw. Diagrams are edited with draw.io, which the installation downloads from its makers. TellZM is not made or endorsed by either of them. draw.io is a registered trademark of draw.io Ltd.
+
 ## Licence
 
 [AGPL-3.0](LICENSE). You may use, change and sell TellZM. If you offer a changed version to others over a network, give them its source. The name and the logo have [their own rules](TRADEMARK.md). Components of others and their licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

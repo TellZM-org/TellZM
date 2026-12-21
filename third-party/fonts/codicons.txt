@@ -1,0 +1,3 @@
+Codicons, the icons of Visual Studio Code, by Microsoft Corporation (https://github.com/microsoft/vscode-codicons).
+Licensed under Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/legalcode
+Not changed.
