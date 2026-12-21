@@ -1,0 +1,316 @@
+import type { Prisma, PrismaClient, Task } from "@prisma/client";
+import type { MoveTaskInput, UpdateTaskInput } from "@axon/shared-types";
+import { insertTaskRow, moveTask, updateTask } from "../../../services/task.service.js";
+import { publishTaskChange } from "../../../services/task-events.js";
+import { reportError } from "../../instrument.js";
+import { verifyProjectMembership } from "../../../services/task-access.js";
+import { getAccessibleProjectIds } from "../../../services/permission-check.js";
+import { decideScopedAccess, getCapabilityScope } from "../../../services/permission-resolver.service.js";
+import { listProjectStatuses } from "../../../services/project.service.js";
+import { computeAppendSortOrder } from "../../sort-order.js";
+import { isActiveWorkspaceMember } from "../../workspace-guard.js";
+import type { AssigneeTarget } from "./config-schemas.js";
+import type { ApprovedAuthority } from "../../../services/workflow/approved-authority.js";
+import type { ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
+
+// Shared by the task action modules (spec 080, T039, R6). The owner's authority is checked in
+// two places. `authority` runs before the step with no item in sight, so it checks that the owner
+// holds the capability at some scope. `run` and `plan` then check the scope against the item task,
+// through the same rule the other task writes use (decideScopedAccess, with the task's creator as
+// its owner).
+
+export const CANNOT_EDIT = "The workflow's owner cannot change tasks";
+export const CANNOT_CREATE = "The workflow's owner cannot create tasks";
+export const CANNOT_CHANGE_THIS_TASK = "The workflow's owner cannot change this task";
+export const CANNOT_CREATE_HERE = "The workflow's owner cannot create tasks in this project";
+export const CANNOT_MOVE_TO_PROJECT = "The workflow's owner cannot move tasks to that project";
+export const NO_TASK = "This step acts on a task, and the trigger has none";
+export const NOT_FOUND_REASON = "The task no longer exists";
+export const CHECKLIST_REASON = "Required checklist items are not done";
+export const SETTINGS_REASON = "This step's settings are not valid";
+
+/** A step outcome that did not go through: the plain reason, and the details the run history keeps. */
+export function failed(plainReason: string, details?: Record<string, unknown>): StepOutcome {
+  return details === undefined ? { status: "failed", plainReason } : { status: "failed", plainReason, details };
+}
+
+/** A check that either gives its value, or the failed outcome to return. */
+export type Prepared<T> = { ok: true; value: T } | { ok: false; outcome: StepOutcome };
+
+/** The owner holds the capability at some scope. The scope against one task is checked when the step runs. */
+export async function ownerHolds(owner: OwnerContext, capability: string, reason: string): Promise<Authority> {
+  const scope = await getCapabilityScope(owner.prisma, owner.ownerId, owner.workspaceId, capability);
+  return scope === "none" ? { allowed: false, reason, requirement: capability, kind: "capability" } : { allowed: true };
+}
+
+/** Whether the owner may see the project (VIEW), which every project-scoped task action needs. */
+export async function ownerSeesProject(owner: OwnerContext, projectId: string): Promise<boolean> {
+  const visible = await getAccessibleProjectIds(owner.prisma, owner.ownerId, owner.workspaceId);
+  return visible.includes(projectId);
+}
+
+/**
+ * Whether the owner may create a task in the project, checked when the step runs (not only at
+ * authority): the owner sees the project, and holds create_tasks at a scope that covers a task the
+ * owner creates. The scope is the project's, not the creator of any other task (point 5).
+ */
+export async function ownerCanCreateInProject(
+  owner: OwnerContext,
+  projectId: string,
+  approved?: ApprovedAuthority,
+): Promise<boolean> {
+  if (!(await ownerSeesProject(owner, projectId))) return false;
+  // Under approved authority (T088) the owner's create_tasks scope is not checked: an admin approved the step.
+  // Seeing the project (membership) is still checked above.
+  if (approved !== undefined) return true;
+  const decision = await decideScopedAccess(owner.prisma, owner.ownerId, owner.workspaceId, "create_tasks", [owner.ownerId]);
+  return decision === "allowed";
+}
+
+/**
+ * The item task, when the owner's scope for `capability` covers it. Under approved authority (T088) the
+ * scope is not checked, because an admin approved the step; the task itself is still the event's item.
+ */
+export async function itemTaskFor(
+  ctx: ActionRunContext,
+  capability: string,
+  reason: string = CANNOT_CHANGE_THIS_TASK,
+): Promise<Prepared<Task>> {
+  const task = ctx.context.task;
+  if (task === undefined) return { ok: false, outcome: failed(NO_TASK) };
+  if (ctx.approvedAuthority !== undefined) return { ok: true, value: task };
+  const decision = await decideScopedAccess(ctx.prisma, ctx.ownerId, ctx.workspaceId, capability, [task.creatorId]);
+  if (decision !== "allowed") return { ok: false, outcome: failed(reason) };
+  return { ok: true, value: task };
+}
+
+/**
+ * A service's refusal, as a plain reason. The codes are the ones task.service.ts returns. A refusal
+ * with no code (the service's result has the field optional) is a refusal, not a missing task: the
+ * item task itself is checked before the service is called (itemTaskFor), so NOT_FOUND only comes
+ * from the service's own lookup.
+ */
+export function serviceFailure(error: string | undefined): StepOutcome {
+  switch (error) {
+    case "CHECKLIST_BLOCKED":
+      return failed(CHECKLIST_REASON);
+    case "FORBIDDEN":
+      return failed(CANNOT_CHANGE_THIS_TASK);
+    case "NOT_FOUND":
+      return failed(NOT_FOUND_REASON);
+    default:
+      return failed("The change was refused");
+  }
+}
+
+/**
+ * A plain text as the rich-text document a task description is stored as (the shape the editor
+ * reads, as the other workflow-made documents are). Empty text has no description.
+ */
+export function richTextOf(text: string | undefined): Prisma.InputJsonObject | undefined {
+  if (text === undefined || text.trim() === "") return undefined;
+  return { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] };
+}
+
+/** The status is one of the project's statuses (the standard five, and those its tasks use). */
+export async function statusProblem(prisma: PrismaClient, projectId: string, status: string): Promise<string | null> {
+  const known = await listProjectStatuses(prisma, projectId);
+  return known.some((option) => option.value === status) ? null : `${status} is not a status of this project`;
+}
+
+async function displayName(prisma: PrismaClient, userId: string): Promise<string> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+  const name = user?.name?.trim();
+  return name ? name : "That person";
+}
+
+/**
+ * The user an assignment names, or null for "unassigned". A person who is not an active member of
+ * the workspace is refused with their name. `creator` is the item task's creator.
+ */
+export async function resolveAssignee(
+  ctx: ActionRunContext,
+  target: AssigneeTarget,
+  task: Task | undefined,
+): Promise<Prepared<string | null>> {
+  let userId: string;
+  switch (target.kind) {
+    case "unassigned":
+      return { ok: true, value: null };
+    case "user":
+      userId = target.userId;
+      break;
+    case "creator": {
+      const creator = task?.creatorId;
+      if (!creator) return { ok: false, outcome: failed("The task has no creator") };
+      userId = creator;
+      break;
+    }
+    case "triggering_person": {
+      const actor = ctx.context.actorId;
+      if (!actor) return { ok: false, outcome: failed("No one made the change that started this run") };
+      userId = actor;
+      break;
+    }
+  }
+  if (!(await isActiveWorkspaceMember(ctx.prisma, ctx.workspaceId, userId))) {
+    const name = await displayName(ctx.prisma, userId);
+    return { ok: false, outcome: failed(`${name} is not a member of this workspace`) };
+  }
+  return { ok: true, value: userId };
+}
+
+/** The sort order that puts a task last in a project's section (or unsectioned), as createTask does. */
+export async function appendSortOrder(
+  prisma: PrismaClient,
+  where: { projectId: string; sectionId: string | null },
+): Promise<number> {
+  const max = await prisma.task.aggregate({ where, _max: { sortOrder: true } });
+  return computeAppendSortOrder(max._max.sortOrder);
+}
+
+/** Outcome of a dry run: the same checks, nothing written. */
+export function dryRunOutcome(details: Record<string, unknown>): StepOutcome {
+  return { status: "succeeded", details: { dryRun: true, ...details } };
+}
+
+/** A field change to the item task. `prepare` checks the change against the task and says what to write. */
+export type TaskUpdate = { data: UpdateTaskInput; details: Record<string, unknown> };
+
+/** Runs (or dry-runs) one field change to the item task through `updateTask`, as the owner. */
+export async function applyTaskUpdate(
+  ctx: ActionRunContext,
+  dry: boolean,
+  prepare: (task: Task) => Promise<Prepared<TaskUpdate>>,
+): Promise<StepOutcome> {
+  const found = await itemTaskFor(ctx, "edit_tasks");
+  if (!found.ok) return found.outcome;
+  const update = await prepare(found.value);
+  if (!update.ok) return update.outcome;
+  const taskId = found.value.id;
+  if (dry) return dryRunOutcome({ taskId, ...update.value.details });
+  const result = await updateTask(ctx.prisma, taskId, ctx.ownerId, update.value.data, { source: ctx.source });
+  if ("error" in result) return serviceFailure(result.error);
+  return { status: "succeeded", details: { taskId, ...update.value.details }, chainStopped: result.publish.chainStopped };
+}
+
+/** A move of the item task through `moveTask`, as the owner. */
+export async function applyTaskMove(
+  ctx: ActionRunContext,
+  dry: boolean,
+  prepare: (task: Task) => Promise<Prepared<{ data: MoveTaskInput; details: Record<string, unknown> }>>,
+): Promise<StepOutcome> {
+  const found = await itemTaskFor(ctx, "edit_tasks");
+  if (!found.ok) return found.outcome;
+  const move = await prepare(found.value);
+  if (!move.ok) return move.outcome;
+  const taskId = found.value.id;
+  if (dry) return dryRunOutcome({ taskId, ...move.value.details });
+  const result = await moveTask(ctx.prisma, taskId, ctx.ownerId, move.value.data, { source: ctx.source });
+  if ("error" in result) return serviceFailure(result.error);
+  return { status: "succeeded", details: { taskId, ...move.value.details }, chainStopped: result.publish.chainStopped };
+}
+
+/**
+ * Creates a task through `createTask`, once per run step (spec 080, R8). A step that already
+ * created its task (the run resumed after a lost job) returns that task and creates nothing.
+ * The id is kept in WorkflowStepEffect, keyed by (runId, stepId).
+ */
+/** What a workflow creates a task with (the catalogue's fields, already checked by the module). */
+export type NewTaskInput = {
+  projectId: string;
+  sectionId?: string;
+  parentTaskId?: string;
+  title: string;
+  status: string;
+  priority?: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+  assigneeId?: string;
+  dueDate?: string;
+  /** A rich-text document, from richTextOf. */
+  description?: Prisma.InputJsonObject;
+};
+
+export async function createOnce(
+  ctx: ActionRunContext,
+  dry: boolean,
+  input: NewTaskInput,
+  details: Record<string, unknown>,
+): Promise<StepOutcome> {
+  const key = { runId_stepId: { runId: ctx.source.runId, stepId: ctx.stepId } };
+  const prior = await ctx.prisma.workflowStepEffect.findUnique({ where: key });
+  if (prior !== null) {
+    return { status: "succeeded", details: { taskId: prior.itemId, reused: true }, outputs: { taskId: prior.itemId } };
+  }
+
+  // The same checks createTask makes: a member of the project, not a guest. A dry run makes them too
+  // (R16), so a refusal in the test is the refusal the run would give; only the write is left out.
+  // (createTask itself is unchanged; this is its write-side core, run inside the step's transaction.)
+  const membership = await verifyProjectMembership(ctx.prisma, input.projectId, ctx.ownerId);
+  if (membership === null || membership.member.role === "GUEST") return failed(CANNOT_CREATE_HERE);
+  if (dry) return dryRunOutcome(details);
+
+  const sortOrder = await appendSortOrder(ctx.prisma, {
+    projectId: input.projectId,
+    sectionId: input.sectionId ?? null,
+  });
+
+  // The row, its activity entry and the step's effect commit together, or none of them does, so a
+  // retry after a lost job finds either all three or none. The change is published after the commit.
+  const written = await ctx.prisma.$transaction(async (tx) => {
+    const already = await tx.workflowStepEffect.findUnique({ where: key });
+    if (already !== null) return { taskId: already.itemId, change: null };
+    const change = await insertTaskRow(
+      tx,
+      {
+        projectId: input.projectId,
+        workspaceId: membership.project.workspaceId,
+        sectionId: input.sectionId ?? null,
+        parentTaskId: input.parentTaskId ?? null,
+        title: input.title,
+        description: input.description,
+        status: input.status,
+        priority: input.priority ?? "MEDIUM",
+        assigneeId: input.assigneeId ?? null,
+        creatorId: ctx.ownerId,
+        dueDate: input.dueDate ? new Date(input.dueDate) : null,
+        sortOrder,
+      },
+      ctx.ownerId,
+    );
+    await tx.activityLog.create({
+      data: {
+        taskId: change.task.id,
+        actorId: ctx.ownerId,
+        type: "created",
+        after: { title: change.task.title, status: change.task.status, priority: change.task.priority },
+        workflowId: ctx.source.workflowId,
+      },
+    });
+    await tx.workflowStepEffect.create({
+      data: { runId: ctx.source.runId, stepId: ctx.stepId, itemKind: "task", itemId: change.task.id },
+    });
+    return { taskId: change.task.id, change };
+  });
+
+  if (written.change === null) {
+    return { status: "succeeded", details: { taskId: written.taskId, reused: true }, outputs: { taskId: written.taskId } };
+  }
+  // The task is committed. A failure to publish its change is reported and does not fail the step: a temporary
+  // error here would retry the job and the retry would find the task already made (SC-008).
+  let chainStopped: StepOutcome["chainStopped"];
+  try {
+    const published = await publishTaskChange(ctx.prisma, written.change, ctx.source.origin ? { origin: ctx.source.origin } : {});
+    chainStopped = published.chainStopped;
+  } catch (err) {
+    reportError(err, {
+      tags: { area: "workflow-effects", reason: "publish-after-create" },
+      extra: { taskId: written.taskId, runId: ctx.source.runId, stepId: ctx.stepId },
+    });
+  }
+  return {
+    status: "succeeded",
+    details: { taskId: written.taskId },
+    outputs: { taskId: written.taskId },
+    ...(chainStopped === undefined ? {} : { chainStopped }),
+  };
+}

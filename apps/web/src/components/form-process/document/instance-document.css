@@ -1,0 +1,515 @@
+/*
+ * instance-document.css — canonical A4 document layout.
+ *
+ * Two modes:
+ *   - Screen: paper-look card on a grey backdrop, scrollable
+ *   - Print: real A4, page-break rules, no toolbar/tab affordances
+ *
+ * The print path is the user-facing PDF stopgap until Phase B's Playwright
+ * pipeline lands. Phase B will reuse this exact stylesheet via Playwright's
+ * page.addStyleTag, so the screen and print outputs must stay visually aligned.
+ */
+
+/* ─── A4 size & paper backdrop (screen) ─────────────────── */
+
+.instance-document {
+  /* A4 = 210mm × 297mm. The 18mm side / 20mm top-bottom margins mirror the
+     @page rules in print mode so screen previews are 1:1 with output. */
+  width: 210mm;
+  min-height: 297mm;
+  margin: 24px auto;
+  padding: 20mm 18mm;
+  background: #ffffff;
+  color: #111111;
+  font-family: var(--font-body, "Inter", -apple-system, "Segoe UI", sans-serif);
+  font-size: 11pt;
+  line-height: 1.5;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.18);
+  border-radius: 4px;
+  /* Critical: anchor any absolutely-positioned children (e.g., page header)
+     to the document, not the page viewport. */
+  position: relative;
+}
+
+.doc-screen-backdrop {
+  background: #f6f6f6;
+  min-height: 100%;
+  padding-bottom: 80px;
+}
+
+/* ─── Running header (print only) ───────────────────────── */
+
+.doc-page-header {
+  display: none; /* Hidden on screen — only visible when printing */
+}
+
+/* ─── Title block ───────────────────────────────────────── */
+
+.doc-title-block {
+  border-bottom: 2px solid #1a1a1a;
+  padding-bottom: 12mm;
+  margin-bottom: 10mm;
+}
+
+.doc-title-block h1 {
+  font-size: 24pt;
+  font-weight: 700;
+  margin: 0 0 4mm 0;
+  line-height: 1.15;
+  color: #0f0f0f;
+  letter-spacing: -0.01em;
+}
+
+.doc-title-block h2 {
+  font-size: 16pt;
+  font-weight: 400;
+  margin: 0 0 6mm 0;
+  color: #444444;
+  line-height: 1.25;
+}
+
+.doc-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 4mm;
+  font-size: 10pt;
+  align-items: center;
+}
+
+.doc-meta-row-soft {
+  color: #555555;
+  font-size: 9.5pt;
+}
+
+.doc-instance-id {
+  font-family: var(--font-mono, "Geist Mono", "SF Mono", monospace);
+  font-size: 9pt;
+  color: #666666;
+  background: #f3f3f3;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+
+/* ─── Status badges ─────────────────────────────────────── */
+
+.doc-status {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 9pt;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #eeeeee;
+  color: #555555;
+  border: 1px solid #dddddd;
+}
+
+.doc-status-COMPLETED {
+  background: #d4f4dd;
+  color: #196b32;
+  border-color: #a5e0b6;
+}
+
+.doc-status-ACTIVE {
+  background: #e0eaff;
+  color: #1d4ec0;
+  border-color: #b0c5f5;
+}
+
+.doc-status-CANCELLED {
+  background: #ececec;
+  color: #555555;
+  border-color: #cccccc;
+}
+
+.doc-status-SLA_BREACHED {
+  background: #fde0e0;
+  color: #b62121;
+  border-color: #f5b3b3;
+}
+
+.doc-status-BLOCKED_NO_TRANSITION,
+.doc-status-BLOCKED_UNRESOLVED_OWNER {
+  background: #fff1d4;
+  color: #8a5500;
+  border-color: #f0d9a5;
+}
+
+/* ─── Master record summary ─────────────────────────────── */
+
+.doc-master-summary {
+  margin-bottom: 10mm;
+  padding: 6mm 0 8mm;
+  border-bottom: 1px solid #dddddd;
+}
+
+.doc-master-summary h3,
+.doc-stage-section h3,
+.doc-comments h3 {
+  font-size: 14pt;
+  font-weight: 700;
+  color: #7c6ff7;
+  margin: 0 0 5mm 0;
+  letter-spacing: -0.005em;
+}
+
+/* ─── KV grid (master + per-stage) ──────────────────────── */
+
+.doc-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4mm 8mm;
+  margin: 0;
+}
+
+.doc-kv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  break-inside: avoid;
+}
+
+.doc-kv-row dt {
+  font-size: 9pt;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #888888;
+}
+
+.doc-kv-row dd {
+  font-size: 11pt;
+  color: #111111;
+  margin: 0;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.doc-kv-row-wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 600px) {
+  .doc-kv-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.doc-value-empty {
+  color: #aaaaaa;
+}
+
+.doc-value-link {
+  color: #1d4ec0;
+  text-decoration: underline;
+}
+
+.doc-value-relation {
+  color: #b62121;
+  font-style: italic;
+  font-family: var(--font-mono, "Geist Mono", monospace);
+  font-size: 9.5pt;
+}
+
+.doc-longtext {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.doc-rich {
+  display: block;
+}
+
+.doc-rich p {
+  margin: 0 0 4px 0;
+}
+
+.doc-checkbox {
+  font-weight: 600;
+  font-size: 12pt;
+}
+
+/* ─── Stage sections ────────────────────────────────────── */
+
+.doc-stage-section {
+  margin-bottom: 10mm;
+  padding: 6mm 0;
+  border-bottom: 1px solid #dddddd;
+  break-inside: auto; /* allow page break inside long sections */
+  scroll-margin-top: 80px;
+}
+
+.doc-stage-header {
+  margin-bottom: 5mm;
+}
+
+.doc-stage-header h3 {
+  margin: 0 0 2mm 0;
+  break-after: avoid;
+}
+
+.doc-stage-meta {
+  font-size: 9.5pt;
+  color: #666666;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.doc-rev-tag {
+  display: inline-block;
+  background: #fff1d4;
+  color: #8a5500;
+  border: 1px solid #f0d9a5;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 8.5pt;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.doc-stage-body {
+  padding: 0;
+}
+
+.doc-empty {
+  color: #999999;
+  font-size: 10pt;
+}
+
+/* ─── Table-group rendering ─────────────────────────────── */
+
+.doc-table-group {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 2mm;
+  font-size: 10pt;
+  border: 1px solid #dddddd;
+}
+
+.doc-table-group th,
+.doc-table-group td {
+  border: 1px solid #dddddd;
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.doc-table-group th {
+  background: #f3f3f3;
+  font-weight: 600;
+  font-size: 9pt;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #555555;
+}
+
+.doc-table-group tr {
+  break-inside: avoid; /* never split table rows across pages */
+  page-break-inside: avoid;
+}
+
+.doc-file-list {
+  margin: 0;
+  padding: 0 0 0 18px;
+  list-style: disc;
+}
+
+/* ─── Skipped + comments ────────────────────────────────── */
+
+.doc-skipped-block {
+  margin-bottom: 8mm;
+}
+
+.doc-stage-skipped {
+  color: #888888;
+  font-size: 10pt;
+  margin: 0 0 3mm 0;
+}
+
+.doc-comments {
+  margin-bottom: 10mm;
+  padding-top: 6mm;
+  border-top: 1px solid #dddddd;
+}
+
+.doc-comments-empty {
+  color: #888888;
+  font-size: 10pt;
+}
+
+.doc-comment-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.doc-comment {
+  padding: 4mm 0;
+  border-bottom: 1px solid #f0f0f0;
+  break-inside: avoid;
+}
+
+.doc-comment:last-child {
+  border-bottom: none;
+}
+
+.doc-comment-meta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 9.5pt;
+  color: #666666;
+  margin-bottom: 2mm;
+}
+
+.doc-comment-meta strong {
+  color: #111111;
+  font-weight: 600;
+}
+
+.doc-comment-ref {
+  background: #eef0ff;
+  color: #4a3fb8;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 8.5pt;
+}
+
+.doc-comment-date {
+  margin-left: auto;
+  color: #999999;
+}
+
+.doc-comment-body {
+  font-size: 10.5pt;
+  color: #222222;
+  white-space: pre-wrap;
+}
+
+.doc-comment-body p {
+  margin: 0;
+}
+
+/* ─── Footer ────────────────────────────────────────────── */
+
+.doc-page-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6mm;
+  margin-top: 8mm;
+  border-top: 1px solid #dddddd;
+  font-size: 8.5pt;
+  color: #888888;
+}
+
+.doc-id-tag {
+  font-family: var(--font-mono, "Geist Mono", monospace);
+  font-size: 9pt;
+  color: #555555;
+  margin-left: 6px;
+}
+
+/* ─── Print mode ────────────────────────────────────────── */
+
+@media print {
+  /* The page itself: A4 with the same margins as the screen padding so the
+     content baseline matches between preview and print. */
+  @page {
+    size: A4;
+    margin: 20mm 18mm;
+    @bottom-right {
+      content: counter(page) " of " counter(pages);
+      font-family: "Inter", -apple-system, sans-serif;
+      font-size: 8pt;
+      color: #888888;
+    }
+  }
+
+  /* Reset the screen-only paper-card chrome — when printing, the document
+     IS the page; no need for shadows, rounded corners, or outer margins. */
+  body,
+  html {
+    background: white !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .instance-document {
+    width: 100%;
+    min-height: auto;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    border-radius: 0;
+  }
+
+  /* Hide all non-document chrome (toolbar, tab nav, sidebar). */
+  .doc-toolbar,
+  .doc-tab-nav,
+  nav,
+  aside,
+  header[data-app-header],
+  .app-sidebar {
+    display: none !important;
+  }
+
+  /* Force-show the running header (it stays hidden on screen). */
+  .doc-page-header {
+    display: flex !important;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 8.5pt;
+    color: #888888;
+    border-bottom: 1px solid #cccccc;
+    padding-bottom: 4mm;
+    margin-bottom: 8mm;
+  }
+
+  .doc-header-left {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .doc-header-left .doc-logo {
+    font-weight: 700;
+    color: #111111;
+  }
+
+  .doc-stage-section {
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+
+  /* Long stages can break, but never INSIDE a table row. */
+  .doc-table-group tr,
+  .doc-comment,
+  .doc-kv-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Avoid orphaned headings at the bottom of a page. */
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  /* Ensure background colours print (Chrome respects this hint). */
+  .doc-status,
+  .doc-rev-tag,
+  .doc-instance-id,
+  .doc-table-group th,
+  .doc-comment-ref {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

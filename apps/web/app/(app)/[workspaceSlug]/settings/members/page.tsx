@@ -1,0 +1,725 @@
+"use client";
+
+import { useState, useRef, useEffect } from "react";
+import { format } from "date-fns";
+import {
+  Users,
+  UserPlus,
+  Loader2,
+  MoreHorizontal,
+  Mail as MailIcon,
+  XCircle,
+  PauseCircle,
+  PlayCircle,
+  Trash2,
+  UserCog,
+  Crown,
+} from "lucide-react";
+import { EditMemberProfileDialog } from "../../../../../src/components/members/EditMemberProfileDialog";
+import { TransferOwnershipConfirmDialog } from "../../../../../src/components/members/TransferOwnershipConfirmDialog";
+import {
+  useWorkspaces,
+  useWorkspaceMembers,
+  useMe,
+  useTransferWorkspaceOwnership,
+} from "../../../../../src/hooks/useWorkspace";
+import { api, ApiError } from "../../../../../src/lib/api-client";
+import { useQueryClient } from "@tanstack/react-query";
+import RoleAssigner from "../../../../../src/components/roles/RoleAssigner";
+import { useCompany } from "../../../../../src/hooks/useCompanies";
+import {
+  SeatNotice,
+  SeatConfirm,
+  parseSeatChargeDetails,
+  seatLimitInviteTitle,
+} from "@edition/shell";
+import type { SeatChargeDetails } from "../../../../../src/edition-types/shell";
+import { SEAT_CHARGE_CONFIRMATION_REQUIRED } from "@axon/shared-types";
+import { InviteLinkShownOnce } from "@edition/company-auth";
+import { ServiceMissing } from "../../../../../src/components/optional-services/ServiceMissing";
+import { noEmailMessage, type InviteDelivery } from "../../../../../src/lib/invite-delivery-message";
+
+type MemberStatus = "pending" | "expired" | "active" | "deactivated";
+
+type Member = {
+  id: string;
+  userId: string;
+  role: string;
+  roleId: string | null;
+  status: MemberStatus;
+  isActive: boolean;
+  invitedAt: string | null;
+  inviteExpiresAt: string | null;
+  deactivatedAt: string | null;
+  joinedAt: string;
+  user: {
+    id: string;
+    name: string | null;
+    email: string;
+    phone?: string | null;
+    avatarUrl: string | null;
+  };
+};
+
+const STATUS_STYLES: Record<MemberStatus, string> = {
+  pending: "bg-warning/10 text-warning border border-warning/30",
+  expired: "bg-danger/10 text-danger border border-danger/30",
+  active: "bg-success/10 text-success border border-success/30",
+  deactivated:
+    "bg-[var(--color-text-muted)]/10 text-[var(--color-text-muted)] border border-[var(--color-border)]",
+};
+
+const STATUS_LABEL: Record<MemberStatus, string> = {
+  pending: "Pending",
+  expired: "Expired",
+  active: "Active",
+  deactivated: "Deactivated",
+};
+
+// Spec 078 T145: pending rows show when their invite stops working; expired
+// rows show when it stopped.
+function formatInviteExpiry(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  try {
+    return format(date, "d MMM yyyy");
+  } catch {
+    return null;
+  }
+}
+
+export default function MembersPage({
+  params,
+}: {
+  params: { workspaceSlug: string };
+}) {
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
+  const [inviting, setInviting] = useState(false);
+  const [inviteOverCap, setInviteOverCap] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteSuccessMessage, setInviteSuccessMessage] = useState<string | null>(null);
+  const [chargeConfirm, setChargeConfirm] = useState<SeatChargeDetails | null>(null);
+  const [inviteUrlOnce, setInviteUrlOnce] = useState<string | null>(null);
+  const [chargePending, setChargePending] = useState(false);
+  const [chargeError, setChargeError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  // T229: reactivating a member adds a billable seat; the API answers
+  // SEAT_CHARGE_CONFIRMATION_REQUIRED and this dialog confirms the cost.
+  const [reactivateCharge, setReactivateCharge] = useState<SeatChargeDetails | null>(null);
+  const [reactivateChargeMemberId, setReactivateChargeMemberId] = useState<string | null>(null);
+  const [reactivateChargePending, setReactivateChargePending] = useState(false);
+  const [reactivateChargeError, setReactivateChargeError] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [transferTarget, setTransferTarget] = useState<Member | null>(null);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  const { data: workspaces, isLoading: wsLoading } = useWorkspaces();
+  const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
+  const workspaceId = workspace?.id;
+  const { data: company } = useCompany(workspace?.companyId);
+  const { data: me } = useMe();
+
+  const { data: members, isLoading: membersLoading } =
+    useWorkspaceMembers(workspaceId);
+  const transferOwnership = useTransferWorkspaceOwnership(workspaceId);
+
+  const isLoading = wsLoading || membersLoading;
+
+  const refetch = () =>
+    queryClient.invalidateQueries({ queryKey: ["members", workspaceId] });
+
+  const handleAssignRole = async (memberId: string, roleId: string | null) => {
+    if (!workspaceId) return;
+    try {
+      await api.patch(`/workspaces/${workspaceId}/members/${memberId}/role`, {
+        roleId,
+      });
+      void refetch();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setActionError(err.message);
+      } else {
+        setActionError("Failed to assign role.");
+      }
+    }
+  };
+
+  // Click-outside handler for the action menu
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [openMenuId]);
+
+  const sendInvite = async (confirmSeatCharge?: boolean) => {
+    return api.post<InviteDelivery>(`/workspaces/${workspaceId}/invite`, {
+      email: inviteEmail.trim(),
+      role: inviteRole,
+      ...(confirmSeatCharge ? { confirmSeatCharge: true } : {}),
+    });
+  };
+
+  const handleInvite = async () => {
+    if (!workspaceId || !inviteEmail.trim()) return;
+    setInviting(true);
+    setInviteError(null);
+    setInviteSuccessMessage(null);
+    try {
+      const r = await sendInvite();
+      if (r.inviteUrl) setInviteUrlOnce(r.inviteUrl);
+      setInviteEmail("");
+      setInviteRole("MEMBER");
+      setInviteSuccessMessage(noEmailMessage(r) ?? "Member invited successfully.");
+      void refetch();
+    } catch (err) {
+      // Seat charge confirmation (feature 078): a subscriber company gets a
+      // 409 carrying the added cost; show it and resend on confirm.
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === SEAT_CHARGE_CONFIRMATION_REQUIRED
+      ) {
+        const charge = parseSeatChargeDetails(err.details);
+        if (charge) {
+          setChargeConfirm(charge);
+          return;
+        }
+        setInviteError(err.message);
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        setInviteError("This user is already a member of the workspace.");
+      } else if (err instanceof ApiError) {
+        setInviteError(err.message);
+      } else {
+        setInviteError("Failed to invite member.");
+      }
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const confirmSeatCharge = async () => {
+    if (!workspaceId || !chargeConfirm) return;
+    setChargePending(true);
+    setChargeError(null);
+    try {
+      const r = await sendInvite(true);
+      setChargeConfirm(null);
+      if (r.inviteUrl) setInviteUrlOnce(r.inviteUrl);
+      setInviteEmail("");
+      setInviteRole("MEMBER");
+      setInviteSuccessMessage(noEmailMessage(r) ?? "Member invited successfully.");
+      void refetch();
+    } catch (err) {
+      setChargeError(
+        err instanceof ApiError ? err.message : "Failed to invite member.",
+      );
+    } finally {
+      setChargePending(false);
+    }
+  };
+
+  const runAction = async (
+    memberId: string,
+    action: "resend" | "withdraw" | "deactivate" | "reactivate" | "delete",
+    confirmMessage?: string,
+  ) => {
+    if (!workspaceId) return;
+    if (confirmMessage && !confirm(confirmMessage)) {
+      setOpenMenuId(null);
+      return;
+    }
+    setPendingAction(`${memberId}:${action}`);
+    setActionError(null);
+    setOpenMenuId(null);
+    try {
+      const base = `/workspaces/${workspaceId}/members/${memberId}`;
+      switch (action) {
+        case "resend": {
+          const resent = await api.post<{ inviteUrl?: string }>(`${base}/resend-invite`);
+          if (resent.inviteUrl) setInviteUrlOnce(resent.inviteUrl);
+          break;
+        }
+        case "withdraw":
+          await api.delete(`${base}/invite`);
+          break;
+        case "deactivate":
+          await api.post(`${base}/deactivate`);
+          break;
+        case "reactivate":
+          await api.post(`${base}/reactivate`);
+          break;
+        case "delete":
+          await api.delete(base);
+          break;
+      }
+      void refetch();
+    } catch (err) {
+      // Seat charge confirmation (T229): reactivating into a subscribed
+      // company gets a 409 carrying the added cost; show it and re-send the
+      // reactivation with confirmSeatCharge on confirm.
+      if (
+        action === "reactivate" &&
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === SEAT_CHARGE_CONFIRMATION_REQUIRED
+      ) {
+        const charge = parseSeatChargeDetails(err.details);
+        if (charge) {
+          setReactivateCharge(charge);
+          setReactivateChargeMemberId(memberId);
+          setOpenMenuId(null);
+          return;
+        }
+      }
+      if (err instanceof ApiError) {
+        setActionError(
+          action === "resend" && err.code === "RATE_LIMIT_EXCEEDED"
+            ? "This invite has been resent three times today. Try again tomorrow."
+            : err.message,
+        );
+      } else {
+        setActionError("Something went wrong.");
+      }
+    } finally {
+      setPendingAction(null);
+    }
+  };
+
+  const confirmReactivate = async () => {
+    if (!workspaceId || !reactivateChargeMemberId) return;
+    setReactivateChargePending(true);
+    setReactivateChargeError(null);
+    try {
+      await api.post(`/workspaces/${workspaceId}/members/${reactivateChargeMemberId}/reactivate`, {
+        confirmSeatCharge: true,
+      });
+      setReactivateCharge(null);
+      setReactivateChargeMemberId(null);
+      void refetch();
+    } catch (err) {
+      setReactivateChargeError(
+        err instanceof ApiError ? err.message : "Failed to reactivate the member.",
+      );
+    } finally {
+      setReactivateChargePending(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <Loader2 className="h-6 w-6 animate-spin text-[var(--color-text-muted)]" />
+      </div>
+    );
+  }
+
+  if (!workspace) {
+    return (
+      <div className="max-w-2xl mx-auto py-8 px-4 text-center text-sm text-[var(--color-text-muted)]">
+        Workspace not found.
+      </div>
+    );
+  }
+
+  const memberList = (members ?? []) as Member[];
+
+  // The signed-in user's own active OWNER row is what makes the
+  // "Transfer ownership" action visible (spec 078 phase 8, R35) — the server
+  // refuses anyone else anyway.
+  const isCurrentUserOwner =
+    me !== undefined &&
+    memberList.some(
+      (m) => m.user.id === me.id && m.status === "active" && m.role === "OWNER",
+    );
+
+  const confirmTransfer = async () => {
+    if (!transferTarget) return;
+    setTransferError(null);
+    try {
+      await transferOwnership.mutateAsync(transferTarget.userId);
+      setTransferTarget(null);
+    } catch (err) {
+      setTransferError(
+        err instanceof ApiError ? err.message : "Failed to transfer ownership.",
+      );
+    }
+  };
+
+  return (
+    <div className="max-w-3xl mx-auto py-8 px-4">
+      <h1 className="text-xl font-semibold text-[var(--color-text)] mb-6 flex items-center gap-2">
+        <Users size={20} /> Members
+      </h1>
+
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 mb-6">
+        <h2 className="text-sm font-medium text-[var(--color-text)] mb-3">
+          Invite a member
+        </h2>
+        <div className="mb-3">
+          <ServiceMissing service="mail">
+            They will not receive an invitation email.
+          </ServiceMissing>
+        </div>
+        {inviteUrlOnce ? (
+          <div className="mb-3">
+            <InviteLinkShownOnce inviteUrl={inviteUrlOnce} onDismiss={() => setInviteUrlOnce(null)} />
+          </div>
+        ) : null}
+        <div className="flex flex-wrap gap-2 items-center">
+          <input
+            type="email"
+            value={inviteEmail}
+            onChange={(e) => {
+              setInviteEmail(e.target.value);
+              setInviteError(null);
+              setInviteSuccessMessage(null);
+            }}
+            placeholder="email@example.com"
+            aria-label="E-mail address to invite"
+            className="flex-1 min-w-[200px] px-3 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text)] text-sm focus:outline-none focus:border-[var(--color-accent)]"
+          />
+          <select
+            value={inviteRole}
+            onChange={(e) =>
+              setInviteRole(e.target.value as "MEMBER" | "ADMIN")
+            }
+            aria-label="Role for the invitation"
+            className="px-2 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text)] text-sm focus:outline-none focus:border-[var(--color-accent)]"
+          >
+            <option value="MEMBER">Member</option>
+            <option value="ADMIN">Admin</option>
+          </select>
+          <button
+            type="button"
+            disabled={inviting || !inviteEmail.trim() || inviteOverCap}
+            title={
+              inviteOverCap
+                ? seatLimitInviteTitle
+                : undefined
+            }
+            onClick={() => void handleInvite()}
+            className="flex items-center gap-1 px-4 py-2 rounded-md bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <UserPlus size={14} /> {inviting ? "Inviting..." : "Invite"}
+          </button>
+          {inviteEmail.trim().includes("@") && (
+            <SeatNotice
+              companyId={company?.id}
+              addEmails={[inviteEmail.trim()]}
+              workspaceId={workspaceId}
+              onOverCapChange={setInviteOverCap}
+            />
+          )}
+        </div>
+        {inviteError && (
+          <p className="mt-2 text-xs text-[var(--color-danger)]">
+            {inviteError}
+          </p>
+        )}
+        {inviteSuccessMessage && (
+          <p className="mt-2 text-xs text-[var(--color-success)]">
+            {inviteSuccessMessage}
+          </p>
+        )}
+      </div>
+
+      {actionError && (
+        <div className="mb-4 px-3 py-2 rounded-md border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/10 text-xs text-[var(--color-danger)]">
+          {actionError}
+        </div>
+      )}
+
+      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
+        <div className="px-4 py-3 border-b border-[var(--color-border)] flex items-center justify-between">
+          <p className="text-sm font-medium text-[var(--color-text)]">
+            {memberList.length}{" "}
+            {memberList.length === 1 ? "member" : "members"}
+          </p>
+        </div>
+
+        {memberList.length === 0 ? (
+          <div className="px-4 py-8 text-center text-sm text-[var(--color-text-muted)]">
+            No members yet
+          </div>
+        ) : (
+          memberList.map((m) => {
+            const isBusy = pendingAction?.startsWith(m.id) ?? false;
+            const menuOpen = openMenuId === m.id;
+            return (
+              <div
+                key={m.id}
+                className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border)] last:border-0"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {m.user.avatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={m.user.avatarUrl}
+                      alt=""
+                      className="h-8 w-8 rounded-full flex-shrink-0"
+                    />
+                  ) : (
+                    <div className="h-8 w-8 rounded-full bg-[var(--color-surface-2)] flex items-center justify-center text-xs font-medium text-[var(--color-text-muted)] flex-shrink-0">
+                      {(m.user.name ?? m.user.email).charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm text-[var(--color-text)] truncate">
+                      {m.user.name ?? m.user.email}
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)] truncate">
+                      {m.user.email}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 flex-shrink-0">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${STATUS_STYLES[m.status]}`}
+                    >
+                      {STATUS_LABEL[m.status]}
+                    </span>
+                    {/* An invite sent before invites had an expiry carries no date: show none. */}
+                    {(m.status === "pending" || m.status === "expired") &&
+                      formatInviteExpiry(m.inviteExpiresAt) && (
+                        <span className="text-[10px] text-[var(--color-text-muted)] whitespace-nowrap">
+                          {m.status === "pending" ? "expires" : "expired"}{" "}
+                          {formatInviteExpiry(m.inviteExpiresAt)}
+                        </span>
+                      )}
+                  </span>
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--color-surface-2)] text-[var(--color-text-muted)]">
+                    {m.role}
+                  </span>
+
+                  {workspaceId && (
+                    <RoleAssigner
+                      workspaceId={workspaceId}
+                      currentRoleId={m.roleId}
+                      ariaLabel={`Role of ${m.user.name ?? m.user.email}`}
+                      onAssign={(roleId) =>
+                        void handleAssignRole(m.id, roleId)
+                      }
+                    />
+                  )}
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenuId(menuOpen ? null : m.id)}
+                      disabled={isBusy}
+                      className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      aria-label={`Member actions for ${m.user.name ?? m.user.email}`}
+                    >
+                      {isBusy ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <MoreHorizontal size={14} />
+                      )}
+                    </button>
+
+                    {menuOpen && (
+                      <div
+                        ref={menuRef}
+                        className="absolute right-0 top-full mt-1 z-10 w-52 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg py-1"
+                      >
+                        {(m.status === "pending" || m.status === "expired") && (
+                          <>
+                            {m.status === "pending" && (
+                              <MenuItem
+                                icon={UserCog}
+                                label="Edit profile"
+                                onClick={() => {
+                                  setEditingMember(m);
+                                  setOpenMenuId(null);
+                                }}
+                              />
+                            )}
+                            <MenuItem
+                              icon={MailIcon}
+                              label="Resend invite"
+                              onClick={() => void runAction(m.id, "resend")}
+                            />
+                            <MenuItem
+                              icon={XCircle}
+                              label="Withdraw invite"
+                              variant="danger"
+                              onClick={() =>
+                                void runAction(
+                                  m.id,
+                                  "withdraw",
+                                  `Withdraw the invite for ${m.user.email}?`,
+                                )
+                              }
+                            />
+                          </>
+                        )}
+                        {m.status === "active" && (
+                          <>
+                            <MenuItem
+                              icon={UserCog}
+                              label="Edit profile"
+                              onClick={() => {
+                                setEditingMember(m);
+                                setOpenMenuId(null);
+                              }}
+                            />
+                            {isCurrentUserOwner && me && m.userId !== me.id && (
+                              <MenuItem
+                                icon={Crown}
+                                label="Transfer ownership"
+                                onClick={() => {
+                                  setTransferTarget(m);
+                                  setOpenMenuId(null);
+                                }}
+                              />
+                            )}
+                            <MenuItem
+                              icon={PauseCircle}
+                              label="Deactivate"
+                              onClick={() =>
+                                void runAction(
+                                  m.id,
+                                  "deactivate",
+                                  `Deactivate ${m.user.name ?? m.user.email}? They will lose access to the workspace immediately. You can reactivate them later.`,
+                                )
+                              }
+                            />
+                            <MenuItem
+                              icon={Trash2}
+                              label="Remove from workspace"
+                              variant="danger"
+                              onClick={() =>
+                                void runAction(
+                                  m.id,
+                                  "delete",
+                                  `Permanently remove ${m.user.name ?? m.user.email} from ${workspace.name}? This cannot be undone.`,
+                                )
+                              }
+                            />
+                          </>
+                        )}
+                        {m.status === "deactivated" && (
+                          <>
+                            <MenuItem
+                              icon={PlayCircle}
+                              label="Reactivate"
+                              onClick={() =>
+                                void runAction(m.id, "reactivate")
+                              }
+                            />
+                            <MenuItem
+                              icon={Trash2}
+                              label="Remove from workspace"
+                              variant="danger"
+                              onClick={() =>
+                                void runAction(
+                                  m.id,
+                                  "delete",
+                                  `Permanently remove ${m.user.name ?? m.user.email} from ${workspace.name}? This cannot be undone.`,
+                                )
+                              }
+                            />
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {editingMember && workspaceId && (
+        <EditMemberProfileDialog
+          workspaceId={workspaceId}
+          member={editingMember}
+          onClose={() => setEditingMember(null)}
+          onSaved={() => void refetch()}
+          onInviteUrl={(url) => setInviteUrlOnce(url)}
+        />
+      )}
+
+      <TransferOwnershipConfirmDialog
+        targetName={
+          transferTarget ? transferTarget.user.name ?? transferTarget.user.email : null
+        }
+        pending={transferOwnership.isPending}
+        error={transferError}
+        onConfirm={() => void confirmTransfer()}
+        onCancel={() => {
+          setTransferTarget(null);
+          setTransferError(null);
+        }}
+      />
+
+      <SeatConfirm
+        details={chargeConfirm}
+        pending={chargePending}
+        error={chargeError}
+        onConfirm={() => void confirmSeatCharge()}
+        onCancel={() => {
+          setChargeConfirm(null);
+          setChargeError(null);
+        }}
+      />
+
+      <SeatConfirm
+        details={reactivateCharge}
+        pending={reactivateChargePending}
+        error={reactivateChargeError}
+        confirmLabel="Confirm and reactivate"
+        pendingLabel="Reactivating…"
+        onConfirm={() => void confirmReactivate()}
+        onCancel={() => {
+          setReactivateCharge(null);
+          setReactivateChargeMemberId(null);
+          setReactivateChargeError(null);
+        }}
+      />
+    </div>
+  );
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  onClick,
+  variant,
+}: {
+  icon: typeof MailIcon;
+  label: string;
+  onClick: () => void;
+  variant?: "danger";
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
+        variant === "danger"
+          ? "text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+          : "text-[var(--color-text)] hover:bg-[var(--color-surface-2)]"
+      }`}
+    >
+      <Icon size={12} />
+      {label}
+    </button>
+  );
+}

@@ -1,0 +1,30 @@
+{
+  "name": "Brand Guidelines",
+  "nameAr": "دليل الهوية البصرية",
+  "description": "Brand identity guidelines covering voice, visuals, and usage rules",
+  "descriptionAr": "دليل الهوية البصرية يشمل الصوت والعناصر المرئية وقواعد الاستخدام",
+  "icon": "🎨",
+  "locale": "en",
+  "tags": ["brand", "identity", "guidelines"],
+  "category": "marketing",
+  "variables": [
+    { "key": "brand_name", "type": "text", "label": "Brand Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{brand_name}} Brand Guidelines" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Brand Story" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The origin, purpose, and personality of {{brand_name}}. What makes the brand authentic and memorable." } },
+    { "type": "heading", "content": { "text": "Voice & Tone" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How {{brand_name}} speaks: formal vs. casual, technical vs. simple, playful vs. serious. Include do's and don'ts with examples." } },
+    { "type": "heading", "content": { "text": "Logo Usage" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Primary logo, alternate marks, minimum size, clear space, and incorrect usage examples." } },
+    { "type": "heading", "content": { "text": "Color Palette" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Primary, secondary, and accent colors with hex, RGB, and CMYK values. Usage ratios and accessibility contrast requirements." } },
+    { "type": "heading", "content": { "text": "Typography" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Primary and secondary typefaces, size hierarchy, weight usage, and web font specifications for {{brand_name}}." } },
+    { "type": "heading", "content": { "text": "Photography & Imagery" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Visual style direction: subjects, composition, color treatment, and imagery that is off-brand." } }
+  ]
+}

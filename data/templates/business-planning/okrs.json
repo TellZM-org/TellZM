@@ -1,0 +1,32 @@
+{
+  "name": "OKRs",
+  "nameAr": "الأهداف والنتائج الرئيسية",
+  "description": "Objectives and Key Results framework for quarterly goal setting",
+  "descriptionAr": "إطار الأهداف والنتائج الرئيسية للتخطيط الربع سنوي",
+  "icon": "🎯",
+  "locale": "en",
+  "tags": ["goals", "okr", "quarterly"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "quarter", "type": "text", "label": "Quarter (e.g., Q2 2025)", "required": true },
+    { "key": "team_name", "type": "text", "label": "Team Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{team_name}} OKRs — {{quarter}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Vision" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The overarching vision for {{team_name}} this {{quarter}}. What does success look like at the end of the quarter?" } },
+    { "type": "heading", "content": { "text": "Objective 1" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "State a qualitative, ambitious objective for {{team_name}}." } },
+    { "type": "paragraph", "content": { "text": "KR 1.1: [Measurable result with target number]\nKR 1.2: [Measurable result with target number]\nKR 1.3: [Measurable result with target number]" } },
+    { "type": "heading", "content": { "text": "Objective 2" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "State a second qualitative, ambitious objective." } },
+    { "type": "paragraph", "content": { "text": "KR 2.1: [Measurable result with target number]\nKR 2.2: [Measurable result with target number]\nKR 2.3: [Measurable result with target number]" } },
+    { "type": "heading", "content": { "text": "Objective 3" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "State a third qualitative, ambitious objective." } },
+    { "type": "paragraph", "content": { "text": "KR 3.1: [Measurable result with target number]\nKR 3.2: [Measurable result with target number]\nKR 3.3: [Measurable result with target number]" } },
+    { "type": "heading", "content": { "text": "Review" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "End-of-quarter scoring (0.0-1.0 per KR). Reflect on what worked, what didn't, and carry-over items for {{team_name}}." } }
+  ]
+}

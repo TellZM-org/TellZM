@@ -1,0 +1,26 @@
+{
+  "name": "One-on-One",
+  "nameAr": "اجتماع فردي",
+  "description": "Recurring 1:1 meeting notes template",
+  "descriptionAr": "قالب ملاحظات الاجتماع الفردي المتكرر",
+  "icon": "💬",
+  "locale": "en",
+  "tags": ["hr", "meeting", "1-on-1"],
+  "category": "hr",
+  "variables": [
+    { "key": "employee_name", "type": "text", "label": "Employee Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "1:1 with {{employee_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Check-in" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How is {{employee_name}} doing? Energy level, blockers, and general sentiment." } },
+    { "type": "heading", "content": { "text": "Updates" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Progress on current work, completed items, and upcoming priorities." } },
+    { "type": "heading", "content": { "text": "Discussion Topics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Topics raised by {{employee_name}} or manager. Career development, feedback, or process improvements." } },
+    { "type": "heading", "content": { "text": "Action Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Agreed next steps with owners and deadlines." } }
+  ]
+}

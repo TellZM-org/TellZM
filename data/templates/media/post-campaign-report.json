@@ -1,0 +1,28 @@
+{
+  "name": "Post-Campaign Report",
+  "nameAr": "تقرير ما بعد الحملة",
+  "description": "End-of-campaign analysis with results, learnings, and recommendations",
+  "descriptionAr": "تحليل نهاية الحملة مع النتائج والدروس المستفادة والتوصيات",
+  "icon": "📑",
+  "locale": "en",
+  "tags": ["report", "campaign", "post-mortem"],
+  "category": "media",
+  "variables": [
+    { "key": "campaign", "type": "text", "label": "Campaign Name", "required": true },
+    { "key": "client", "type": "text", "label": "Client", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Post-Campaign Report: {{campaign}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Client: {{client}}" } },
+    { "type": "heading", "content": { "text": "Campaign Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Summary of {{campaign}} objectives, duration, total spend, and channels used for {{client}}." } },
+    { "type": "heading", "content": { "text": "Results vs. Targets" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Compare actual performance against KPI targets: reach, engagement, conversions, and cost efficiency." } },
+    { "type": "heading", "content": { "text": "Key Learnings" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What worked well, what underperformed, and why. Audience, creative, and channel-level insights." } },
+    { "type": "heading", "content": { "text": "Recommendations" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Actionable recommendations for {{client}}'s next campaign based on {{campaign}} learnings." } }
+  ]
+}

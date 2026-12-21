@@ -1,0 +1,30 @@
+{
+  "name": "Influencer Brief",
+  "nameAr": "ملخص المؤثرين",
+  "description": "Brief for influencer collaboration with deliverables and guidelines",
+  "descriptionAr": "ملخص للتعاون مع المؤثرين مع المخرجات والإرشادات",
+  "icon": "🌟",
+  "locale": "en",
+  "tags": ["influencer", "brief", "social"],
+  "category": "media",
+  "variables": [
+    { "key": "brand", "type": "text", "label": "Brand", "required": true },
+    { "key": "campaign", "type": "text", "label": "Campaign Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Influencer Brief: {{campaign}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Brand: {{brand}}" } },
+    { "type": "heading", "content": { "text": "Campaign Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What {{brand}} is promoting through {{campaign}}, the key message, and campaign timeline." } },
+    { "type": "heading", "content": { "text": "Deliverables" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Number of posts, stories, reels, or videos expected. Content format, aspect ratios, and posting schedule." } },
+    { "type": "heading", "content": { "text": "Key Talking Points" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Must-mention product features, hashtags, tags, and discount codes. Keep messaging authentic to the influencer's voice." } },
+    { "type": "heading", "content": { "text": "Do's and Don'ts" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Brand guidelines to follow: competitor mentions to avoid, disclosure requirements, and content approval process." } },
+    { "type": "heading", "content": { "text": "Compensation & Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Payment terms, content submission deadlines, revision rounds, and usage rights for {{brand}}." } }
+  ]
+}

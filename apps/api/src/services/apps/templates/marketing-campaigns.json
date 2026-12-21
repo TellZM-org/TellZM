@@ -1,0 +1,107 @@
+{
+  "key": "marketing-campaigns",
+  "name": "Marketing Campaign Manager",
+  "description": "End-to-end campaign management. Brief intake form spins up a campaign project and books launch dates on a shared calendar.",
+  "icon": "Megaphone",
+  "color": "#7C6FF7",
+  "version": 2,
+  "primaryActionComponentRef": "comp_brief_form",
+  "components": [
+    {
+      "ref": "comp_brief_form",
+      "kind": "FORM",
+      "label": "Campaign Brief",
+      "spec": {
+        "name": "Campaign Brief",
+        "description": "Submit a new marketing campaign request.",
+        "fields": [
+          {
+            "key": "campaign_name",
+            "type": "text",
+            "label": "Campaign name",
+            "required": true
+          },
+          {
+            "key": "audience",
+            "type": "text",
+            "label": "Target audience",
+            "required": false
+          },
+          {
+            "key": "channels",
+            "type": "text",
+            "label": "Channels (comma-separated)",
+            "required": false
+          },
+          {
+            "key": "budget",
+            "type": "number",
+            "label": "Budget (USD)",
+            "required": false
+          },
+          {
+            "key": "launch_date",
+            "type": "date",
+            "label": "Launch date",
+            "required": true
+          },
+          {
+            "key": "notes",
+            "type": "textarea",
+            "label": "Notes",
+            "required": false
+          }
+        ]
+      }
+    },
+    {
+      "ref": "comp_campaign_project",
+      "kind": "PROJECT",
+      "label": "Campaign Execution",
+      "spec": {
+        "name": "Campaign Execution",
+        "description": "Workstreams for an active campaign.",
+        "color": "#7C6FF7",
+        "defaultView": "BOARD"
+      }
+    },
+    {
+      "ref": "comp_launch_calendar",
+      "kind": "SUB_CALENDAR",
+      "label": "Launch Calendar",
+      "spec": {
+        "name": "Campaign Launches",
+        "description": "Launch dates for active campaigns.",
+        "color": "#7C6FF7",
+        "icon": "Megaphone"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "sourceComponentRef": "comp_brief_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_campaign_project",
+      "targetAction": "project.create_from_template",
+      "actionConfig": {
+        "title_field": "campaign_name"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "projectId",
+      "isPrimaryActionWire": true
+    },
+    {
+      "sourceComponentRef": "comp_brief_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_launch_calendar",
+      "targetAction": "calendar.create_event",
+      "actionConfig": {
+        "title_field": "campaign_name",
+        "date_field": "launch_date"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "calendarEventIds",
+      "isPrimaryActionWire": false
+    }
+  ]
+}

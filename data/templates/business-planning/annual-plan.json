@@ -1,0 +1,31 @@
+{
+  "name": "Annual Plan",
+  "nameAr": "الخطة السنوية",
+  "description": "Yearly department plan with goals, budget, and KPIs",
+  "descriptionAr": "خطة سنوية للقسم مع الأهداف والميزانية ومؤشرات الأداء",
+  "icon": "📅",
+  "locale": "en",
+  "tags": ["annual", "planning", "budget"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "year", "type": "text", "label": "Year", "required": true },
+    { "key": "department", "type": "text", "label": "Department", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{department}} Annual Plan — {{year}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Summary of {{department}}'s strategic direction for {{year}}. Align with company-wide priorities and highlight key focus areas." } },
+    { "type": "heading", "content": { "text": "Goals" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List 3-5 major goals for {{department}} in {{year}}. Each goal should be specific, measurable, and time-bound." } },
+    { "type": "heading", "content": { "text": "Budget" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Breakdown of {{department}} budget allocation: headcount, tools, external spend, and contingency reserve." } },
+    { "type": "heading", "content": { "text": "Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Quarter-by-quarter milestones and deliverables for {{department}} throughout {{year}}." } },
+    { "type": "heading", "content": { "text": "KPIs" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key performance indicators to track {{department}}'s progress. Include baseline, target, and measurement frequency." } },
+    { "type": "heading", "content": { "text": "Review Cadence" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Define how and when progress will be reviewed — monthly check-ins, quarterly deep dives, and end-of-year retrospective." } }
+  ]
+}

@@ -1,0 +1,71 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+.next/
+.turbo/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Prisma
+packages/db/prisma/*.db
+
+# Coverage
+coverage/
+
+# Misc
+*.tmp
+*.tsbuildinfo
+
+# Runtime artifacts
+.claude/scheduled_tasks.lock
+
+# Reference materials (Excel templates, scratch notes — not code)
+*.xlsx
+*.xlsm
+template-build-gaps.md
+
+# Docker bind-mount data volumes (live Postgres + Redis state) — must never
+# be committed.
+/data/postgres/
+/data/redis/
+
+# Local agent / IDE caches
+.opencode/
+.remember/
+
+# Agent runtime state (sessions, logs, sqlite data) is per-machine
+**/.claude-flow/
+
+# Local development worktrees (created by superpowers)
+.worktrees/
+
+# Whiteboard thumbnails — written by the API service to local disk
+# (apps/api/data/thumbnails/<whiteboardId>.svg). Per-machine; ignored.
+/apps/api/data/
+
+# Local-disk attachment storage (used when no S3 is configured)
+uploads/
+.specify/tellzm-tasks.json
+
+# Copied from node_modules before web build (spec 081 T079)
+apps/web/public/vendor/excalidraw/

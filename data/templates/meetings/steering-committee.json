@@ -1,0 +1,26 @@
+{
+  "name": "Steering Committee",
+  "nameAr": "اجتماع اللجنة التوجيهية",
+  "description": "Executive steering committee meeting agenda and notes",
+  "descriptionAr": "جدول أعمال وملاحظات اجتماع اللجنة التوجيهية التنفيذية",
+  "icon": "🏛️",
+  "locale": "en",
+  "tags": ["meeting", "steering", "executive"],
+  "category": "meetings",
+  "variables": [
+    { "key": "project_name", "type": "text", "label": "Project Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Steering Committee: {{project_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Status Update" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Overall status of {{project_name}}: on track, at risk, or blocked. Key milestones and progress." } },
+    { "type": "heading", "content": { "text": "Risks & Escalations" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Items requiring executive attention or decisions for {{project_name}}." } },
+    { "type": "heading", "content": { "text": "Decisions Needed" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Specific decisions to be made in this meeting. Present options and recommendations." } },
+    { "type": "heading", "content": { "text": "Action Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Agreed actions, owners, and deadlines from this steering committee." } }
+  ]
+}

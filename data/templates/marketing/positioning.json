@@ -1,0 +1,29 @@
+{
+  "name": "Positioning Statement",
+  "nameAr": "بيان التموضع",
+  "description": "Product positioning framework and competitive differentiation",
+  "descriptionAr": "إطار تموضع المنتج والتمايز التنافسي",
+  "icon": "🏷️",
+  "locale": "en",
+  "tags": ["positioning", "strategy", "competitive"],
+  "category": "marketing",
+  "variables": [
+    { "key": "product_name", "type": "text", "label": "Product Name", "required": true },
+    { "key": "market", "type": "text", "label": "Market / Category", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{product_name}} Positioning" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Positioning Statement" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "For [target customer] who [need/opportunity], {{product_name}} is a [category] that [key benefit]. Unlike [competitor], {{product_name}} [key differentiator]." } },
+    { "type": "heading", "content": { "text": "Target Customer" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Who {{product_name}} is built for within the {{market}} space. Be specific about segment, size, and characteristics." } },
+    { "type": "heading", "content": { "text": "Competitive Landscape" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key competitors in the {{market}} category. Map them on a 2x2 grid using the two most important differentiating dimensions." } },
+    { "type": "heading", "content": { "text": "Key Differentiators" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The 3 things {{product_name}} does better than any alternative. Each must be valuable to the customer and defensible." } },
+    { "type": "heading", "content": { "text": "Messaging Framework" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Headline, subhead, and 3 supporting proof points that bring the positioning to life across marketing materials." } }
+  ]
+}

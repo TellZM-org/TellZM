@@ -1,0 +1,34 @@
+{
+  "name": "Media Buy Plan",
+  "nameAr": "خطة الشراء الإعلامي",
+  "description": "Detailed media buying plan with channel allocation and targeting",
+  "descriptionAr": "خطة شراء إعلامي مفصلة مع توزيع القنوات والاستهداف",
+  "icon": "📺",
+  "locale": "en",
+  "tags": ["media", "buying", "advertising"],
+  "category": "media",
+  "variables": [
+    { "key": "client", "type": "text", "label": "Client", "required": true },
+    { "key": "budget", "type": "text", "label": "Total Budget", "required": true },
+    { "key": "start_date", "type": "text", "label": "Start Date", "required": true },
+    { "key": "end_date", "type": "text", "label": "End Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{client}} Media Buy Plan" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Budget: {{budget}} | Flight: {{start_date}} to {{end_date}}" } },
+    { "type": "heading", "content": { "text": "Campaign Objectives" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Define primary and secondary objectives for {{client}}'s media spend: awareness, consideration, conversion, or retention." } },
+    { "type": "heading", "content": { "text": "Target Audience" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Audience segments, demographics, behavioral targeting, and lookalike audiences for {{client}}." } },
+    { "type": "heading", "content": { "text": "Channel Allocation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Breakdown of {{budget}} across digital (programmatic, social, search) and traditional (TV, radio, OOH, print) channels." } },
+    { "type": "heading", "content": { "text": "Platform Details" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Per-platform specs: ad formats, placements, bid strategy, frequency caps, and creative requirements." } },
+    { "type": "heading", "content": { "text": "Flight Schedule" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Week-by-week pacing from {{start_date}} to {{end_date}}. Include heavy-up periods and optimization windows." } },
+    { "type": "heading", "content": { "text": "KPIs & Reporting" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Target CPM, CPC, CPA, and ROAS by channel. Reporting cadence and dashboard access." } }
+  ]
+}

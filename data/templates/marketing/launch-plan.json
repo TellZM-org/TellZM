@@ -1,0 +1,30 @@
+{
+  "name": "Launch Plan",
+  "nameAr": "خطة الإطلاق",
+  "description": "Product or feature launch plan with pre-launch, launch day, and post-launch phases",
+  "descriptionAr": "خطة إطلاق منتج أو ميزة تشمل مراحل ما قبل وأثناء وبعد الإطلاق",
+  "icon": "🚀",
+  "locale": "en",
+  "tags": ["launch", "product", "go-to-market"],
+  "category": "marketing",
+  "variables": [
+    { "key": "product_name", "type": "text", "label": "Product Name", "required": true },
+    { "key": "launch_date", "type": "text", "label": "Launch Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{product_name}} Launch Plan" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Target launch date: {{launch_date}}" } },
+    { "type": "heading", "content": { "text": "Pre-Launch (T-30 to T-7)" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Build anticipation: teaser content, press outreach, influencer seeding, landing page, email list warm-up, and internal alignment." } },
+    { "type": "heading", "content": { "text": "Launch Day" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Coordinated announcement across all channels. Press release, social posts, email blast, website update, and community engagement for {{product_name}}." } },
+    { "type": "heading", "content": { "text": "Post-Launch (T+1 to T+30)" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Sustain momentum: user onboarding, feedback collection, PR follow-ups, retargeting campaigns, and performance optimization." } },
+    { "type": "heading", "content": { "text": "Stakeholder RACI" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Define who is Responsible, Accountable, Consulted, and Informed for each launch workstream." } },
+    { "type": "heading", "content": { "text": "Risk Mitigation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Identify launch risks (technical, PR, competitive) and contingency plans for {{product_name}}." } }
+  ]
+}

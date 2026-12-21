@@ -1,0 +1,28 @@
+{
+  "name": "Channel Plan",
+  "nameAr": "خطة القنوات",
+  "description": "Quarterly marketing channel allocation and performance plan",
+  "descriptionAr": "خطة توزيع القنوات التسويقية والأداء الربع سنوي",
+  "icon": "📡",
+  "locale": "en",
+  "tags": ["channels", "media", "quarterly"],
+  "category": "marketing",
+  "variables": [
+    { "key": "quarter", "type": "text", "label": "Quarter (e.g., Q2 2025)", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Channel Plan — {{quarter}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Channel Mix" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Budget split across paid, owned, and earned channels for {{quarter}}. Justify allocation based on previous quarter performance." } },
+    { "type": "heading", "content": { "text": "Paid Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Search, social ads, display, video, and sponsorships. Target CPA/ROAS and spend allocation per platform." } },
+    { "type": "heading", "content": { "text": "Owned Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Website, email, blog, app, and social organic. Content frequency and engagement targets." } },
+    { "type": "heading", "content": { "text": "Earned Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "PR, influencer, referral, and community-driven reach. Key partnerships and outreach targets for {{quarter}}." } },
+    { "type": "heading", "content": { "text": "Performance Targets" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Per-channel KPIs: impressions, clicks, conversions, cost efficiency. Quarter-over-quarter improvement targets." } }
+  ]
+}

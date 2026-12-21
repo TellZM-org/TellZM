@@ -1,0 +1,32 @@
+{
+  "name": "Business Plan",
+  "nameAr": "خطة عمل",
+  "description": "Comprehensive business plan covering strategy, market analysis, and financial projections",
+  "descriptionAr": "خطة عمل شاملة تغطي الاستراتيجية وتحليل السوق والتوقعات المالية",
+  "icon": "📊",
+  "locale": "en",
+  "tags": ["strategy", "planning", "finance"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "company_name", "type": "text", "label": "Company Name", "required": true },
+    { "key": "industry", "type": "text", "label": "Industry", "required": true },
+    { "key": "target_market", "type": "text", "label": "Target Market", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{company_name}} Business Plan" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Executive Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "{{company_name}} operates in the {{industry}} industry, targeting {{target_market}}. This plan outlines our strategy for growth, market positioning, and financial sustainability." } },
+    { "type": "heading", "content": { "text": "Company Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Describe the history, legal structure, and core capabilities of {{company_name}}. Include founding story, current stage, and key differentiators in the {{industry}} space." } },
+    { "type": "heading", "content": { "text": "Market Analysis" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The {{target_market}} segment presents significant opportunity within the {{industry}} sector. Outline market size, growth trends, customer demographics, and competitive landscape." } },
+    { "type": "heading", "content": { "text": "Strategy" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Detail the go-to-market strategy for reaching {{target_market}}. Cover pricing model, distribution channels, partnerships, and competitive positioning." } },
+    { "type": "heading", "content": { "text": "Financial Projections" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Provide 3-year revenue forecasts, cost structure, break-even analysis, and funding requirements for {{company_name}}." } },
+    { "type": "heading", "content": { "text": "Team" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Introduce key team members, their relevant experience in {{industry}}, and the organizational structure planned to serve {{target_market}}." } }
+  ]
+}

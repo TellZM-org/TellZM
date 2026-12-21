@@ -1,0 +1,29 @@
+{
+  "name": "Quarterly Review",
+  "nameAr": "مراجعة ربع سنوية",
+  "description": "End-of-quarter performance review and planning",
+  "descriptionAr": "مراجعة أداء نهاية الربع والتخطيط للربع القادم",
+  "icon": "📈",
+  "locale": "en",
+  "tags": ["quarterly", "review", "performance"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "quarter", "type": "text", "label": "Quarter (e.g., Q1)", "required": true },
+    { "key": "year", "type": "text", "label": "Year", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Quarterly Review — {{quarter}} {{year}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "High-level overview of {{quarter}} {{year}} performance. How did the quarter go overall?" } },
+    { "type": "heading", "content": { "text": "Achievements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key wins and completed deliverables this quarter. Include metrics where available." } },
+    { "type": "heading", "content": { "text": "Challenges" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What obstacles were encountered during {{quarter}}? What was missed or delayed, and why?" } },
+    { "type": "heading", "content": { "text": "Next Quarter Focus" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Top priorities and carry-over items for the upcoming quarter. What needs to change?" } },
+    { "type": "heading", "content": { "text": "Metrics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Performance against KPIs: actual vs. target for each metric tracked during {{quarter}} {{year}}." } }
+  ]
+}

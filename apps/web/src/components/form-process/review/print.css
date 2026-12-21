@@ -1,0 +1,140 @@
+/* Process Review Document — print styles
+ * Spec: 052-process-review-page (FR-002, FR-006, SC-007)
+ *
+ * Goals:
+ *   - One A4 portrait page per document
+ *   - Black-and-white legible (no color-only differentiation)
+ *   - No interactive widgets in print (FR-009 already satisfies this in JSX)
+ *   - Tighter typography in print than on screen
+ */
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+.review-document {
+  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: #111;
+  background: #fff;
+  font-size: 10.5pt;
+  line-height: 1.4;
+  max-width: 186mm; /* A4 width minus 2*12mm margin */
+  margin: 0 auto;
+  padding: 12mm;
+}
+
+.review-document section {
+  margin-bottom: 4mm;
+  page-break-inside: avoid;
+}
+
+.review-document h1 {
+  font-size: 14pt;
+  font-weight: 700;
+  margin: 0 0 1mm 0;
+}
+
+.review-document h2 {
+  font-size: 11pt;
+  font-weight: 700;
+  margin: 3mm 0 1mm 0;
+  border-bottom: 0.4mm solid #000;
+  padding-bottom: 0.5mm;
+}
+
+.review-document h3 {
+  font-size: 10pt;
+  font-weight: 600;
+  margin: 2mm 0 1mm 0;
+}
+
+.review-document table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9pt;
+}
+
+.review-document th,
+.review-document td {
+  border: 0.2mm solid #999;
+  padding: 0.8mm 1.5mm;
+  vertical-align: top;
+  text-align: left;
+}
+
+.review-document th {
+  background: #f1f1f1;
+  font-weight: 600;
+}
+
+.review-document .bilingual {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1.5mm;
+}
+
+.review-document .bilingual-ar {
+  direction: rtl;
+  unicode-bidi: embed;
+  font-size: 0.95em;
+  color: #333;
+  border-left: 0.2mm solid #ccc;
+  padding-left: 1.5mm;
+}
+
+/* Edge-kind glyphs and stage-state markers — chosen to be unambiguous in B&W */
+.review-document .glyph {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+}
+
+.review-document .badge {
+  display: inline-block;
+  padding: 0 1.2mm;
+  border: 0.2mm solid #000;
+  border-radius: 1mm;
+  font-size: 8.5pt;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.review-document .badge-frozen {
+  background: #000;
+  color: #fff;
+}
+
+.review-document .truncation-indicator {
+  font-style: italic;
+  color: #555;
+  font-size: 8.5pt;
+}
+
+.review-document .warning {
+  border-left: 0.6mm solid #000;
+  padding: 1mm 2mm;
+  background: #f7f7f7;
+  font-style: italic;
+  font-size: 9pt;
+  margin: 1mm 0;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .review-document,
+  .review-document * {
+    visibility: visible;
+  }
+  .review-document {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    margin: 0;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

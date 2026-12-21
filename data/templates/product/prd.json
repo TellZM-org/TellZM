@@ -1,0 +1,37 @@
+{
+  "name": "Product Requirements Document",
+  "nameAr": "وثيقة متطلبات المنتج",
+  "description": "Detailed PRD for a new feature or product initiative",
+  "descriptionAr": "وثيقة متطلبات مفصلة لميزة أو مبادرة منتج جديدة",
+  "icon": "📝",
+  "locale": "en",
+  "tags": ["product", "requirements", "prd"],
+  "category": "product",
+  "variables": [
+    { "key": "feature_name", "type": "text", "label": "Feature Name", "required": true },
+    { "key": "owner", "type": "text", "label": "Product Owner", "required": true },
+    { "key": "target_date", "type": "text", "label": "Target Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "PRD: {{feature_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Owner: {{owner}} | Target: {{target_date}}" } },
+    { "type": "heading", "content": { "text": "Problem Statement" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What user problem does {{feature_name}} solve? Include evidence from user research, support tickets, or analytics." } },
+    { "type": "heading", "content": { "text": "Goals & Success Metrics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What does success look like for {{feature_name}}? Define measurable outcomes and how they will be tracked." } },
+    { "type": "heading", "content": { "text": "User Stories" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "As a [user type], I want [action] so that [benefit]. List all key user stories for {{feature_name}}." } },
+    { "type": "heading", "content": { "text": "Requirements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Functional requirements (must-have, should-have, nice-to-have). Non-functional requirements (performance, security, accessibility)." } },
+    { "type": "heading", "content": { "text": "Design & UX" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Wireframes, user flows, and interaction patterns. Link to Figma or design specs." } },
+    { "type": "heading", "content": { "text": "Technical Approach" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "High-level architecture, API changes, data model updates, and migration considerations for {{feature_name}}." } },
+    { "type": "heading", "content": { "text": "Risks & Open Questions" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Known risks, dependencies, and unresolved questions that need answers before {{target_date}}." } },
+    { "type": "heading", "content": { "text": "Launch Plan" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Rollout strategy: feature flag, beta group, phased release. Documentation and support readiness." } }
+  ]
+}

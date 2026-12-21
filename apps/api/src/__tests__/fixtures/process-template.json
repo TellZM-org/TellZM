@@ -1,0 +1,710 @@
+{
+  "_meta": {
+    "extractedAt": "2026-12-01T12:00:00.000Z",
+    "sourceTemplateId": "exsttpl00000000000000001",
+    "sourceWorkspace": "Example Studio",
+    "sourceWorkspaceId": "exstws000000000000000001",
+    "specVersion": "form-process v1 (Example Studio equipment loan fixture)",
+    "doNotEdit": "Invented equipment-loan process for Example Studio (open-source fixture). Same graph shape as the original acceptance tests; do not edit manually except to keep tests green."
+  },
+  "masterTable": {
+    "id": "process-master-table",
+    "name": "Equipment Loan Requests",
+    "primaryFieldKey": "name"
+  },
+  "template": {
+    "id": "exsttpl00000000000000001",
+    "name": "Equipment Loan Request",
+    "nameAr": "طلب إعارة معدات",
+    "description": "Seven-stage equipment loan request for Example Studio with parallel intake branches, optional bundle stage, and publish back-edges.",
+    "descriptionAr": "سير عمل من سبع مراحل لإعارة المعدات في استوديو المثال.",
+    "status": "PUBLISHED",
+    "triggerFormRef": "stage_1_goals",
+    "masterTableId": "exsttbl00000000000000002",
+    "slaHours": 168,
+    "nodes": [
+      {
+        "ref": "stage_1_goals",
+        "label": "1. Request scope",
+        "formId": "exstfrm00000000000000003",
+        "labelAr": "1. نطاق الطلب",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "activity_owner"
+        }
+      },
+      {
+        "ref": "stage_2_audience",
+        "label": "2. Borrower profile",
+        "formId": "exstfrm00000000000000004",
+        "labelAr": "2. ملف المستعير",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "activity_owner"
+        }
+      },
+      {
+        "ref": "stage_3_design",
+        "label": "3. Loan design",
+        "formId": "exstfrm00000000000000005",
+        "labelAr": "3. تصميم الإعارة",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "activity_owner"
+        }
+      },
+      {
+        "ref": "stage_4_promotion",
+        "label": "4. Accessories bundle",
+        "formId": "exstfrm00000000000000006",
+        "labelAr": "4. حزمة الملحقات",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "activity_owner"
+        }
+      },
+      {
+        "ref": "stage_5_message",
+        "label": "5. Handoff notes",
+        "formId": "exstfrm00000000000000007",
+        "labelAr": "5. ملاحظات التسليم",
+        "joinBehaviour": "wait_all",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "activity_owner"
+        }
+      },
+      {
+        "ref": "stage_6_testing",
+        "label": "6. Prep and QA",
+        "formId": "exstfrm00000000000000008",
+        "labelAr": "6. التحضير والفحص",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "ecommerce"
+        }
+      },
+      {
+        "ref": "stage_7_publish",
+        "label": "7. Checkout",
+        "formId": "exstfrm00000000000000009",
+        "labelAr": "7. التسليم",
+        "isTerminal": true,
+        "joinBehaviour": "wait_all",
+        "ownerResolver": {
+          "type": "role",
+          "roleKey": "ecommerce_lead"
+        },
+        "onCompleteActions": [
+          {
+            "type": "clone_project_process",
+            "config": {
+              "field_mappings": {
+                "name": "$master.activity_name",
+                "description": "$master.target_outcomes",
+                "metadata.channel": "$master.channel",
+                "metadata.department": "$master.department_owner",
+                "metadata.launch_date": "$master.start_date",
+                "metadata.activity_type": "$master.activity_type"
+              },
+              "process_template_id": "exstprc00000000000000017"
+            }
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "kind": "forward",
+        "toRef": "stage_2_audience",
+        "fromRef": "stage_1_goals",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_3_design",
+        "fromRef": "stage_1_goals",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_5_message",
+        "fromRef": "stage_2_audience",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_4_promotion",
+        "fromRef": "stage_3_design",
+        "trigger": "on_submit",
+        "condition": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "field": "promotion_required",
+              "value": true,
+              "operator": "equals"
+            }
+          ]
+        }
+      },
+      {
+        "kind": "skip",
+        "toRef": "stage_4_promotion",
+        "fromRef": "stage_3_design",
+        "trigger": "on_submit",
+        "condition": {
+          "logic": "AND",
+          "conditions": [
+            {
+              "field": "promotion_required",
+              "value": true,
+              "operator": "not_equals"
+            }
+          ]
+        }
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_5_message",
+        "fromRef": "stage_4_promotion",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_6_testing",
+        "fromRef": "stage_5_message",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "forward",
+        "toRef": "stage_7_publish",
+        "fromRef": "stage_6_testing",
+        "trigger": "on_submit"
+      },
+      {
+        "kind": "back",
+        "toRef": "stage_5_message",
+        "fromRef": "stage_7_publish",
+        "trigger": "on_reject",
+        "invalidatesDownstream": [
+          "stage_6_testing"
+        ]
+      },
+      {
+        "kind": "back",
+        "toRef": "stage_6_testing",
+        "fromRef": "stage_7_publish",
+        "trigger": "on_reject"
+      }
+    ],
+    "nameTemplate": "{{activity_name}} — {{department_owner}}",
+    "slaPolicy": null
+  },
+  "forms": [
+    {
+      "id": "exstfrm00000000000000003",
+      "name": "Stage 1: Request scope",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000010",
+      "fields": [
+        {
+          "key": "request_date",
+          "type": "date",
+          "label": "Loan request date",
+          "labelAr": "تاريخ طلب الإعارة",
+          "position": 0,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "department_owner",
+          "type": "select",
+          "label": "Studio department",
+          "labelAr": "قسم الاستوديو",
+          "position": 1,
+          "required": true,
+          "columnSpan": 3,
+          "optionSourceId": "exstoptsrc0000000000001"
+        },
+        {
+          "key": "account",
+          "type": "select",
+          "label": "Cost center",
+          "labelAr": "مركز التكلفة",
+          "position": 2,
+          "required": true,
+          "columnSpan": 3,
+          "cascadeRules": [
+            {
+              "operator": "equals",
+              "filterColumn": "default_account",
+              "parentFieldKey": "department_owner",
+              "emptyParentBehavior": "disable"
+            }
+          ],
+          "optionSourceId": "exstoptsrc0000000000001"
+        },
+        {
+          "key": "activity_name",
+          "type": "text",
+          "label": "Equipment title",
+          "labelAr": "اسم المعدة",
+          "position": 3,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "activity_objective",
+          "type": "textarea",
+          "label": "Loan purpose",
+          "labelAr": "غرض الإعارة",
+          "position": 4,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "channel",
+          "type": "select",
+          "label": "Pickup channel",
+          "labelAr": "قناة الاستلام",
+          "position": 5,
+          "required": true,
+          "columnSpan": 3,
+          "optionSourceId": "exstoptsrc0000000000002"
+        },
+        {
+          "key": "activity_type",
+          "type": "select",
+          "label": "Loan type",
+          "labelAr": "نوع الإعارة",
+          "position": 6,
+          "required": true,
+          "columnSpan": 3,
+          "optionSourceId": "exstoptsrc0000000000003"
+        },
+        {
+          "key": "communication_type",
+          "type": "select",
+          "label": "Handoff mode",
+          "labelAr": "طريقة التسليم",
+          "options": [
+            "Staff-only",
+            "Client-facing"
+          ],
+          "position": 7,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "template_category",
+          "type": "select",
+          "label": "Gear category",
+          "labelAr": "فئة المعدات",
+          "position": 8,
+          "required": true,
+          "columnSpan": 3,
+          "optionSourceId": "exstoptsrc0000000000004"
+        },
+        {
+          "key": "trigger",
+          "type": "select",
+          "label": "Kickoff trigger",
+          "labelAr": "محفز البدء",
+          "position": 9,
+          "required": false,
+          "columnSpan": 3,
+          "optionSourceId": "exstoptsrc0000000000005"
+        },
+        {
+          "key": "target_outcomes",
+          "type": "textarea",
+          "label": "Success metrics",
+          "labelAr": "مؤشرات النجاح",
+          "position": 10,
+          "required": false,
+          "columnSpan": 6
+        },
+        {
+          "key": "start_date",
+          "type": "date",
+          "label": "Loan start",
+          "labelAr": "بداية الإعارة",
+          "position": 11,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "end_date",
+          "type": "date",
+          "label": "Loan end",
+          "labelAr": "نهاية الإعارة",
+          "position": 12,
+          "required": true,
+          "columnSpan": 3
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-1-scope",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000004",
+      "name": "Stage 2: Borrower profile",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000011",
+      "fields": [
+        {
+          "key": "segment",
+          "type": "text",
+          "label": "Crew segment",
+          "labelAr": "فريق العمل",
+          "position": 0,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "source",
+          "type": "text",
+          "label": "Referral source",
+          "labelAr": "مصدر الإحالة",
+          "position": 1,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "size",
+          "type": "number",
+          "label": "Crew size",
+          "labelAr": "حجم الفريق",
+          "position": 2,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "expected_cost",
+          "type": "number",
+          "label": "Estimated fees",
+          "labelAr": "الرسوم التقديرية",
+          "position": 3,
+          "required": false,
+          "columnSpan": 3
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-2-profile",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000005",
+      "name": "Stage 3: Loan design",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000012",
+      "fields": [
+        {
+          "key": "customer_journey",
+          "type": "textarea",
+          "label": "Borrower journey",
+          "labelAr": "مسار المستعير",
+          "position": 0,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "promotion_required",
+          "type": "checkbox",
+          "label": "Bundle add-ons required?",
+          "labelAr": "هل تلزم ملحقات؟",
+          "position": 1,
+          "required": false,
+          "columnSpan": 3
+        },
+        {
+          "key": "scenario_diagram_attached",
+          "type": "checkbox",
+          "label": "Floor plan attached?",
+          "labelAr": "هل أُرفق مخطط القاعة؟",
+          "position": 2,
+          "required": false,
+          "columnSpan": 3
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-3-design",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000006",
+      "name": "Stage 4: Accessories bundle",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000013",
+      "fields": [
+        {
+          "key": "promotion_start_date",
+          "type": "date",
+          "label": "Bundle start",
+          "labelAr": "بداية الملحقات",
+          "position": 0,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "promotion_end_date",
+          "type": "date",
+          "label": "Bundle end",
+          "labelAr": "نهاية الملحقات",
+          "position": 1,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "promotion_scheme",
+          "type": "textarea",
+          "label": "Bundle details",
+          "labelAr": "تفاصيل الملحقات",
+          "position": 2,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "prf_attached",
+          "type": "checkbox",
+          "label": "Approval form attached?",
+          "labelAr": "هل أُرفق نموذج الموافقة؟",
+          "position": 3,
+          "required": true,
+          "columnSpan": 3
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-4-bundle",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000007",
+      "name": "Stage 5: Handoff notes",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000014",
+      "fields": [
+        {
+          "key": "language",
+          "type": "select",
+          "label": "Label language",
+          "labelAr": "لغة الملصقات",
+          "options": [
+            "English",
+            "Arabic",
+            "Bilingual"
+          ],
+          "position": 0,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "message_type",
+          "type": "select",
+          "label": "Handoff format",
+          "labelAr": "تنسيق التسليم",
+          "options": [
+            "Checklist",
+            "Narrative"
+          ],
+          "position": 1,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "header_attachment_type",
+          "type": "select",
+          "label": "Cover sheet",
+          "labelAr": "ورقة الغلاف",
+          "options": [
+            "None",
+            "Photo",
+            "Clip",
+            "PDF",
+            "Caption"
+          ],
+          "position": 2,
+          "required": false,
+          "columnSpan": 3
+        },
+        {
+          "key": "footer",
+          "type": "text",
+          "label": "Footer note",
+          "labelAr": "ملاحظة تذييل",
+          "position": 3,
+          "required": false,
+          "columnSpan": 3
+        },
+        {
+          "key": "message_body_ar",
+          "type": "textarea",
+          "label": "Handoff text (AR)",
+          "labelAr": "نص التسليم (عربي)",
+          "position": 4,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "message_body_en",
+          "type": "textarea",
+          "label": "Handoff text (EN)",
+          "labelAr": "نص التسليم (إنجليزي)",
+          "position": 5,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "requested_by",
+          "type": "text",
+          "label": "Submitted by",
+          "labelAr": "مقدّم الطلب",
+          "position": 6,
+          "required": true,
+          "columnSpan": 3
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-5-handoff",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000008",
+      "name": "Stage 6: Prep and QA",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000015",
+      "fields": [
+        {
+          "key": "meta_template_name",
+          "type": "text",
+          "label": "Asset tag",
+          "labelAr": "وسم الأصل",
+          "position": 0,
+          "required": true,
+          "columnSpan": 6
+        },
+        {
+          "key": "template_id_ar",
+          "type": "text",
+          "label": "Tag code (AR)",
+          "labelAr": "رمز الوسم (عربي)",
+          "position": 1,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "template_id_en",
+          "type": "text",
+          "label": "Tag code (EN)",
+          "labelAr": "رمز الوسم (إنجليزي)",
+          "position": 2,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "platform",
+          "type": "select",
+          "label": "Tracking system",
+          "labelAr": "نظام التتبع",
+          "options": [
+            "Studio ops console",
+            "GearTrack",
+            "Spreadsheet"
+          ],
+          "position": 3,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "qa_checklist",
+          "type": "checklist",
+          "label": "Prep checklist",
+          "labelAr": "قائمة التحضير",
+          "position": 4,
+          "required": false,
+          "columnSpan": 6,
+          "checklistConfig": {
+            "items": [
+              {
+                "label": "Loan logged in tracker",
+                "labelAr": "سُجّل الطلب",
+                "mandatory": true
+              },
+              {
+                "label": "Gear reserved in inventory",
+                "labelAr": "حُجزت المعدات",
+                "mandatory": true
+              },
+              {
+                "label": "Safety briefing complete",
+                "labelAr": "اكتمل التنويه",
+                "mandatory": true
+              },
+              {
+                "label": "Kit tested end-to-end",
+                "labelAr": "اُختبرت الحزمة",
+                "mandatory": true
+              },
+              {
+                "label": "Return window confirmed",
+                "labelAr": "تأكد موعد الإرجاع",
+                "mandatory": true
+              }
+            ],
+            "blockSubmitUntilComplete": true
+          }
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-6-prep",
+      "status": "published",
+      "defaultLanguage": "en"
+    },
+    {
+      "id": "exstfrm00000000000000009",
+      "name": "Stage 7: Checkout",
+      "workspaceId": "exstws000000000000000001",
+      "tableId": "exsttbl00000000000000016",
+      "fields": [
+        {
+          "key": "published_date",
+          "type": "date",
+          "label": "Checkout date",
+          "labelAr": "تاريخ التسليم",
+          "position": 0,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "published_by",
+          "type": "text",
+          "label": "Checked out by",
+          "labelAr": "سلّمه",
+          "position": 1,
+          "required": true,
+          "columnSpan": 3
+        },
+        {
+          "key": "final_notes",
+          "type": "textarea",
+          "label": "Closing notes",
+          "labelAr": "ملاحظات الإغلاق",
+          "position": 2,
+          "required": false,
+          "columnSpan": 6
+        }
+      ],
+      "layout": [],
+      "slug": "ex-loan-stage-7-checkout",
+      "status": "published",
+      "defaultLanguage": "en"
+    }
+  ]
+}

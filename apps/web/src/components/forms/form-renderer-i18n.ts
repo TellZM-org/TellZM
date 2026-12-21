@@ -1,0 +1,68 @@
+export type FormUiLang = "en" | "ar";
+
+const STRINGS = {
+  en: {
+    next: "Next",
+    back: "Back",
+    submit: "Submit",
+    required: "is required",
+    requiredBadge: "Required",
+    invalidEmail: "Invalid email format",
+    invalidUrl: "Must start with http:// or https://",
+    submitFailed: "Submission failed. Please try again.",
+    successDefault: "Submitted successfully!",
+    submitAnother: "Submit another",
+    clearForm: "Clear form",
+    draftRestored: "Draft restored",
+    draftSaved: "Draft saved",
+    requiredFields: (filled: number, total: number) => `${filled} of ${total} required fields`,
+    noRequiredFields: "No required fields",
+    selectPlaceholder: "Select...",
+    loadingOptions: "Loading...",
+    mandatoryProgress: (done: number, total: number) => `${done}/${total} mandatory items complete`,
+    chooseUpTo: (max: number) => `Choose up to ${max}`,
+    addStep: "Add step",
+    stepPlaceholder: (n: number) => `Step ${n}`,
+    removeStep: "Remove step",
+    addRow: (current: number, max: number) => `Add row (${current}/${max})`,
+    noAttachments: "No attachments.",
+    attach: "Attach",
+    pickFirst: (parent: string) => `Select ${parent} first`,
+    autofillTitle: "Auto-filled from parent selection",
+  },
+  ar: {
+    next: "التالي",
+    back: "رجوع",
+    submit: "إرسال",
+    required: "مطلوب",
+    requiredBadge: "مطلوب",
+    invalidEmail: "البريد الإلكتروني غير صالح",
+    invalidUrl: "يجب أن يبدأ بـ http:// أو https://",
+    submitFailed: "فشل الإرسال. يرجى المحاولة مرة أخرى.",
+    successDefault: "تم الإرسال بنجاح!",
+    submitAnother: "إرسال مرة أخرى",
+    clearForm: "مسح النموذج",
+    draftRestored: "تم استعادة المسودة",
+    draftSaved: "تم حفظ المسودة",
+    requiredFields: (filled: number, total: number) => `${filled} من ${total} حقول مطلوبة`,
+    noRequiredFields: "لا توجد حقول مطلوبة",
+    selectPlaceholder: "اختر...",
+    loadingOptions: "جارٍ التحميل...",
+    mandatoryProgress: (done: number, total: number) => `${done}/${total} عناصر إلزامية مكتملة`,
+    chooseUpTo: (max: number) => `اختر ${max} كحد أقصى`,
+    addStep: "إضافة خطوة",
+    stepPlaceholder: (n: number) => `الخطوة ${n}`,
+    removeStep: "إزالة الخطوة",
+    addRow: (current: number, max: number) => `إضافة صف (${current}/${max})`,
+    noAttachments: "لا مرفقات.",
+    attach: "إرفاق",
+    pickFirst: (parent: string) => `اختر ${parent} أولاً`,
+    autofillTitle: "تعبئة تلقائية من الاختيار الأعلى",
+  },
+} as const;
+
+export type FormRendererUi = (typeof STRINGS)[FormUiLang];
+
+export function formRendererUi(lang: FormUiLang): FormRendererUi {
+  return STRINGS[lang];
+}

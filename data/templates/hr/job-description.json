@@ -1,0 +1,27 @@
+{
+  "name": "Job Description",
+  "nameAr": "وصف وظيفي",
+  "description": "Structured job description for hiring",
+  "descriptionAr": "وصف وظيفي منظم للتوظيف",
+  "icon": "💼",
+  "locale": "en",
+  "tags": ["hr", "hiring", "job"],
+  "category": "hr",
+  "variables": [
+    { "key": "job_title", "type": "text", "label": "Job Title", "required": true },
+    { "key": "department", "type": "text", "label": "Department", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{job_title}} — {{department}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "About the Role" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Overview of the {{job_title}} role within {{department}} and its impact on the organization." } },
+    { "type": "heading", "content": { "text": "Responsibilities" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key responsibilities and day-to-day activities for the {{job_title}}." } },
+    { "type": "heading", "content": { "text": "Requirements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Required skills, experience, and qualifications. Separate must-haves from nice-to-haves." } },
+    { "type": "heading", "content": { "text": "What We Offer" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Compensation range, benefits, growth opportunities, and team culture." } }
+  ]
+}

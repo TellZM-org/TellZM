@@ -1,0 +1,11 @@
+src/
+test/
+nodes/
+credentials/
+icons/
+tsconfig.json
+gulpfile.js
+*.tsbuildinfo
+.eslintrc*
+.prettierrc*
+README.md.bak

@@ -1,0 +1,26 @@
+{
+  "name": "Deal Review",
+  "nameAr": "مراجعة الصفقة",
+  "description": "Structured deal review for pipeline management",
+  "descriptionAr": "مراجعة منظمة للصفقة لإدارة خط المبيعات",
+  "icon": "🤝",
+  "locale": "en",
+  "tags": ["sales", "deal", "pipeline"],
+  "category": "sales",
+  "variables": [
+    { "key": "deal_name", "type": "text", "label": "Deal Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Deal Review: {{deal_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Deal Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Deal value, stage, close date, and probability for {{deal_name}}." } },
+    { "type": "heading", "content": { "text": "Decision Criteria" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What the buyer is evaluating on: price, features, timeline, support, and competitive alternatives." } },
+    { "type": "heading", "content": { "text": "Risks & Blockers" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What could prevent {{deal_name}} from closing. Budget constraints, competing priorities, or missing champions." } },
+    { "type": "heading", "content": { "text": "Next Steps" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Concrete actions to advance {{deal_name}}: follow-ups, demos, proposal revisions, executive meetings." } }
+  ]
+}

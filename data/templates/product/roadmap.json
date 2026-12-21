@@ -1,0 +1,31 @@
+{
+  "name": "Product Roadmap",
+  "nameAr": "خارطة طريق المنتج",
+  "description": "Annual product roadmap with quarterly themes and initiatives",
+  "descriptionAr": "خارطة طريق سنوية للمنتج مع محاور ومبادرات ربع سنوية",
+  "icon": "🛤️",
+  "locale": "en",
+  "tags": ["roadmap", "product", "planning"],
+  "category": "product",
+  "variables": [
+    { "key": "year", "type": "text", "label": "Year", "required": true },
+    { "key": "product", "type": "text", "label": "Product Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{product}} Roadmap — {{year}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Vision" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Where {{product}} is heading in {{year}}. Strategic themes and the north star metric driving decisions." } },
+    { "type": "heading", "content": { "text": "Q1 — Foundation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key initiatives, features, and infrastructure work planned for Q1." } },
+    { "type": "heading", "content": { "text": "Q2 — Growth" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key initiatives, features, and expansion work planned for Q2." } },
+    { "type": "heading", "content": { "text": "Q3 — Scale" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key initiatives, features, and optimization work planned for Q3." } },
+    { "type": "heading", "content": { "text": "Q4 — Polish" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key initiatives, features, and refinement work planned for Q4." } },
+    { "type": "heading", "content": { "text": "Dependencies & Risks" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Cross-team dependencies, technical risks, and resource constraints that could impact the {{product}} roadmap." } }
+  ]
+}

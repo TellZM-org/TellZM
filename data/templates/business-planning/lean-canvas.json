@@ -1,0 +1,32 @@
+{
+  "name": "Lean Canvas",
+  "nameAr": "نموذج لين",
+  "description": "One-page business model canvas for startups and new ventures",
+  "descriptionAr": "نموذج عمل من صفحة واحدة للشركات الناشئة والمشاريع الجديدة",
+  "icon": "🎯",
+  "locale": "en",
+  "tags": ["startup", "lean", "business-model"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "product_name", "type": "text", "label": "Product Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{product_name}} — Lean Canvas" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Problem" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List the top 3 problems {{product_name}} solves. Identify existing alternatives customers use today." } },
+    { "type": "heading", "content": { "text": "Solution" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Describe how {{product_name}} solves each problem listed above. Keep it to the simplest possible solution." } },
+    { "type": "heading", "content": { "text": "Key Metrics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Define the 3-5 key metrics that indicate whether {{product_name}} is gaining traction (e.g., activation rate, retention, revenue)." } },
+    { "type": "heading", "content": { "text": "Unique Value Proposition" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "A single, clear statement that explains why {{product_name}} is different and worth buying. What makes it stand out?" } },
+    { "type": "heading", "content": { "text": "Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List the paths to reach customers — content marketing, paid ads, partnerships, direct sales, etc." } },
+    { "type": "heading", "content": { "text": "Revenue Streams" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How will {{product_name}} make money? Describe pricing model, subscription tiers, or transaction fees." } },
+    { "type": "heading", "content": { "text": "Cost Structure" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List fixed and variable costs: hosting, salaries, marketing spend, customer acquisition cost, etc." } }
+  ]
+}

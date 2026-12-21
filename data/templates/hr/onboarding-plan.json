@@ -1,0 +1,28 @@
+{
+  "name": "Onboarding Plan",
+  "nameAr": "خطة التأهيل",
+  "description": "New hire onboarding plan for the first 90 days",
+  "descriptionAr": "خطة تأهيل الموظف الجديد لأول 90 يوم",
+  "icon": "🎒",
+  "locale": "en",
+  "tags": ["hr", "onboarding", "new-hire"],
+  "category": "hr",
+  "variables": [
+    { "key": "new_hire_name", "type": "text", "label": "New Hire Name", "required": true },
+    { "key": "role", "type": "text", "label": "Role", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Onboarding Plan: {{new_hire_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Role: {{role}}" } },
+    { "type": "heading", "content": { "text": "Week 1 — Orientation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Setup accounts, meet the team, review company handbook, attend orientation sessions." } },
+    { "type": "heading", "content": { "text": "Weeks 2-4 — Learning" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Shadow team members, complete training for {{role}}, start contributing to small tasks." } },
+    { "type": "heading", "content": { "text": "Months 2-3 — Contributing" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Own deliverables, attend relevant meetings, set 90-day goals with manager." } },
+    { "type": "heading", "content": { "text": "90-Day Check-in" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Review progress, gather feedback from {{new_hire_name}}, and set expectations for the next quarter." } }
+  ]
+}

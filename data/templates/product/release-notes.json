@@ -1,0 +1,30 @@
+{
+  "name": "Release Notes",
+  "nameAr": "ملاحظات الإصدار",
+  "description": "Structured release notes for a product version",
+  "descriptionAr": "ملاحظات إصدار منظمة لإصدار المنتج",
+  "icon": "📦",
+  "locale": "en",
+  "tags": ["release", "changelog", "product"],
+  "category": "product",
+  "variables": [
+    { "key": "version", "type": "text", "label": "Version Number", "required": true },
+    { "key": "release_date", "type": "text", "label": "Release Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Release Notes — v{{version}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Release date: {{release_date}}" } },
+    { "type": "heading", "content": { "text": "New Features" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List new features and capabilities added in v{{version}}. Include brief descriptions and links to documentation." } },
+    { "type": "heading", "content": { "text": "Improvements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Enhancements to existing features: performance, usability, or design improvements." } },
+    { "type": "heading", "content": { "text": "Bug Fixes" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Resolved issues and their impact. Reference ticket numbers where applicable." } },
+    { "type": "heading", "content": { "text": "Breaking Changes" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Any changes that require user action: API changes, deprecations, or migration steps." } },
+    { "type": "heading", "content": { "text": "Known Issues" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Outstanding issues in v{{version}} with workarounds and expected resolution timeline." } }
+  ]
+}

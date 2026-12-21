@@ -1,0 +1,26 @@
+{
+  "name": "Vision & Mission",
+  "nameAr": "الرؤية والرسالة",
+  "description": "Define organizational vision, mission, values, and strategic pillars",
+  "descriptionAr": "تحديد رؤية المنظمة ورسالتها وقيمها وركائزها الاستراتيجية",
+  "icon": "🌟",
+  "locale": "en",
+  "tags": ["vision", "mission", "values", "strategy"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "organization", "type": "text", "label": "Organization Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{organization}} — Vision & Mission" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Vision" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The long-term aspirational state {{organization}} is working toward. What does the world look like when {{organization}} succeeds?" } },
+    { "type": "heading", "content": { "text": "Mission" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What {{organization}} does, who it serves, and how it creates value. This should be actionable and present-tense." } },
+    { "type": "heading", "content": { "text": "Core Values" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The 3-5 non-negotiable principles that guide how {{organization}} operates, makes decisions, and treats people." } },
+    { "type": "heading", "content": { "text": "Strategic Pillars" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The 3-4 foundational areas of focus that support {{organization}}'s mission. Each pillar should map to measurable outcomes." } }
+  ]
+}

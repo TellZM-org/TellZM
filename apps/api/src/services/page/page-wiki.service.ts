@@ -1,0 +1,295 @@
+import type { PrismaClient, Prisma } from "@prisma/client";
+import type { ServiceResult } from "../../lib/service-result.js";
+import type { WikiDTO, WikiPageDTO, CreateWikiInput, AddWikiPageInput } from "@axon/shared-types";
+
+const WIKI_INCLUDE = {
+  _count: { select: { pages: true } },
+} satisfies Prisma.WikiInclude;
+
+type WikiRow = Prisma.WikiGetPayload<{ include: typeof WIKI_INCLUDE }>;
+
+function wikiToDTO(row: WikiRow): WikiDTO {
+  return {
+    id: row.id,
+    workspaceId: row.workspaceId,
+    name: row.name,
+    description: row.description,
+    homePageId: row.homePageId,
+    reviewCadenceDays: row.reviewCadenceDays,
+    createdById: row.createdById,
+    pageCount: row._count.pages,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+const WIKI_PAGE_INCLUDE = {
+  page: { select: { title: true, updatedAt: true } },
+} satisfies Prisma.WikiPageInclude;
+
+type WikiPageRow = Prisma.WikiPageGetPayload<{ include: typeof WIKI_PAGE_INCLUDE }>;
+
+function wikiPageToDTO(row: WikiPageRow, cadenceDays?: number | null): WikiPageDTO {
+  const effectiveCadence = row.reviewCadenceOverride ?? cadenceDays;
+  const lastReview = row.lastReviewedAt ?? row.createdAt;
+  const isStale = effectiveCadence
+    ? new Date().getTime() - lastReview.getTime() > effectiveCadence * 86400000
+    : false;
+
+  return {
+    id: row.id,
+    wikiId: row.wikiId,
+    pageId: row.pageId,
+    pageTitle: row.page.title ?? "Untitled",
+    expertOwnerId: row.expertOwnerId,
+    verified: row.verified,
+    verifiedById: row.verifiedById,
+    verifiedAt: row.verifiedAt?.toISOString() ?? null,
+    lastReviewedAt: row.lastReviewedAt?.toISOString() ?? null,
+    reviewCadenceOverride: row.reviewCadenceOverride,
+    sortOrder: row.sortOrder,
+    isStale,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function createWiki(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  input: CreateWikiInput,
+): Promise<ServiceResult<WikiDTO>> {
+  const page = await prisma.page.findFirst({
+    where: { id: input.homePageId, workspaceId, deletedAt: null },
+  });
+  if (!page) return { error: "NOT_FOUND", message: "Home page not found" };
+
+  const row = await prisma.$transaction(async (tx) => {
+    const wiki = await tx.wiki.create({
+      data: {
+        workspaceId,
+        name: input.name,
+        description: input.description,
+        homePageId: input.homePageId,
+        reviewCadenceDays: input.reviewCadenceDays,
+        createdById: userId,
+      },
+    });
+    await tx.wikiPage.create({
+      data: { wikiId: wiki.id, pageId: input.homePageId, sortOrder: 0 },
+    });
+    return tx.wiki.findUniqueOrThrow({ where: { id: wiki.id }, include: WIKI_INCLUDE });
+  });
+
+  return { data: wikiToDTO(row) };
+}
+
+export async function getWiki(
+  prisma: PrismaClient,
+  wikiId: string,
+): Promise<ServiceResult<WikiDTO & { pages: WikiPageDTO[] }>> {
+  const row = await prisma.wiki.findUnique({
+    where: { id: wikiId },
+    include: {
+      ...WIKI_INCLUDE,
+      pages: { include: WIKI_PAGE_INCLUDE, orderBy: { sortOrder: "asc" } },
+    },
+  });
+  if (!row) return { error: "NOT_FOUND", message: "Wiki not found" };
+
+  return {
+    data: {
+      ...wikiToDTO(row),
+      pages: row.pages.map((p) => wikiPageToDTO(p, row.reviewCadenceDays)),
+    },
+  };
+}
+
+export async function listWikis(
+  prisma: PrismaClient,
+  workspaceId: string,
+): Promise<ServiceResult<WikiDTO[]>> {
+  const rows = await prisma.wiki.findMany({
+    where: { workspaceId },
+    include: WIKI_INCLUDE,
+    orderBy: { createdAt: "desc" },
+  });
+  return { data: rows.map(wikiToDTO) };
+}
+
+export async function updateWiki(
+  prisma: PrismaClient,
+  wikiId: string,
+  input: Partial<Pick<CreateWikiInput, "name" | "description" | "reviewCadenceDays">>,
+): Promise<ServiceResult<WikiDTO>> {
+  const existing = await prisma.wiki.findUnique({ where: { id: wikiId } });
+  if (!existing) return { error: "NOT_FOUND", message: "Wiki not found" };
+
+  const row = await prisma.wiki.update({
+    where: { id: wikiId },
+    data: {
+      name: input.name,
+      description: input.description,
+      reviewCadenceDays: input.reviewCadenceDays,
+    },
+    include: WIKI_INCLUDE,
+  });
+
+  return { data: wikiToDTO(row) };
+}
+
+export async function deleteWiki(
+  prisma: PrismaClient,
+  wikiId: string,
+): Promise<ServiceResult<{ deleted: true }>> {
+  const existing = await prisma.wiki.findUnique({ where: { id: wikiId } });
+  if (!existing) return { error: "NOT_FOUND", message: "Wiki not found" };
+
+  await prisma.wiki.delete({ where: { id: wikiId } });
+  return { data: { deleted: true } };
+}
+
+export async function addPage(
+  prisma: PrismaClient,
+  wikiId: string,
+  input: AddWikiPageInput,
+): Promise<ServiceResult<WikiPageDTO>> {
+  const wiki = await prisma.wiki.findUnique({ where: { id: wikiId } });
+  if (!wiki) return { error: "NOT_FOUND", message: "Wiki not found" };
+
+  const page = await prisma.page.findFirst({
+    where: { id: input.pageId, workspaceId: wiki.workspaceId, deletedAt: null },
+  });
+  if (!page) return { error: "NOT_FOUND", message: "Page not found" };
+
+  const existing = await prisma.wikiPage.findUnique({
+    where: { wikiId_pageId: { wikiId, pageId: input.pageId } },
+  });
+  if (existing) return { error: "CONFLICT", message: "Page already in wiki" };
+
+  const maxSort = await prisma.wikiPage.aggregate({
+    where: { wikiId },
+    _max: { sortOrder: true },
+  });
+
+  const row = await prisma.wikiPage.create({
+    data: {
+      wikiId,
+      pageId: input.pageId,
+      expertOwnerId: input.expertOwnerId,
+      sortOrder: input.sortOrder ?? (maxSort._max.sortOrder ?? 0) + 1,
+    },
+    include: WIKI_PAGE_INCLUDE,
+  });
+
+  return { data: wikiPageToDTO(row, wiki.reviewCadenceDays) };
+}
+
+/**
+ * URL-guard helper (`belongs`) for /wikis/:wikiId/pages/:pageId. The child
+ * `:pageId` param carries two different row kinds on this route family: the
+ * DELETE route addresses the Page row (service removes the WikiPage join by
+ * composite key), while the verify route's `:pageId` is the WikiPage ROW id
+ * (route quirk — verifyPage expects a wikiPageId). True when pageId names a
+ * live page in the wiki's workspace OR a WikiPage row attached to this wiki.
+ */
+export async function wikiPageChildBelongsToWiki(
+  prisma: PrismaClient,
+  wikiId: string | undefined,
+  workspaceId: string,
+  pageId: string,
+): Promise<boolean> {
+  if (!wikiId) return false;
+  const page = await prisma.page.findFirst({
+    where: { id: pageId, workspaceId, deletedAt: null },
+    select: { id: true },
+  });
+  if (page) return true;
+  const wikiPage = await prisma.wikiPage.findFirst({
+    where: { id: pageId, wikiId },
+    select: { id: true },
+  });
+  return wikiPage !== null;
+}
+
+export async function removePage(
+  prisma: PrismaClient,
+  wikiId: string,
+  pageId: string,
+): Promise<ServiceResult<{ deleted: true }>> {
+  const wp = await prisma.wikiPage.findUnique({
+    where: { wikiId_pageId: { wikiId, pageId } },
+  });
+  if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+
+  await prisma.wikiPage.delete({ where: { id: wp.id } });
+  return { data: { deleted: true } };
+}
+
+export async function verifyPage(
+  prisma: PrismaClient,
+  wikiPageId: string,
+  userId: string,
+): Promise<ServiceResult<WikiPageDTO>> {
+  const wp = await prisma.wikiPage.findUnique({
+    where: { id: wikiPageId },
+    include: { wiki: true },
+  });
+  if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+
+  const row = await prisma.wikiPage.update({
+    where: { id: wikiPageId },
+    data: {
+      verified: true,
+      verifiedById: userId,
+      verifiedAt: new Date(),
+      lastReviewedAt: new Date(),
+    },
+    include: WIKI_PAGE_INCLUDE,
+  });
+
+  return { data: wikiPageToDTO(row, wp.wiki.reviewCadenceDays) };
+}
+
+export async function unverifyPage(
+  prisma: PrismaClient,
+  wikiPageId: string,
+): Promise<ServiceResult<WikiPageDTO>> {
+  const wp = await prisma.wikiPage.findUnique({
+    where: { id: wikiPageId },
+    include: { wiki: true },
+  });
+  if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+
+  const row = await prisma.wikiPage.update({
+    where: { id: wikiPageId },
+    data: {
+      verified: false,
+      verifiedById: null,
+      verifiedAt: null,
+    },
+    include: WIKI_PAGE_INCLUDE,
+  });
+
+  return { data: wikiPageToDTO(row, wp.wiki.reviewCadenceDays) };
+}
+
+export async function getStaleness(
+  prisma: PrismaClient,
+  wikiId: string,
+): Promise<ServiceResult<WikiPageDTO[]>> {
+  const wiki = await prisma.wiki.findUnique({ where: { id: wikiId } });
+  if (!wiki) return { error: "NOT_FOUND", message: "Wiki not found" };
+
+  const pages = await prisma.wikiPage.findMany({
+    where: { wikiId },
+    include: WIKI_PAGE_INCLUDE,
+    orderBy: { lastReviewedAt: "asc" },
+  });
+
+  const stale = pages
+    .map((p) => wikiPageToDTO(p, wiki.reviewCadenceDays))
+    .filter((p) => p.isStale);
+
+  return { data: stale };
+}

@@ -1,0 +1,35 @@
+{
+  "name": "Campaign Brief",
+  "nameAr": "ملخص الحملة",
+  "description": "Creative and strategic brief for a marketing campaign",
+  "descriptionAr": "ملخص إبداعي واستراتيجي لحملة تسويقية",
+  "icon": "📋",
+  "locale": "en",
+  "tags": ["campaign", "brief", "marketing"],
+  "category": "marketing",
+  "variables": [
+    { "key": "campaign_name", "type": "text", "label": "Campaign Name", "required": true },
+    { "key": "objective", "type": "text", "label": "Campaign Objective", "required": true },
+    { "key": "target_audience", "type": "text", "label": "Target Audience", "required": true },
+    { "key": "budget", "type": "text", "label": "Budget", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Campaign Brief: {{campaign_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Objective" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "{{objective}}" } },
+    { "type": "heading", "content": { "text": "Target Audience" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "{{target_audience}} — detail demographics, interests, pain points, and media habits." } },
+    { "type": "heading", "content": { "text": "Key Message" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The single most important takeaway for the audience. Supporting messages and proof points." } },
+    { "type": "heading", "content": { "text": "Creative Direction" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Tone of voice, visual style, mandatory brand elements, and deliverable formats." } },
+    { "type": "heading", "content": { "text": "Channels & Tactics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Where {{campaign_name}} will run. Specify platforms, ad formats, and content types per channel." } },
+    { "type": "heading", "content": { "text": "Budget & Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Total budget: {{budget}}. Breakdown by production, media, and contingency. Key dates and milestones." } },
+    { "type": "heading", "content": { "text": "Success Metrics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How will {{campaign_name}} be measured? Define KPIs, targets, and reporting schedule." } }
+  ]
+}

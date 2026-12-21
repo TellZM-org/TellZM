@@ -1,0 +1,113 @@
+{
+  "key": "content-engine",
+  "name": "Content Generation Engine",
+  "description": "Pipeline for editorial content — briefs become production projects with scheduled publish dates on the editorial calendar.",
+  "icon": "FileText",
+  "color": "#34D399",
+  "version": 2,
+  "primaryActionComponentRef": "comp_brief_form",
+  "components": [
+    {
+      "ref": "comp_brief_form",
+      "kind": "FORM",
+      "label": "Content Brief",
+      "spec": {
+        "name": "Content Brief",
+        "description": "Submit a new piece of content for production.",
+        "fields": [
+          {
+            "key": "title",
+            "type": "text",
+            "label": "Working title",
+            "required": true
+          },
+          {
+            "key": "format",
+            "type": "text",
+            "label": "Format (article / video / social)",
+            "required": true
+          },
+          {
+            "key": "audience",
+            "type": "text",
+            "label": "Target audience",
+            "required": false
+          },
+          {
+            "key": "key_message",
+            "type": "textarea",
+            "label": "Key message / brief",
+            "required": false
+          },
+          {
+            "key": "publish_date",
+            "type": "date",
+            "label": "Target publish date",
+            "required": true
+          },
+          {
+            "key": "owner",
+            "type": "text",
+            "label": "Owner / writer",
+            "required": false
+          },
+          {
+            "key": "notes",
+            "type": "textarea",
+            "label": "Notes",
+            "required": false
+          }
+        ]
+      }
+    },
+    {
+      "ref": "comp_content_project",
+      "kind": "PROJECT",
+      "label": "Content Production",
+      "spec": {
+        "name": "Content Production",
+        "description": "Drafting, review, and publication tasks for one piece of content.",
+        "color": "#34D399",
+        "defaultView": "BOARD"
+      }
+    },
+    {
+      "ref": "comp_publish_calendar",
+      "kind": "SUB_CALENDAR",
+      "label": "Editorial Calendar",
+      "spec": {
+        "name": "Editorial Calendar",
+        "description": "Scheduled and published content.",
+        "color": "#34D399",
+        "icon": "FileText"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "sourceComponentRef": "comp_brief_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_content_project",
+      "targetAction": "project.create_from_template",
+      "actionConfig": {
+        "title_field": "title"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "projectId",
+      "isPrimaryActionWire": true
+    },
+    {
+      "sourceComponentRef": "comp_brief_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_publish_calendar",
+      "targetAction": "calendar.create_event",
+      "actionConfig": {
+        "title_field": "title",
+        "date_field": "publish_date"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "calendarEventIds",
+      "isPrimaryActionWire": false
+    }
+  ]
+}

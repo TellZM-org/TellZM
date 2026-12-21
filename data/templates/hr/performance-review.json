@@ -1,0 +1,26 @@
+{
+  "name": "Performance Review",
+  "nameAr": "مراجعة الأداء",
+  "description": "Employee performance review template",
+  "descriptionAr": "قالب مراجعة أداء الموظف",
+  "icon": "📊",
+  "locale": "en",
+  "tags": ["hr", "performance", "review"],
+  "category": "hr",
+  "variables": [
+    { "key": "employee_name", "type": "text", "label": "Employee Name", "required": true },
+    { "key": "period", "type": "text", "label": "Review Period", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Performance Review: {{employee_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Period: {{period}}" } },
+    { "type": "heading", "content": { "text": "Achievements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key accomplishments and contributions by {{employee_name}} during {{period}}." } },
+    { "type": "heading", "content": { "text": "Areas for Growth" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Skills or behaviors where {{employee_name}} can improve. Be specific and actionable." } },
+    { "type": "heading", "content": { "text": "Goals for Next Period" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "3-5 goals for {{employee_name}} for the upcoming review period." } }
+  ]
+}

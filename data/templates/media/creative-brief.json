@@ -1,0 +1,32 @@
+{
+  "name": "Creative Brief",
+  "nameAr": "ملخص إبداعي",
+  "description": "Brief for creative team covering objectives, audience, and deliverables",
+  "descriptionAr": "ملخص للفريق الإبداعي يشمل الأهداف والجمهور والمخرجات",
+  "icon": "🎬",
+  "locale": "en",
+  "tags": ["creative", "brief", "design"],
+  "category": "media",
+  "variables": [
+    { "key": "project_name", "type": "text", "label": "Project Name", "required": true },
+    { "key": "brand", "type": "text", "label": "Brand", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Creative Brief: {{project_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Brand: {{brand}}" } },
+    { "type": "heading", "content": { "text": "Background" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Context for {{project_name}}: why this project exists, what {{brand}} is trying to achieve, and market context." } },
+    { "type": "heading", "content": { "text": "Objective" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What the creative work needs to accomplish. Be specific about the desired audience response." } },
+    { "type": "heading", "content": { "text": "Target Audience" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Who the creative is speaking to. Include insight into what moves this audience." } },
+    { "type": "heading", "content": { "text": "Key Message" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The single most important thing the audience should take away. Supporting messages and tone." } },
+    { "type": "heading", "content": { "text": "Deliverables" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List of assets needed: sizes, formats, versions, and deadlines for {{project_name}}." } },
+    { "type": "heading", "content": { "text": "Brand Guidelines" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Mandatory {{brand}} elements: logo usage, colors, fonts, do's and don'ts." } }
+  ]
+}

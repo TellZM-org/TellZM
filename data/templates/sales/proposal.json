@@ -1,0 +1,27 @@
+{
+  "name": "Proposal",
+  "nameAr": "عرض تجاري",
+  "description": "Client-facing proposal outline",
+  "descriptionAr": "مخطط عرض تجاري للعميل",
+  "icon": "📄",
+  "locale": "en",
+  "tags": ["sales", "proposal", "client"],
+  "category": "sales",
+  "variables": [
+    { "key": "client_name", "type": "text", "label": "Client Name", "required": true },
+    { "key": "project_name", "type": "text", "label": "Project Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Proposal: {{project_name}} for {{client_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Understanding" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Our understanding of {{client_name}}'s needs, challenges, and desired outcomes for {{project_name}}." } },
+    { "type": "heading", "content": { "text": "Proposed Solution" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What we will deliver for {{client_name}}: scope, approach, and methodology." } },
+    { "type": "heading", "content": { "text": "Timeline & Investment" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Project phases, milestones, deliverable dates, and pricing for {{project_name}}." } },
+    { "type": "heading", "content": { "text": "Why Us" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Relevant experience, case studies, and differentiators that make us the right partner for {{client_name}}." } }
+  ]
+}

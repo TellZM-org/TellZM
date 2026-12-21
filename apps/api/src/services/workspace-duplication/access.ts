@@ -1,0 +1,59 @@
+import { createHash } from "node:crypto";
+import type { PrismaClient } from "@prisma/client";
+import { getCompanyRole } from "../../lib/company-access.js";
+import type { DuplicateRequest } from "./types.js";
+
+export type DuplicationAuthz = "ok" | "not_found" | "forbidden";
+
+/**
+ * The queue job id for a duplication request, derived from the actor and the
+ * caller-supplied Idempotency-Key. The raw key is a shared namespace (two
+ * users could collide, one could probe another's job, and a ":" in it makes
+ * the queue library throw) — the derivation makes it per-actor and opaque.
+ */
+export function duplicationJobId(actorId: string, idempotencyKey: string): string {
+  return createHash("sha256").update(`${actorId}:${idempotencyKey}`).digest("hex");
+}
+
+/**
+ * Authorises a workspace duplication request. An outsider (no active
+ * membership of the source workspace), a non-admin of the target company and
+ * a soft-deleted target company all get "not_found" so the caller cannot
+ * confirm those entities exist; only a plain member gets the more precise
+ * "forbidden".
+ */
+export async function authorizeDuplication(
+  prisma: PrismaClient,
+  params: { sourceWorkspaceId: string; targetCompanyId: string; actorId: string },
+): Promise<DuplicationAuthz> {
+  const membership = await prisma.workspaceMember.findFirst({
+    where: {
+      workspaceId: params.sourceWorkspaceId,
+      userId: params.actorId,
+      isActive: true,
+      workspace: { deletedAt: null },
+    },
+    select: { role: true },
+  });
+
+  if (!membership) return "not_found";
+  if (membership.role !== "OWNER" && membership.role !== "ADMIN") return "forbidden";
+
+  const targetCompany = await prisma.company.findUnique({
+    where: { id: params.targetCompanyId },
+    select: { deletedAt: true },
+  });
+  if (!targetCompany || targetCompany.deletedAt) return "not_found";
+
+  const companyRole = await getCompanyRole(prisma, params.targetCompanyId, params.actorId);
+  if (!companyRole || (companyRole !== "OWNER" && companyRole !== "ADMIN")) return "not_found";
+
+  return "ok";
+}
+
+export function isJobActor(
+  jobData: Pick<DuplicateRequest, "actorId">,
+  userId: string,
+): boolean {
+  return jobData.actorId === userId;
+}

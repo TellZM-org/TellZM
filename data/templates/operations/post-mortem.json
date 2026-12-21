@@ -1,0 +1,28 @@
+{
+  "name": "Post-Mortem",
+  "nameAr": "تحليل ما بعد الحادث",
+  "description": "Blameless incident post-mortem with timeline and action items",
+  "descriptionAr": "تحليل ما بعد الحادث بدون لوم مع الجدول الزمني وخطوات العمل",
+  "icon": "🔍",
+  "locale": "en",
+  "tags": ["operations", "incident", "post-mortem"],
+  "category": "operations",
+  "variables": [
+    { "key": "incident_title", "type": "text", "label": "Incident Title", "required": true },
+    { "key": "date", "type": "text", "label": "Incident Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Post-Mortem: {{incident_title}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Date: {{date}}" } },
+    { "type": "heading", "content": { "text": "Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What happened, impact (duration, affected users), and severity of {{incident_title}}." } },
+    { "type": "heading", "content": { "text": "Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Chronological sequence of events from detection to resolution." } },
+    { "type": "heading", "content": { "text": "Root Cause" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The underlying cause of {{incident_title}}. Use 5 Whys or other root cause analysis." } },
+    { "type": "heading", "content": { "text": "Action Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Preventive and detective measures to avoid recurrence. Assign owners and deadlines." } }
+  ]
+}

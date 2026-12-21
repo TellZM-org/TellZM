@@ -1,0 +1,7 @@
+{
+  // For `tsx --test` runs of the node:test suites (see scripts/gates.sh).
+  // tsconfig.json keeps jsx "preserve" for Next's SWC; tsx would then fall
+  // back to classic React.createElement and fail with "React is not defined".
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "jsx": "react-jsx" }
+}

@@ -1,0 +1,59 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Nothing here gets a secret or may write, so a pull request from anybody can run.
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate --schema packages/db/prisma/schema.prisma
+      - run: npm run build --workspace=packages/shared-types --workspace=packages/page-doc --workspace=packages/db
+      - run: node scripts/check-edition-boundary.mjs
+      - run: bash scripts/check-import-extensions.sh
+      - run: npm run typecheck
+      - run: npm run build --workspace=apps/web
+        env: { NEXT_PUBLIC_API_URL: /api, NEXT_PUBLIC_SOCKET_URL: / }
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { folder: apps/api, shard: 1/4 }
+          - { folder: apps/api, shard: 2/4 }
+          - { folder: apps/api, shard: 3/4 }
+          - { folder: apps/api, shard: 4/4 }
+          - { folder: apps/web, shard: 1/2 }
+          - { folder: apps/web, shard: 2/2 }
+          - { folder: packages/page-doc, shard: 1/1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate --schema packages/db/prisma/schema.prisma
+      - run: npm run build --workspace=packages/shared-types --workspace=packages/page-doc --workspace=packages/db
+      # The tests start their own databases in Docker.
+      - run: npx vitest run --shard=${{ matrix.part.shard }}
+        working-directory: ${{ matrix.part.folder }}
+      # A few older tests of the web use the test program of Node.
+      - if: matrix.part.folder == 'apps/web' && matrix.part.shard == '1/2'
+        run: npm run test:node --workspace=apps/web

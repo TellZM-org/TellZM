@@ -1,0 +1,28 @@
+{
+  "name": "Feature Spec",
+  "nameAr": "مواصفات الميزة",
+  "description": "Lightweight feature specification for engineering handoff",
+  "descriptionAr": "مواصفات خفيفة للميزة لتسليم الهندسة",
+  "icon": "⚙️",
+  "locale": "en",
+  "tags": ["feature", "spec", "engineering"],
+  "category": "product",
+  "variables": [
+    { "key": "feature_name", "type": "text", "label": "Feature Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Feature Spec: {{feature_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Brief description of {{feature_name}} and why it matters to users." } },
+    { "type": "heading", "content": { "text": "Scope" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What is included in {{feature_name}} (in scope) and what is explicitly excluded (out of scope)." } },
+    { "type": "heading", "content": { "text": "Behavior" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Detailed behavior description: inputs, outputs, edge cases, error states, and default values." } },
+    { "type": "heading", "content": { "text": "API Changes" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "New or modified endpoints, request/response shapes, and backward compatibility notes." } },
+    { "type": "heading", "content": { "text": "Acceptance Criteria" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Given/When/Then scenarios that define when {{feature_name}} is complete and working correctly." } }
+  ]
+}

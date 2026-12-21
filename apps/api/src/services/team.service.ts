@@ -1,0 +1,242 @@
+import type { PrismaClient } from "@prisma/client";
+import type {
+  CreateTeamInput,
+  UpdateTeamInput,
+  AddTeamMemberInput,
+} from "@axon/shared-types";
+import type { ServiceResult } from "../lib/service-result.js";
+import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+
+// ─── Helpers ──────────────────────────────────────────────────
+
+async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
+  return prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
+  });
+}
+
+async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: string) {
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    select: { id: true, workspaceId: true, leadId: true },
+  });
+  if (!team) return null;
+
+  const member = await verifyWorkspaceMember(prisma, team.workspaceId, userId);
+  if (!member) return null;
+
+  return { team, member };
+}
+
+function isAdminOrOwner(role: string): boolean {
+  return role === "OWNER" || role === "ADMIN";
+}
+
+const teamListInclude = {
+  lead: { select: { id: true, name: true, email: true } },
+  _count: { select: { members: true } },
+};
+
+const teamDetailInclude = {
+  lead: { select: { id: true, name: true, email: true } },
+  members: {
+    include: {
+      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+    },
+    orderBy: { joinedAt: "asc" as const },
+  },
+};
+
+// ─── CRUD ─────────────────────────────────────────────────────
+
+export async function listTeams(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+): Promise<ServiceResult<unknown[]>> {
+  const member = await verifyWorkspaceMember(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
+
+  const teams = await prisma.team.findMany({
+    where: { workspaceId },
+    include: teamListInclude,
+    orderBy: { name: "asc" },
+  });
+
+  const result = teams.map((t) => ({
+    id: t.id,
+    name: t.name,
+    description: t.description,
+    leadId: t.leadId,
+    color: t.color,
+    memberCount: t._count.members,
+    lead: t.lead,
+  }));
+
+  return { data: result };
+}
+
+export async function getTeam(
+  prisma: PrismaClient,
+  teamId: string,
+  userId: string,
+): Promise<ServiceResult<unknown>> {
+  const team = await prisma.team.findUnique({
+    where: { id: teamId },
+    include: teamDetailInclude,
+  });
+  if (!team) return { error: "NOT_FOUND", message: "Team not found" };
+
+  const member = await verifyWorkspaceMember(prisma, team.workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
+
+  return { data: team };
+}
+
+export async function createTeam(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  data: CreateTeamInput,
+): Promise<ServiceResult<unknown>> {
+  const member = await verifyWorkspaceMember(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
+  if (!isAdminOrOwner(member.role)) return { error: "FORBIDDEN", message: "Only admins and owners can create teams" };
+
+  const team = await prisma.team.create({
+    data: {
+      workspaceId,
+      name: data.name,
+      description: data.description,
+      color: data.color,
+    },
+    include: teamDetailInclude,
+  });
+
+  return { data: team };
+}
+
+export async function updateTeam(
+  prisma: PrismaClient,
+  teamId: string,
+  userId: string,
+  data: UpdateTeamInput,
+): Promise<ServiceResult<unknown>> {
+  const access = await verifyTeamAccess(prisma, teamId, userId);
+  if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
+
+  const { team, member } = access;
+  const isLead = team.leadId === userId;
+  if (!isAdminOrOwner(member.role) && !isLead) {
+    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can update this team" };
+  }
+
+  // A body-borne leadId must be an ACTIVE member of the team's workspace —
+  // anything else is "User not found" and nothing is stored (the response
+  // include would otherwise return that user's name and email).
+  if (data.leadId !== undefined && data.leadId !== null) {
+    if (!(await isActiveWorkspaceMember(prisma, team.workspaceId, data.leadId))) {
+      return { error: "NOT_FOUND", message: "User not found" };
+    }
+  }
+
+  const updated = await prisma.team.update({
+    where: { id: teamId },
+    data: {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.description !== undefined && { description: data.description }),
+      ...(data.color !== undefined && { color: data.color }),
+      ...(data.leadId !== undefined && { leadId: data.leadId }),
+    },
+    include: teamDetailInclude,
+  });
+
+  return { data: updated };
+}
+
+export async function deleteTeam(
+  prisma: PrismaClient,
+  teamId: string,
+  userId: string,
+): Promise<ServiceResult<{ deleted: true }>> {
+  const access = await verifyTeamAccess(prisma, teamId, userId);
+  if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
+
+  if (!isAdminOrOwner(access.member.role)) {
+    return { error: "FORBIDDEN", message: "Only admins and owners can delete teams" };
+  }
+
+  await prisma.team.delete({ where: { id: teamId } });
+  return { data: { deleted: true } };
+}
+
+// ─── Members ─────────────────────────────────────────────────
+
+export async function addMember(
+  prisma: PrismaClient,
+  teamId: string,
+  userId: string,
+  data: AddTeamMemberInput,
+): Promise<ServiceResult<unknown>> {
+  const access = await verifyTeamAccess(prisma, teamId, userId);
+  if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
+
+  const { team, member } = access;
+  const isLead = team.leadId === userId;
+  if (!isAdminOrOwner(member.role) && !isLead) {
+    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can add members" };
+  }
+
+  // Verify target user is a workspace member
+  const targetMember = await verifyWorkspaceMember(prisma, team.workspaceId, data.userId);
+  if (!targetMember) return { error: "NOT_FOUND", message: "User is not a member of this workspace" };
+
+  const existing = await prisma.teamMember.findUnique({
+    where: { teamId_userId: { teamId, userId: data.userId } },
+  });
+  if (existing) return { error: "CONFLICT", message: "User is already a member of this team" };
+
+  const teamMember = await prisma.teamMember.create({
+    data: {
+      teamId,
+      userId: data.userId,
+      role: data.role,
+    },
+    include: {
+      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+    },
+  });
+
+  return { data: teamMember };
+}
+
+export async function removeMember(
+  prisma: PrismaClient,
+  teamId: string,
+  userId: string,
+  targetUserId: string,
+): Promise<ServiceResult<{ deleted: true }>> {
+  const access = await verifyTeamAccess(prisma, teamId, userId);
+  if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
+
+  const { team, member } = access;
+  const isLead = team.leadId === userId;
+  if (!isAdminOrOwner(member.role) && !isLead) {
+    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can remove members" };
+  }
+
+  const existing = await prisma.teamMember.findUnique({
+    where: { teamId_userId: { teamId, userId: targetUserId } },
+  });
+  if (!existing) return { error: "NOT_FOUND", message: "User is not a member of this team" };
+
+  // Cannot remove the last member
+  const memberCount = await prisma.teamMember.count({ where: { teamId } });
+  if (memberCount <= 1) return { error: "FORBIDDEN", message: "Cannot remove the last member of a team" };
+
+  await prisma.teamMember.delete({
+    where: { teamId_userId: { teamId, userId: targetUserId } },
+  });
+
+  return { data: { deleted: true } };
+}

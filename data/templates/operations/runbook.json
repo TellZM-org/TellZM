@@ -1,0 +1,26 @@
+{
+  "name": "Runbook",
+  "nameAr": "دليل التشغيل",
+  "description": "Operational runbook for incident response or routine operations",
+  "descriptionAr": "دليل تشغيلي للاستجابة للحوادث أو العمليات الروتينية",
+  "icon": "🔧",
+  "locale": "en",
+  "tags": ["operations", "runbook", "incident"],
+  "category": "operations",
+  "variables": [
+    { "key": "system_name", "type": "text", "label": "System / Service Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Runbook: {{system_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What {{system_name}} does, its dependencies, and who is responsible for it." } },
+    { "type": "heading", "content": { "text": "Common Scenarios" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Typical operational tasks for {{system_name}}: restarts, scaling, deployments, and health checks." } },
+    { "type": "heading", "content": { "text": "Incident Response" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Step-by-step actions when {{system_name}} is down or degraded. Escalation path and communication plan." } },
+    { "type": "heading", "content": { "text": "Contacts" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "On-call rotation, escalation contacts, and vendor support information for {{system_name}}." } }
+  ]
+}

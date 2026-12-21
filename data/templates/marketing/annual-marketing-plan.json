@@ -1,0 +1,56 @@
+{
+  "name": "Annual Marketing Plan",
+  "nameAr": "الخطة التسويقية السنوية",
+  "description": "Full-year marketing plan with budget, channels, and regional considerations",
+  "descriptionAr": "خطة تسويقية سنوية مع الميزانية والقنوات والاعتبارات الإقليمية",
+  "icon": "📣",
+  "locale": "en",
+  "tags": ["marketing", "annual", "strategy", "budget"],
+  "category": "marketing",
+  "variables": [
+    { "key": "client", "type": "text", "label": "Client / Brand", "required": true },
+    { "key": "budget", "type": "text", "label": "Annual Budget", "required": true },
+    { "key": "start_date", "type": "text", "label": "Start Date", "required": true },
+    { "key": "region", "type": "select", "label": "Region", "required": true, "options": ["MENA", "US", "EU"] }
+  ],
+  "actions": [
+    {
+      "type": "create_project",
+      "config": {
+        "name": "{{client}} Marketing Plan",
+        "sections": ["Strategy & Research", "Content & Creative", "Media & Distribution", "Analytics & Reporting"]
+      }
+    }
+  ],
+  "conditions": [
+    {
+      "field": "region",
+      "operator": "equals",
+      "value": "MENA",
+      "then": {
+        "addBlocks": [
+          { "type": "heading", "content": { "text": "ZATCA & Regulatory Compliance" }, "props": { "level": 2 } },
+          { "type": "paragraph", "content": { "text": "Ensure all advertising spend and invoicing complies with ZATCA e-invoicing requirements. Document VAT treatment for media buying and agency fees." } }
+        ]
+      }
+    }
+  ],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{client}} — Annual Marketing Plan" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Annual budget: {{budget}} | Start: {{start_date}} | Region: {{region}}" } },
+    { "type": "heading", "content": { "text": "Strategic Objectives" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Define 3-5 measurable marketing objectives for {{client}}. Tie each to business outcomes (revenue, leads, brand awareness)." } },
+    { "type": "heading", "content": { "text": "Target Audience" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Primary and secondary audience segments for {{client}} in the {{region}} market. Include demographics, psychographics, and media consumption habits." } },
+    { "type": "heading", "content": { "text": "Channel Strategy" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Allocate the {{budget}} budget across channels: digital (social, search, display), traditional (TV, radio, print, OOH), and owned media." } },
+    { "type": "heading", "content": { "text": "Content Plan" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Monthly content themes, formats, and production schedule. Include always-on content and campaign-specific bursts." } },
+    { "type": "heading", "content": { "text": "Budget Breakdown" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Detailed allocation of {{budget}} by quarter, channel, and campaign. Include agency fees, production costs, and media spend." } },
+    { "type": "heading", "content": { "text": "KPIs & Measurement" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Metrics framework: awareness (reach, impressions), consideration (engagement, traffic), conversion (leads, sales). Reporting cadence and tools." } },
+    { "type": "heading", "content": { "text": "Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Month-by-month activity plan starting {{start_date}}. Include campaign flights, content drops, and review checkpoints." } }
+  ]
+}

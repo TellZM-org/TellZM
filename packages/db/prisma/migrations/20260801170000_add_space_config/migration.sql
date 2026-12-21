@@ -1,0 +1,11 @@
+-- Per-space behaviour config: terminology, enabled view types, required fields.
+--
+-- Nullable by design. Absent config means "defaults" (resolveSpaceBehaviour in
+-- @axon/shared-types), so there is no backfill and every existing space keeps
+-- rendering exactly as it does today.
+--
+-- Written targeted rather than generated: `prisma migrate diff` against this
+-- database emits ~100 unrelated FK drops from pre-existing migration-history
+-- drift, and `migrate dev` prompts for a full reset. Neither is acceptable for
+-- adding one nullable column.
+ALTER TABLE "Space" ADD COLUMN "config" JSONB;

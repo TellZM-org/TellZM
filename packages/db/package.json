@@ -1,0 +1,19 @@
+{
+  "name": "@axon/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@prisma/client": "^5"
+  },
+  "devDependencies": {
+    "prisma": "^5",
+    "typescript": "^5"
+  }
+}

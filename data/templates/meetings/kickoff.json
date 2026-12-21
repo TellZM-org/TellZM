@@ -1,0 +1,30 @@
+{
+  "name": "Project Kickoff",
+  "nameAr": "اجتماع انطلاق المشروع",
+  "description": "Project kickoff meeting agenda and alignment",
+  "descriptionAr": "جدول أعمال اجتماع انطلاق المشروع والمواءمة",
+  "icon": "🏁",
+  "locale": "en",
+  "tags": ["meeting", "kickoff", "project"],
+  "category": "meetings",
+  "variables": [
+    { "key": "project_name", "type": "text", "label": "Project Name", "required": true },
+    { "key": "sponsor", "type": "text", "label": "Project Sponsor", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Kickoff: {{project_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Sponsor: {{sponsor}}" } },
+    { "type": "heading", "content": { "text": "Project Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What is {{project_name}}, why are we doing it, and what does success look like?" } },
+    { "type": "heading", "content": { "text": "Scope & Deliverables" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What is in scope, what is out of scope, and key deliverables with deadlines." } },
+    { "type": "heading", "content": { "text": "Roles & Responsibilities" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Team members, their roles, and RACI for key workstreams." } },
+    { "type": "heading", "content": { "text": "Timeline & Milestones" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "High-level timeline, phase gates, and key milestone dates for {{project_name}}." } },
+    { "type": "heading", "content": { "text": "Next Steps" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Immediate action items coming out of the kickoff. First sprint or phase plan." } }
+  ]
+}

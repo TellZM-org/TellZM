@@ -1,0 +1,26 @@
+# One address for everything, so the browser needs no exceptions between the web and the API.
+{$SCHEME}://{$DOMAIN} {
+	{$CERTIFICATE}
+	encode zstd gzip
+
+	handle_path /api/* {
+		reverse_proxy api:4000
+	}
+
+	# Addresses that other programs use or that stand in stored records: to the API as they are.
+	@api path /socket.io/* /uploads/* /thumbnails/* /mcp /mcp/* /.well-known/oauth-* /.well-known/openid-configuration /register /oauth/token /oauth/revoke /data-apis/* /webhooks/*
+	handle @api {
+		reverse_proxy api:4000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# The diagram editor has an address of its own: the app tells its messages from others by where they come from.
+{$SCHEME}://draw.{$DOMAIN} {
+	{$CERTIFICATE}
+	encode zstd gzip
+	reverse_proxy drawio:8080
+}

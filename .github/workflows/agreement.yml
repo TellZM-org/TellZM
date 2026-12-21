@@ -1,0 +1,22 @@
+name: Contributor agreement
+# Apart from the checks: a change of the description must not start them again or cancel them.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  agreement:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The contributor agreement is accepted
+        env:
+          # Through the environment, never inside the script: the text comes from outside.
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$BODY" | grep -qiE '^\s*[-*] \[x\] I have read the \[contributor agreement\]' || {
+            echo "::error::Please read CLA.md and tick the box in the description of the pull request."
+            exit 1
+          }

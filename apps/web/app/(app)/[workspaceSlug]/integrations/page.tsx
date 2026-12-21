@@ -1,0 +1,264 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { useParams } from "next/navigation";
+import { IntegrationList } from "../../../../src/components/integrations/IntegrationList";
+import { IntegrationMappingsDialog } from "../../../../src/components/integrations/IntegrationMappingsDialog";
+import { WebhookEndpointPanel } from "../../../../src/components/integrations/WebhookEndpointPanel";
+import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { api, ApiError } from "../../../../src/lib/api-client";
+import { absoluteApiUrl } from "../../../../src/lib/api-url";
+
+type Integration = {
+  id: string;
+  provider: string;
+  name: string;
+  isActive: boolean;
+  archivedAt: string | null;
+  lastSyncAt: string | null;
+  syncStatus: string | null;
+  config: Record<string, unknown>;
+  mappings: Array<{
+    id: string;
+    sourceEntity: string;
+    targetEntity: string;
+    direction: string;
+    isActive: boolean;
+  }>;
+};
+
+type WebhookEndpoint = {
+  id: string;
+  name: string;
+  secret: string;
+  url: string | null;
+  events: string[];
+  isInbound: boolean;
+  isActive: boolean;
+  requireSignature: boolean;
+  createdAt: string;
+};
+
+type WebhookDelivery = {
+  id: string;
+  event: string;
+  statusCode: number | null;
+  response?: string | null;
+  attempt: number;
+  deliveredAt: string | null;
+  createdAt: string;
+};
+
+export default function IntegrationsPage() {
+  const params = useParams<{ workspaceSlug: string }>();
+  const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
+  const workspaceId = workspace?.id;
+
+  const [integrations, setIntegrations] = useState<Integration[]>([]);
+  const [webhookEndpoints, setWebhookEndpoints] = useState<WebhookEndpoint[]>([]);
+  const [signatureCutoverDate, setSignatureCutoverDate] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<Record<string, WebhookDelivery[]>>({});
+  const [configuringId, setConfiguringId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [webhookCreateError, setWebhookCreateError] = useState<string | null>(null);
+
+  const fetchIntegrations = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const qs = showArchived ? "?includeArchived=true" : "";
+      const data = await api.get<Integration[]>(
+        `/workspaces/${workspaceId}/integrations${qs}`
+      );
+      setIntegrations(data);
+    } catch {
+      // silently fail — list stays empty
+    }
+  }, [workspaceId, showArchived]);
+
+  const fetchWebhookEndpoints = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const { data, meta } = await api.getWithMeta<WebhookEndpoint[]>(
+        `/workspaces/${workspaceId}/webhook-endpoints`
+      );
+      setWebhookEndpoints(data);
+      setSignatureCutoverDate(meta.signatureCutoverDate ?? null);
+    } catch {
+      // silently fail
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void fetchIntegrations();
+    void fetchWebhookEndpoints();
+  }, [fetchIntegrations, fetchWebhookEndpoints]);
+
+  // ─── Integration handlers ─────────────────────────────────────
+
+  const handleSync = useCallback(async (id: string) => {
+    try {
+      await api.post(`/integrations/${id}/sync`);
+      await fetchIntegrations();
+    } catch {
+      // TODO: toast error
+    }
+  }, [fetchIntegrations]);
+
+  const handleDisconnect = useCallback(async (id: string) => {
+    try {
+      await api.delete(`/integrations/${id}`);
+      await fetchIntegrations();
+    } catch {
+      // TODO: toast error
+    }
+  }, [fetchIntegrations]);
+
+  const handleTogglePause = useCallback(
+    async (id: string, nextActive: boolean) => {
+      try {
+        await api.patch(`/integrations/${id}`, { isActive: nextActive });
+        await fetchIntegrations();
+      } catch {
+        // TODO: toast error
+      }
+    },
+    [fetchIntegrations],
+  );
+
+  const handleToggleArchive = useCallback(
+    async (id: string, nextArchived: boolean) => {
+      try {
+        await api.patch(`/integrations/${id}`, {
+          archivedAt: nextArchived ? new Date().toISOString() : null,
+        });
+        await fetchIntegrations();
+      } catch {
+        // TODO: toast error
+      }
+    },
+    [fetchIntegrations],
+  );
+
+  // ─── Webhook endpoint handlers ────────────────────────────────
+
+  const handleCreateEndpoint = useCallback(
+    async (data: { name: string; events: string[]; isInbound: boolean; url?: string }) => {
+      if (!workspaceId) return;
+      setWebhookCreateError(null);
+      try {
+        const created = await api.post<WebhookEndpoint>(`/workspaces/${workspaceId}/webhook-endpoints`, data);
+        await fetchWebhookEndpoints();
+        if (created.secret) {
+          setWebhookEndpoints((prev) => {
+            const rest = prev.filter((e) => e.id !== created.id);
+            return [...rest, created];
+          });
+        }
+      } catch (err) {
+        setWebhookCreateError(err instanceof ApiError ? err.message : "Could not create that endpoint.");
+        throw err;
+      }
+    },
+    [workspaceId, fetchWebhookEndpoints],
+  );
+
+  const handleToggleWebhookActive = useCallback(
+    async (id: string, active: boolean) => {
+      try {
+        await api.patch(`/webhook-endpoints/${id}`, { isActive: active });
+        await fetchWebhookEndpoints();
+      } catch {
+        // TODO: toast error
+      }
+    },
+    [fetchWebhookEndpoints]
+  );
+
+  const handleDeleteEndpoint = useCallback(
+    async (id: string) => {
+      try {
+        await api.delete(`/webhook-endpoints/${id}`);
+        await fetchWebhookEndpoints();
+      } catch {
+        // TODO: toast error
+      }
+    },
+    [fetchWebhookEndpoints]
+  );
+
+  const handleLoadDeliveries = useCallback(async (endpointId: string) => {
+    try {
+      const data = await api.get<WebhookDelivery[]>(
+        `/webhook-endpoints/${endpointId}/deliveries`
+      );
+      setDeliveries((prev) => ({ ...prev, [endpointId]: data }));
+    } catch {
+      // silently fail
+    }
+  }, []);
+
+  const apiBaseUrl = absoluteApiUrl();
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+        <h1 className="text-lg font-semibold text-text">Integrations</h1>
+      </div>
+      <div className="flex-1 overflow-y-auto p-6 space-y-8">
+        {/* Connected integrations */}
+        <section>
+          <IntegrationList
+            integrations={integrations}
+            workspaceId={workspaceId}
+            showArchived={showArchived}
+            onToggleShowArchived={() => setShowArchived((s) => !s)}
+            onSync={handleSync}
+            onConfigure={setConfiguringId}
+            onDisconnect={handleDisconnect}
+            onTogglePause={handleTogglePause}
+            onToggleArchive={handleToggleArchive}
+            onCreated={fetchIntegrations}
+          />
+        </section>
+
+        {/* Mapping editor (modal) */}
+        <IntegrationMappingsDialog
+          integration={
+            configuringId
+              ? (() => {
+                  const found = integrations.find((i) => i.id === configuringId);
+                  if (!found) return null;
+                  return {
+                    id: found.id,
+                    provider: found.provider,
+                    name: found.name,
+                    config: found.config,
+                    lastSyncAt: found.lastSyncAt,
+                    syncStatus: found.syncStatus,
+                  };
+                })()
+              : null
+          }
+          open={!!configuringId}
+          onClose={() => setConfiguringId(null)}
+          onChanged={fetchIntegrations}
+        />
+
+        {/* Webhook endpoints */}
+        <section className="border-t border-border pt-6">
+          <WebhookEndpointPanel
+            endpoints={webhookEndpoints}
+            deliveries={deliveries}
+            baseUrl={apiBaseUrl}
+            signatureCutoverDate={signatureCutoverDate}
+            onCreateEndpoint={handleCreateEndpoint}
+            createError={webhookCreateError}
+            onToggleActive={handleToggleWebhookActive}
+            onDelete={handleDeleteEndpoint}
+            onLoadDeliveries={handleLoadDeliveries}
+          />
+        </section>
+      </div>
+    </div>
+  );
+}

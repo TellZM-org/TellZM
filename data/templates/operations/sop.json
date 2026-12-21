@@ -1,0 +1,26 @@
+{
+  "name": "Standard Operating Procedure",
+  "nameAr": "إجراء تشغيلي معياري",
+  "description": "Step-by-step SOP for repeatable processes",
+  "descriptionAr": "إجراء تشغيلي معياري خطوة بخطوة للعمليات المتكررة",
+  "icon": "📋",
+  "locale": "en",
+  "tags": ["operations", "sop", "process"],
+  "category": "operations",
+  "variables": [
+    { "key": "process_name", "type": "text", "label": "Process Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "SOP: {{process_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Purpose" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Why {{process_name}} exists and when it should be followed." } },
+    { "type": "heading", "content": { "text": "Prerequisites" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Tools, access, and knowledge required before starting {{process_name}}." } },
+    { "type": "heading", "content": { "text": "Steps" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "1. [First step]\n2. [Second step]\n3. [Third step]\n4. [Verification step]" } },
+    { "type": "heading", "content": { "text": "Troubleshooting" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Common issues during {{process_name}} and how to resolve them." } }
+  ]
+}

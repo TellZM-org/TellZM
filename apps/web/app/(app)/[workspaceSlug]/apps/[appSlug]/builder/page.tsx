@@ -1,0 +1,35 @@
+"use client";
+
+import { Loader2 } from "lucide-react";
+import { useWorkspaces } from "../../../../../../src/hooks/useWorkspace";
+import { useApps } from "../../../../../../src/hooks/useApps";
+import { AppBuilder } from "../../../../../../src/components/apps/AppBuilder/AppBuilder";
+
+export default function AppBuilderPage({
+  params,
+}: {
+  params: { workspaceSlug: string; appSlug: string };
+}) {
+  const { data: workspaces } = useWorkspaces();
+  const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
+  const { data: apps } = useApps(workspace?.id ?? "");
+  const app = apps?.find((a) => a.slug === params.appSlug);
+
+  if (!workspace || !apps) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 size={20} className="animate-spin text-[var(--color-text-muted)]" />
+      </div>
+    );
+  }
+
+  if (!app) {
+    return (
+      <div className="flex items-center justify-center h-full text-sm text-[var(--color-text-muted)]">
+        App not found.
+      </div>
+    );
+  }
+
+  return <AppBuilder appId={app.id} workspaceSlug={params.workspaceSlug} workspaceId={workspace.id} />;
+}

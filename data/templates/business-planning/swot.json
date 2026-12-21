@@ -1,0 +1,28 @@
+{
+  "name": "SWOT Analysis",
+  "nameAr": "تحليل SWOT",
+  "description": "Structured strengths, weaknesses, opportunities, and threats analysis",
+  "descriptionAr": "تحليل منظم لنقاط القوة والضعف والفرص والتهديدات",
+  "icon": "🔍",
+  "locale": "en",
+  "tags": ["strategy", "analysis", "planning"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "subject", "type": "text", "label": "Subject (company, product, or initiative)", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "SWOT Analysis: {{subject}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Strengths" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Internal advantages that give {{subject}} a competitive edge. What does {{subject}} do well? What unique resources or capabilities exist?" } },
+    { "type": "heading", "content": { "text": "Weaknesses" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Internal limitations that hinder {{subject}}. Where are the gaps in resources, skills, or processes?" } },
+    { "type": "heading", "content": { "text": "Opportunities" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "External factors that {{subject}} can capitalize on. Market trends, regulatory changes, emerging technologies, or unmet customer needs." } },
+    { "type": "heading", "content": { "text": "Threats" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "External risks that could impact {{subject}} negatively. Competitive pressure, market shifts, economic conditions, or regulatory risks." } },
+    { "type": "heading", "content": { "text": "Action Plan" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Based on the analysis above, define concrete actions: leverage strengths to capture opportunities, address weaknesses, and mitigate threats." } }
+  ]
+}

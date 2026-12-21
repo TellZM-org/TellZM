@@ -1,0 +1,472 @@
+import type { PrismaClient } from "@prisma/client";
+import type {
+  GrantPermissionInput,
+  PermissionDTO,
+  PermissionAuditLogDTO,
+  EffectivePermissionsDTO,
+  PermissionSubjectType,
+  PermissionResourceType,
+  PermissionLevel,
+  PermissionAction,
+} from "@axon/shared-types";
+import type { ServiceResult } from "../lib/service-result.js";
+import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { getEffectivePermissions as getEffectivePermsFromCheck } from "./permission-check.js";
+
+// ─── Helpers ──────────────────────────────────────────────────
+
+async function verifyAdminOrOwner(prisma: PrismaClient, workspaceId: string, userId: string) {
+  const member = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
+  });
+  if (!member) return null;
+  if (member.role !== "OWNER" && member.role !== "ADMIN") return null;
+  return member;
+}
+
+/**
+ * Spec 078 T076 (review R3, F1): subject and resource ids arrive in the
+ * request BODY, which the URL workspace guard cannot see. Before any grant is
+ * read or written, both must belong to the URL workspace — a USER subject must
+ * be an ACTIVE member of it, a TEAM subject must be one of its teams, and the
+ * resource row (by type) must carry the workspace's id (a WORKSPACE resource
+ * must be the workspace itself). Foreign or missing ids answer the same
+ * NOT_FOUND a missing id gets.
+ */
+async function assertSubjectInWorkspace(
+  prisma: PrismaClient,
+  workspaceId: string,
+  subjectType: PermissionSubjectType,
+  subjectId: string,
+): Promise<boolean> {
+  if (subjectType === "USER") {
+    return isActiveWorkspaceMember(prisma, workspaceId, subjectId);
+  }
+  const team = await prisma.team.findFirst({
+    where: { id: subjectId, workspaceId },
+    select: { id: true },
+  });
+  return team !== null;
+}
+
+async function assertResourceInWorkspace(
+  prisma: PrismaClient,
+  workspaceId: string,
+  resourceType: PermissionResourceType,
+  resourceId: string | null | undefined,
+): Promise<boolean> {
+  if (resourceId === null || resourceId === undefined) return true;
+  if (resourceType === "WORKSPACE") return resourceId === workspaceId;
+  switch (resourceType) {
+    case "PROJECT":
+      return (await prisma.project.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    case "WORKFLOW":
+      return (await prisma.workflow.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    case "TEAM":
+      return (await prisma.team.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    case "ROUTINE":
+      return (await prisma.routine.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    case "TEMPLATE":
+      return (await prisma.template.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    case "INTEGRATION":
+      return (await prisma.integration.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Name resolution for DTOs. The `workspaceId` scopes TEAM subjects and every
+ * resource lookup to the workspace, so a row that names a foreign id (e.g.
+ * planted before the R3 fix) resolves to "Unknown Team"/null instead of
+ * leaking another workspace's names. USER subjects still resolve globally:
+ * permission rows legitimately name former members, whose names an admin of
+ * the workspace must keep seeing.
+ */
+async function resolveSubjectName(
+  prisma: PrismaClient,
+  workspaceId: string,
+  subjectType: PermissionSubjectType,
+  subjectId: string,
+): Promise<{ id: string; name: string; type: "team" | "user" }> {
+  if (subjectType === "TEAM") {
+    const team = await prisma.team.findFirst({
+      where: { id: subjectId, workspaceId },
+      select: { id: true, name: true },
+    });
+    return { id: subjectId, name: team?.name ?? "Unknown Team", type: "team" };
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: subjectId },
+    select: { id: true, name: true, email: true },
+  });
+  return { id: subjectId, name: user?.name ?? user?.email ?? "Unknown User", type: "user" };
+}
+
+async function resolveResourceName(
+  prisma: PrismaClient,
+  workspaceId: string,
+  resourceType: PermissionResourceType,
+  resourceId: string | null,
+): Promise<{ id: string | null; name: string | null }> {
+  if (!resourceId) return { id: null, name: null };
+
+  let name: string | null = null;
+
+  switch (resourceType) {
+    case "PROJECT": {
+      const project = await prisma.project.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = project?.name ?? null;
+      break;
+    }
+    case "WORKFLOW": {
+      const workflow = await prisma.workflow.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = workflow?.name ?? null;
+      break;
+    }
+    case "TEAM": {
+      const team = await prisma.team.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = team?.name ?? null;
+      break;
+    }
+    case "ROUTINE": {
+      const routine = await prisma.routine.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = routine?.name ?? null;
+      break;
+    }
+    case "TEMPLATE": {
+      const template = await prisma.template.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = template?.name ?? null;
+      break;
+    }
+    case "INTEGRATION": {
+      const integration = await prisma.integration.findFirst({
+        where: { id: resourceId, workspaceId },
+        select: { name: true },
+      });
+      name = integration?.name ?? null;
+      break;
+    }
+    case "WORKSPACE": {
+      // Only the URL workspace's own name is resolvable — a foreign workspace
+      // id on a row resolves to null, never to that workspace's name.
+      if (resourceId !== workspaceId) break;
+      const workspace = await prisma.workspace.findUnique({
+        where: { id: resourceId },
+        select: { name: true },
+      });
+      name = workspace?.name ?? null;
+      break;
+    }
+  }
+
+  return { id: resourceId, name };
+}
+
+async function writeAuditLog(
+  prisma: PrismaClient,
+  data: {
+    workspaceId: string;
+    actorId: string;
+    action: PermissionAction;
+    subjectType: PermissionSubjectType;
+    subjectId: string;
+    resourceType: PermissionResourceType;
+    resourceId: string | null;
+    oldLevel: PermissionLevel | null;
+    newLevel: PermissionLevel | null;
+  },
+) {
+  return prisma.permissionAuditLog.create({
+    data: {
+      workspaceId: data.workspaceId,
+      actorId: data.actorId,
+      action: data.action,
+      subjectType: data.subjectType,
+      subjectId: data.subjectId,
+      resourceType: data.resourceType,
+      resourceId: data.resourceId ?? undefined,
+      oldLevel: data.oldLevel ?? undefined,
+      newLevel: data.newLevel ?? undefined,
+    },
+  });
+}
+
+// ─── Service Functions ────────────────────────────────────────
+
+export async function listPermissions(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  filters?: { subjectType?: PermissionSubjectType; resourceType?: PermissionResourceType },
+): Promise<ServiceResult<PermissionDTO[]>> {
+  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view permissions" };
+
+  const where: Record<string, unknown> = { workspaceId };
+  if (filters?.subjectType) where["subjectType"] = filters.subjectType;
+  if (filters?.resourceType) where["resourceType"] = filters.resourceType;
+
+  const permissions = await prisma.permission.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+  });
+
+  const result: PermissionDTO[] = [];
+  for (const perm of permissions) {
+    const subject = await resolveSubjectName(prisma, workspaceId, perm.subjectType as PermissionSubjectType, perm.subjectId);
+    const resource = await resolveResourceName(prisma, workspaceId, perm.resourceType as PermissionResourceType, perm.resourceId);
+    result.push({
+      id: perm.id,
+      subjectType: perm.subjectType as PermissionSubjectType,
+      subjectId: perm.subjectId,
+      resourceType: perm.resourceType as PermissionResourceType,
+      resourceId: perm.resourceId,
+      level: perm.level as PermissionLevel,
+      subject,
+      resource,
+    });
+  }
+
+  return { data: result };
+}
+
+export async function grantPermission(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  data: GrantPermissionInput,
+): Promise<ServiceResult<PermissionDTO>> {
+  // Verify admin/owner or team lead with manage on resource
+  const member = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
+  });
+  if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
+
+  let authorized = member.role === "OWNER" || member.role === "ADMIN";
+
+  if (!authorized) {
+    // Check if user is a team lead with MANAGE on the resource
+    const teamMemberships = await prisma.teamMember.findMany({
+      where: { userId, team: { workspaceId }, role: "LEAD" },
+      select: { teamId: true },
+    });
+    if (teamMemberships.length > 0) {
+      const teamIds = teamMemberships.map((tm) => tm.teamId);
+      const managePerms = await prisma.permission.findMany({
+        where: {
+          workspaceId,
+          subjectType: "TEAM",
+          subjectId: { in: teamIds },
+          resourceType: data.resourceType,
+          level: "MANAGE",
+          ...(data.resourceId ? { OR: [{ resourceId: null }, { resourceId: data.resourceId }] } : { resourceId: null }),
+        },
+      });
+      if (managePerms.length > 0) authorized = true;
+    }
+  }
+
+  if (!authorized) return { error: "FORBIDDEN", message: "Insufficient permissions to grant access" };
+
+  // Spec 078 T076 (review R3, F1): the subject and resource named in the BODY
+  // must belong to the URL workspace BEFORE anything is read or written.
+  // Foreign/missing ids answer NOT_FOUND — the same shape a missing id gets.
+  if (!(await assertSubjectInWorkspace(prisma, workspaceId, data.subjectType, data.subjectId))) {
+    return { error: "NOT_FOUND", message: "Not found" };
+  }
+  if (!(await assertResourceInWorkspace(prisma, workspaceId, data.resourceType, data.resourceId ?? null))) {
+    return { error: "NOT_FOUND", message: "Not found" };
+  }
+
+  // Upsert: check if permission already exists — scoped to THIS workspace, so
+  // a same-subject/same-resource row of another workspace is never matched or
+  // overwritten.
+  const existing = await prisma.permission.findFirst({
+    where: {
+      workspaceId,
+      subjectType: data.subjectType,
+      subjectId: data.subjectId,
+      resourceType: data.resourceType,
+      resourceId: data.resourceId ?? null,
+    },
+  });
+
+  let permission;
+  if (existing) {
+    const oldLevel = existing.level as PermissionLevel;
+    permission = await prisma.permission.update({
+      where: { id: existing.id },
+      data: { level: data.level, grantedBy: userId },
+    });
+    await writeAuditLog(prisma, {
+      workspaceId,
+      actorId: userId,
+      action: "UPDATE",
+      subjectType: data.subjectType,
+      subjectId: data.subjectId,
+      resourceType: data.resourceType,
+      resourceId: data.resourceId ?? null,
+      oldLevel,
+      newLevel: data.level,
+    });
+  } else {
+    permission = await prisma.permission.create({
+      data: {
+        workspaceId,
+        subjectType: data.subjectType,
+        subjectId: data.subjectId,
+        resourceType: data.resourceType,
+        resourceId: data.resourceId ?? undefined,
+        level: data.level,
+        grantedBy: userId,
+      },
+    });
+    await writeAuditLog(prisma, {
+      workspaceId,
+      actorId: userId,
+      action: "GRANT",
+      subjectType: data.subjectType,
+      subjectId: data.subjectId,
+      resourceType: data.resourceType,
+      resourceId: data.resourceId ?? null,
+      oldLevel: null,
+      newLevel: data.level,
+    });
+  }
+
+  const subject = await resolveSubjectName(prisma, workspaceId, data.subjectType, data.subjectId);
+  const resource = await resolveResourceName(prisma, workspaceId, data.resourceType, permission.resourceId);
+
+  return {
+    data: {
+      id: permission.id,
+      subjectType: permission.subjectType as PermissionSubjectType,
+      subjectId: permission.subjectId,
+      resourceType: permission.resourceType as PermissionResourceType,
+      resourceId: permission.resourceId,
+      level: permission.level as PermissionLevel,
+      subject,
+      resource,
+    },
+  };
+}
+
+export async function revokePermission(
+  prisma: PrismaClient,
+  workspaceId: string,
+  permissionId: string,
+  userId: string,
+): Promise<ServiceResult<{ deleted: true }>> {
+  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can revoke permissions" };
+
+  const permission = await prisma.permission.findFirst({
+    where: { id: permissionId, workspaceId },
+  });
+  if (!permission) return { error: "NOT_FOUND", message: "Permission not found" };
+
+  await prisma.permission.delete({ where: { id: permissionId } });
+
+  await writeAuditLog(prisma, {
+    workspaceId,
+    actorId: userId,
+    action: "REVOKE",
+    subjectType: permission.subjectType as PermissionSubjectType,
+    subjectId: permission.subjectId,
+    resourceType: permission.resourceType as PermissionResourceType,
+    resourceId: permission.resourceId,
+    oldLevel: permission.level as PermissionLevel,
+    newLevel: null,
+  });
+
+  return { data: { deleted: true } };
+}
+
+export async function getEffectivePermissions(
+  prisma: PrismaClient,
+  workspaceId: string,
+  targetUserId: string,
+  userId: string,
+): Promise<ServiceResult<EffectivePermissionsDTO>> {
+  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view effective permissions" };
+
+  const result = await getEffectivePermsFromCheck(prisma, targetUserId, workspaceId);
+
+  return {
+    data: {
+      userId: targetUserId,
+      role: result.role,
+      permissions: result.permissions,
+    },
+  };
+}
+
+export async function listAuditLog(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  filters?: { subjectId?: string; resourceType?: PermissionResourceType; page?: number; limit?: number },
+): Promise<ServiceResult<{ items: PermissionAuditLogDTO[]; meta: { page: number; pageSize: number; total: number } }>> {
+  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
+  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view audit logs" };
+
+  const page = filters?.page ?? 1;
+  const limit = filters?.limit ?? 50;
+  const skip = (page - 1) * limit;
+
+  const where: Record<string, unknown> = { workspaceId };
+  if (filters?.subjectId) where["subjectId"] = filters.subjectId;
+  if (filters?.resourceType) where["resourceType"] = filters.resourceType;
+
+  const [logs, total] = await Promise.all([
+    prisma.permissionAuditLog.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: limit,
+    }),
+    prisma.permissionAuditLog.count({ where }),
+  ]);
+
+  const items: PermissionAuditLogDTO[] = [];
+  for (const log of logs) {
+    const actor = await prisma.user.findUnique({
+      where: { id: log.actorId },
+      select: { name: true, email: true },
+    });
+    const subject = await resolveSubjectName(prisma, workspaceId, log.subjectType as PermissionSubjectType, log.subjectId);
+    items.push({
+      id: log.id,
+      actorId: log.actorId,
+      action: log.action as PermissionAction,
+      subjectType: log.subjectType as PermissionSubjectType,
+      subjectId: log.subjectId,
+      resourceType: log.resourceType as PermissionResourceType,
+      resourceId: log.resourceId,
+      oldLevel: (log.oldLevel as PermissionLevel) ?? null,
+      newLevel: (log.newLevel as PermissionLevel) ?? null,
+      createdAt: log.createdAt.toISOString(),
+      actor: { name: actor?.name ?? null, email: actor?.email ?? "unknown" },
+      subject,
+    });
+  }
+
+  return { data: { items, meta: { page, pageSize: limit, total } } };
+}

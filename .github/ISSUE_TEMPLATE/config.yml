@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help
+    url: https://github.com/TellZM-org/tellzm/discussions
+    about: Ask other people who use TellZM. There is no promised time for an answer.
+  - name: Security problem
+    url: https://github.com/TellZM-org/tellzm/security/policy
+    about: Please report it privately.

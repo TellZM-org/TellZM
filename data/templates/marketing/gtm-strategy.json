@@ -1,0 +1,31 @@
+{
+  "name": "Go-to-Market Strategy",
+  "nameAr": "استراتيجية دخول السوق",
+  "description": "Comprehensive go-to-market plan for a new product or market entry",
+  "descriptionAr": "خطة شاملة لدخول السوق لمنتج جديد أو سوق جديد",
+  "icon": "🗺️",
+  "locale": "en",
+  "tags": ["gtm", "strategy", "launch"],
+  "category": "marketing",
+  "variables": [
+    { "key": "product_name", "type": "text", "label": "Product Name", "required": true },
+    { "key": "target_market", "type": "text", "label": "Target Market", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{product_name}} Go-to-Market Strategy" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Market Opportunity" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Size and growth trajectory of the {{target_market}} market. Why now is the right time for {{product_name}}." } },
+    { "type": "heading", "content": { "text": "Ideal Customer Profile" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Firmographic and behavioral characteristics of the ideal {{target_market}} customer for {{product_name}}." } },
+    { "type": "heading", "content": { "text": "Value Proposition" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "The core promise {{product_name}} makes to {{target_market}} customers. Quantify the value where possible." } },
+    { "type": "heading", "content": { "text": "Pricing & Packaging" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Pricing model, tiers, and packaging strategy. Competitive pricing analysis and willingness-to-pay research." } },
+    { "type": "heading", "content": { "text": "Distribution Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How {{product_name}} reaches {{target_market}} customers: direct sales, self-serve, partners, marketplaces." } },
+    { "type": "heading", "content": { "text": "Launch Phases" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Phase 1: Beta/pilot. Phase 2: Limited launch. Phase 3: General availability. Key milestones and success criteria for each." } }
+  ]
+}

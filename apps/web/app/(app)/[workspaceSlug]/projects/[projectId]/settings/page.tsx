@@ -1,0 +1,640 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  Settings,
+  Save,
+  Trash2,
+  Loader2,
+  Palette,
+  Users,
+  UserPlus,
+  X,
+  AlertTriangle,
+  ArrowLeft,
+  LayoutGrid,
+  Crown,
+  Shield,
+  User,
+} from "lucide-react";
+import { api } from "../../../../../../src/lib/api-client";
+import { TeamPicker } from "../../../../../../src/components/teams/TeamPicker";
+import { BucketPicker } from "../../../../../../src/components/buckets/BucketPicker";
+import { CrossEntityRelations } from "../../../../../../src/components/base/CrossEntityRelations";
+import { MarkdownField } from "../../../../../../src/components/ui/MarkdownField";
+import { EntityCalendarLinker } from "../../../../../../src/components/calendar/EntityCalendarLinker";
+import { ProjectDocumentEditor } from "../../../../../../src/components/projects/ProjectDocumentEditor";
+import { AssignedToCard } from "../../../../../../src/components/assignments/AssignedToCard";
+import { useWorkspaceBySlug, useMe } from "../../../../../../src/hooks/useWorkspace";
+import { useMyCapabilities } from "../../../../../../src/hooks/useCapabilities";
+import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
+
+type Project = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  color: string | null;
+  icon: string | null;
+  status: string;
+  defaultView: string;
+  workspaceId: string;
+  createdAt: string;
+  startDate: string | null;
+  endDate: string | null;
+  /** Server-computed: MAX(task.dueDate) across the project's non-deleted tasks. */
+  forecastDueDate: string | null;
+  assignedToCompanyId: string | null;
+};
+
+type ProjectMember = {
+  id: string;
+  userId: string;
+  role: string;
+  user: { id: string; name: string | null; email: string; avatarUrl: string | null };
+};
+
+type WorkspaceMember = {
+  id: string;
+  userId: string;
+  role: string;
+  user: { id: string; name: string | null; email: string; avatarUrl: string | null };
+};
+
+const COLORS = [
+  "#7C6FF7", "#60A5FA", "#34D399", "#FBBF24", "#F87171",
+  "#FB923C", "#A78BFA", "#F472B6", "#2DD4BF", "#818CF8",
+  "#E879F9", "#38BDF8", "#4ADE80", "#FCD34D", "#FB7185",
+];
+
+const VIEWS = [
+  { value: "BOARD", label: "Board" },
+  { value: "LIST", label: "List" },
+  { value: "TABLE", label: "Table" },
+  { value: "TIMELINE", label: "Timeline" },
+  { value: "CALENDAR", label: "Calendar" },
+];
+
+const ROLES = [
+  { value: "OWNER", label: "Owner", icon: Crown, color: "text-warning" },
+  { value: "ADMIN", label: "Admin", icon: Shield, color: "text-accent" },
+  { value: "MEMBER", label: "Member", icon: User, color: "text-text-muted" },
+  { value: "GUEST", label: "Guest", icon: User, color: "text-text-muted" },
+];
+
+export default function ProjectSettingsPage({
+  params,
+}: {
+  params: { workspaceSlug: string; projectId: string };
+}) {
+  const companySlug = useCompanySlug();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
+  const { data: me } = useMe();
+
+  const { data: project, isLoading } = useQuery({
+    queryKey: ["project", params.projectId],
+    queryFn: () => api.get<Project>(`/projects/${params.projectId}`),
+  });
+
+  const { hasCapability } = useMyCapabilities(project?.workspaceId);
+
+  const { data: projectMembers = [], refetch: refetchMembers } = useQuery({
+    queryKey: ["projectMembers", params.projectId],
+    queryFn: () => api.get<ProjectMember[]>(`/projects/${params.projectId}/members`),
+    enabled: !!params.projectId,
+  });
+
+  const { data: wsMembers = [] } = useQuery({
+    queryKey: ["workspaceMembers", project?.workspaceId],
+    queryFn: () =>
+      api.get<WorkspaceMember[]>(`/workspaces/${project!.workspaceId}/members`),
+    enabled: !!project?.workspaceId,
+  });
+
+  type CrossEntityField = { id: string; name: string; config: { targetTableId: string; inverseFieldId?: string; targetType?: string } };
+  const { data: crossEntityFields } = useQuery({
+    queryKey: ["crossEntityFields", "project", project?.workspaceId],
+    queryFn: async () => {
+      const allFields = await api.get<Array<{ id: string; name: string; type: string; tableId: string; config: Record<string, unknown> }>>(`/workspaces/${project!.workspaceId}/base-tables/system-fields?entityType=project`);
+      return allFields
+        .filter((f) => f.type === "relation")
+        .map((f) => ({
+          id: f.id,
+          name: f.name,
+          config: f.config as CrossEntityField["config"],
+        }));
+    },
+    enabled: !!project?.workspaceId,
+  });
+
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [color, setColor] = useState("#7C6FF7");
+  const [defaultView, setDefaultView] = useState("BOARD");
+  const [deadline, setDeadline] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+
+  useEffect(() => {
+    if (project) {
+      setName(project.name);
+      setDescription(project.description ?? "");
+      setColor(project.color ?? "#7C6FF7");
+      setDefaultView(project.defaultView ?? "BOARD");
+      setDeadline(project.endDate ? project.endDate.slice(0, 10) : "");
+    }
+  }, [project]);
+
+  const updateMutation = useMutation({
+    mutationFn: (data: Record<string, unknown>) =>
+      api.patch(`/projects/${params.projectId}`, data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["project", params.projectId] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => api.delete(`/projects/${params.projectId}`),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects`);
+    },
+  });
+
+  const addMemberMutation = useMutation({
+    mutationFn: (data: { userId: string; role: string }) =>
+      api.post(`/projects/${params.projectId}/members`, data),
+    onSuccess: () => { void refetchMembers(); setAddMemberOpen(false); },
+  });
+
+  const updateRoleMutation = useMutation({
+    mutationFn: (data: { memberId: string; role: string }) =>
+      api.patch(`/projects/${params.projectId}/members/${data.memberId}`, { role: data.role }),
+    onSuccess: () => void refetchMembers(),
+  });
+
+  const removeMemberMutation = useMutation({
+    mutationFn: (memberId: string) =>
+      api.delete(`/projects/${params.projectId}/members/${memberId}`),
+    onSuccess: () => void refetchMembers(),
+  });
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await updateMutation.mutateAsync({
+        name: name.trim(),
+        description: description.trim() || undefined,
+        color,
+        defaultView,
+        // Send explicit null to clear, ISO date string when set.
+        endDate: deadline ? new Date(deadline + "T00:00:00.000Z").toISOString() : null,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const existingUserIds = new Set(projectMembers.map((m) => m.userId));
+  const availableToAdd = wsMembers.filter((m) => !existingUserIds.has(m.userId));
+
+  // Mirror server-side canManageProjectMembers (spec 078 T220/T221b):
+  // workspace OWNER/ADMIN, holder of `manage_members`, or project OWNER/ADMIN
+  // — never a workspace GUEST, and fail-closed until membership resolves.
+  const myWsMember = me ? wsMembers.find((m) => m.userId === me.id) : undefined;
+  const myProjectMember = me ? projectMembers.find((m) => m.userId === me.id) : undefined;
+  const canManageMembers =
+    !!me &&
+    !!myWsMember &&
+    myWsMember.role !== "GUEST" &&
+    (myWsMember.role === "OWNER" ||
+      myWsMember.role === "ADMIN" ||
+      hasCapability("manage_members") ||
+      myProjectMember?.role === "OWNER" ||
+      myProjectMember?.role === "ADMIN");
+
+  const memberMutationError =
+    addMemberMutation.error ?? updateRoleMutation.error ?? removeMemberMutation.error;
+
+  if (isLoading || !project) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 size={24} className="animate-spin text-text-muted" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="max-w-2xl mx-auto px-6 py-8 space-y-6">
+        {/* Header */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}`)}
+            className="p-1.5 text-text-muted hover:text-text hover:bg-surface-2 rounded-md transition-colors"
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <Settings size={20} className="text-accent" />
+          <h1 className="text-xl font-semibold text-text">Project Settings</h1>
+        </div>
+
+        {/* General */}
+        <section className="rounded-lg border border-border bg-surface">
+          <div className="px-5 py-4 border-b border-border">
+            <h2 className="text-sm font-medium text-text">General</h2>
+          </div>
+          <div className="p-5 space-y-4">
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                Project Name
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                Description
+              </label>
+              <MarkdownField
+                value={description}
+                onChange={setDescription}
+                placeholder="What is this project about? Markdown supported — headings, lists, **bold**, [links](https://…), tables …"
+                rows={3}
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                <Palette size={12} className="inline mr-1" />
+                Color
+              </label>
+              <div className="flex items-center gap-2 flex-wrap">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setColor(c)}
+                    className={`w-7 h-7 rounded-md border-2 transition-all ${
+                      color === c ? "border-white scale-110" : "border-transparent hover:scale-105"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  className="w-7 h-7 rounded-md border border-border cursor-pointer bg-transparent"
+                  title="Custom color"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                <LayoutGrid size={12} className="inline mr-1" />
+                Default View
+              </label>
+              <select
+                value={defaultView}
+                onChange={(e) => setDefaultView(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
+              >
+                {VIEWS.map((v) => (
+                  <option key={v.value} value={v.value}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Deadline + computed forecast */}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                  Deadline
+                </label>
+                <input
+                  type="date"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
+                />
+                <p className="text-[11px] text-text-muted mt-1">Your committed target — saved when you click Save changes.</p>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                  Forecast due date
+                </label>
+                <div className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text/80 tabular-nums">
+                  {project.forecastDueDate
+                    ? new Date(project.forecastDueDate).toLocaleDateString()
+                    : <span className="text-text-muted">No dated tasks yet</span>}
+                </div>
+                {project.forecastDueDate && project.endDate && (
+                  <p
+                    className={`text-[11px] mt-1 ${
+                      new Date(project.forecastDueDate) > new Date(project.endDate)
+                        ? "text-danger"
+                        : "text-success"
+                    }`}
+                  >
+                    {new Date(project.forecastDueDate) > new Date(project.endDate)
+                      ? `Latest task is ${Math.ceil((new Date(project.forecastDueDate).getTime() - new Date(project.endDate).getTime()) / (1000 * 60 * 60 * 24))} day(s) past deadline`
+                      : "On track — latest task lands before deadline"}
+                  </p>
+                )}
+                <p className="text-[11px] text-text-muted mt-1">Computed live as the latest task due date in this project.</p>
+              </div>
+            </div>
+
+            {/* Team (workspace-level) */}
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                <Users size={12} className="inline mr-1" />
+                Team
+              </label>
+              {project && (
+                <TeamPicker
+                  workspaceId={project.workspaceId}
+                  entityType="project"
+                  entityId={project.id}
+                  currentTeamId={(project as Record<string, unknown>)["teamId"] as string ?? null}
+                />
+              )}
+            </div>
+
+            {/* Bucket (private per-user) */}
+            <div>
+              <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
+                Bucket (private)
+              </label>
+              {project && (
+                <BucketPicker entityType="PROJECT" entityId={project.id} />
+              )}
+            </div>
+
+            {/* Sub-calendar memberships — drives master-calendar filtering */}
+            {project && (
+              <div>
+                <EntityCalendarLinker
+                  workspaceId={project.workspaceId}
+                  entityType="PROJECT"
+                  entityId={project.id}
+                  canEdit
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                onClick={handleSave}
+                disabled={saving || !name.trim()}
+                className="flex items-center gap-2 px-4 py-1.5 text-sm font-medium bg-accent hover:bg-accent-hover text-white rounded-md transition-colors disabled:opacity-50"
+              >
+                {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                Save Changes
+              </button>
+              {saved && <span className="text-xs text-success">Saved!</span>}
+            </div>
+          </div>
+        </section>
+
+        {/* Members */}
+        <section className="rounded-lg border border-border bg-surface">
+          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-medium text-text flex items-center gap-2">
+                <Users size={14} />
+                Project Members ({projectMembers.length})
+              </h2>
+              <p className="text-xs text-text-muted mt-0.5">
+                Manage who has access to this project and their roles.
+              </p>
+            </div>
+            {canManageMembers && (
+              <button
+                type="button"
+                onClick={() => setAddMemberOpen(!addMemberOpen)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-accent hover:bg-accent-hover text-white rounded-md transition-colors"
+              >
+                <UserPlus size={13} />
+                Add Member
+              </button>
+            )}
+          </div>
+
+          {memberMutationError && (
+            <div role="alert" className="px-5 py-2.5 border-b border-danger/20 bg-danger/10 text-xs text-danger">
+              {memberMutationError instanceof Error
+                ? memberMutationError.message
+                : "Could not update project members."}
+            </div>
+          )}
+
+          {/* Add member panel */}
+          {canManageMembers && addMemberOpen && (
+            <div className="px-5 py-3 border-b border-border bg-surface-2/50">
+              <p className="text-xs text-text-muted mb-2">
+                Select a workspace member to add to this project:
+              </p>
+              {availableToAdd.length === 0 ? (
+                <p className="text-xs text-text-muted italic">
+                  All workspace members are already in this project.
+                </p>
+              ) : (
+                <div className="space-y-1 max-h-48 overflow-y-auto">
+                  {availableToAdd.map((m) => (
+                    <button
+                      key={m.userId}
+                      type="button"
+                      onClick={() => addMemberMutation.mutate({ userId: m.userId, role: "MEMBER" })}
+                      disabled={addMemberMutation.isPending}
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded-md hover:bg-surface-2 transition-colors text-left"
+                    >
+                      {m.user.avatarUrl ? (
+                        <img src={m.user.avatarUrl} alt="" className="w-7 h-7 rounded-full" />
+                      ) : (
+                        <div className="w-7 h-7 rounded-full bg-surface-2 flex items-center justify-center text-xs font-medium text-text-muted">
+                          {(m.user.name ?? m.user.email)?.[0]?.toUpperCase() ?? "?"}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm text-text truncate">{m.user.name ?? m.user.email}</div>
+                        <div className="text-xs text-text-muted">{m.user.email}</div>
+                      </div>
+                      <span className="text-xs text-accent">+ Add</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Member list */}
+          <div className="divide-y divide-border/50">
+            {projectMembers.map((m) => {
+              const roleCfg = ROLES.find((r) => r.value === m.role) ?? ROLES[2]!;
+              const RoleIcon = roleCfg.icon;
+              return (
+                <div key={m.id} className="flex items-center gap-3 px-5 py-3">
+                  {m.user.avatarUrl ? (
+                    <img src={m.user.avatarUrl} alt="" className="w-8 h-8 rounded-full" />
+                  ) : (
+                    <div className="w-8 h-8 rounded-full bg-surface-2 flex items-center justify-center text-xs font-medium text-text-muted">
+                      {(m.user.name ?? m.user.email)?.[0]?.toUpperCase() ?? "?"}
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm text-text truncate">{m.user.name ?? m.user.email}</div>
+                    <div className="text-xs text-text-muted">{m.user.email}</div>
+                  </div>
+
+                  {canManageMembers ? (
+                    <>
+                      {/* Role selector */}
+                      <select
+                        value={m.role}
+                        aria-label={`Role for ${m.user.name ?? m.user.email}`}
+                        disabled={updateRoleMutation.isPending}
+                        onChange={(e) => updateRoleMutation.mutate({ memberId: m.id, role: e.target.value })}
+                        className="px-2 py-1 text-xs bg-surface-2 border border-border rounded text-text outline-none focus:border-accent disabled:opacity-50"
+                      >
+                        {ROLES.map((r) => (
+                          <option key={r.value} value={r.value}>{r.label}</option>
+                        ))}
+                      </select>
+
+                      {/* Remove button */}
+                      <button
+                        type="button"
+                        onClick={() => removeMemberMutation.mutate(m.id)}
+                        disabled={removeMemberMutation.isPending}
+                        className="p-1 text-text-muted hover:text-danger rounded transition-colors disabled:opacity-50"
+                        title="Remove from project"
+                        aria-label={`Remove ${m.user.name ?? m.user.email} from project`}
+                      >
+                        <X size={14} />
+                      </button>
+                    </>
+                  ) : (
+                    <span className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-surface-2 border border-border ${roleCfg.color}`}>
+                      <RoleIcon size={12} />
+                      {roleCfg.label}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {projectMembers.length === 0 && (
+              <div className="px-5 py-6 text-center text-sm text-text-muted">
+                {canManageMembers
+                  ? 'No members added yet. Click "Add Member" to assign workspace members to this project.'
+                  : "No members added yet."}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Project Document (PMO) */}
+        <section className="rounded-lg border border-border bg-surface">
+          <div className="px-5 py-4 border-b border-border">
+            <h2 className="text-sm font-medium text-text">Project Document</h2>
+            <p className="text-xs text-text-muted mt-1">
+              PMO-style sections describing this project. Saved here, displayed read-only on the project home.
+            </p>
+          </div>
+          <div className="p-5">
+            <ProjectDocumentEditor projectId={params.projectId} />
+          </div>
+        </section>
+
+        {/* Assigned-to Company */}
+        {project && (
+          <AssignedToCard
+            workspaceCompanyId={workspace?.companyId ?? null}
+            value={project.assignedToCompanyId}
+            onSave={async (next) => {
+              await updateMutation.mutateAsync({ assignedToCompanyId: next });
+            }}
+          />
+        )}
+
+        {/* Cross-Entity Relations */}
+        {crossEntityFields && crossEntityFields.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-medium text-text">Linked Data</h2>
+            {crossEntityFields.map((f) => (
+              <CrossEntityRelations
+                key={f.id}
+                entityType="project"
+                entityId={params.projectId}
+                workspaceId={project!.workspaceId}
+                fieldId={f.config.inverseFieldId ?? f.id}
+                fieldName={f.name}
+                sourceTableId={f.config.targetTableId}
+                sourceTableName={f.name}
+              />
+            ))}
+          </section>
+        )}
+
+        {/* Danger Zone */}
+        <section className="rounded-lg border border-danger/30 bg-danger/5">
+          <div className="px-5 py-4 border-b border-danger/20">
+            <h2 className="text-sm font-medium text-danger flex items-center gap-2">
+              <AlertTriangle size={14} />
+              Danger Zone
+            </h2>
+          </div>
+          <div className="p-5">
+            <p className="text-sm text-text-muted mb-3">
+              Deleting a project will soft-delete it and all its tasks. It can be recovered within 30 days.
+            </p>
+            {!deleteConfirm ? (
+              <button
+                onClick={() => setDeleteConfirm(true)}
+                className="flex items-center gap-2 px-4 py-1.5 text-sm font-medium text-danger border border-danger/40 rounded-md hover:bg-danger/10 transition-colors"
+              >
+                <Trash2 size={14} />
+                Delete Project
+              </button>
+            ) : (
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => deleteMutation.mutate()}
+                  disabled={deleteMutation.isPending}
+                  className="flex items-center gap-2 px-4 py-1.5 text-sm font-medium bg-danger text-white rounded-md hover:bg-danger/90 transition-colors disabled:opacity-50"
+                >
+                  {deleteMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  Confirm Delete
+                </button>
+                <button
+                  onClick={() => setDeleteConfirm(false)}
+                  className="text-sm text-text-muted hover:text-text transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

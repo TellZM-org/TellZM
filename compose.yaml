@@ -1,0 +1,142 @@
+# TellZM on one server. ./setup.sh writes the .env file that this needs, then: docker compose up -d
+# Only the proxy can be reached from outside. The memory limits together fit in 4 GB.
+name: tellzm
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-api: &api
+  image: ${TELLZM_IMAGES:-ghcr.io/tellzm-org}/tellzm-api:${TELLZM_VERSION:?Run ./setup.sh first}
+  # Every setting of .env reaches the API, so the optional ones need no line here.
+  env_file: .env
+  environment: &api-environment
+    DATABASE_URL: postgresql://tellzm:${POSTGRES_PASSWORD:?Run ./setup.sh first}@postgres:5432/tellzm
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Run ./setup.sh first}@redis:6379
+    APP_URL: ${SCHEME:-https}://${DOMAIN:?Run ./setup.sh first}${PORT_IN_ADDRESS:-}
+    API_PUBLIC_URL: ${SCHEME:-https}://${DOMAIN}${PORT_IN_ADDRESS:-}/api
+    FILE_PUBLIC_BASE_URL: ${SCHEME:-https}://${DOMAIN}${PORT_IN_ADDRESS:-}
+    MCP_PUBLIC_ORIGIN: ${SCHEME:-https}://${DOMAIN}${PORT_IN_ADDRESS:-}
+    WEB_INTERNAL_URL: http://web:3000
+    REALTIME_ENABLED: "true"
+
+services:
+  proxy:
+    <<: *service
+    image: caddy:2.11.9-alpine
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      SCHEME: ${SCHEME:-https}
+      DOMAIN: ${DOMAIN}
+      CERTIFICATE: ${CERTIFICATE:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+
+  migrate:
+    <<: *api
+    restart: "no"
+    command: ["tellzm", "migrate"]
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 512m
+
+  api:
+    <<: [*service, *api]
+    environment:
+      <<: *api-environment
+      NODE_OPTIONS: --max-old-space-size=900
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    volumes:
+      - uploads:/data/uploads
+      - thumbnails:/data/thumbnails
+    stop_grace_period: 30s
+    mem_limit: 1280m
+
+  web:
+    <<: *service
+    image: ${TELLZM_IMAGES:-ghcr.io/tellzm-org}/tellzm-web:${TELLZM_VERSION}
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      APP_URL: ${SCHEME:-https}://${DOMAIN}${PORT_IN_ADDRESS:-}
+      API_INTERNAL_URL: http://api:4000
+      DRAWIO_ORIGIN: ${SCHEME:-https}://draw.${DOMAIN}${PORT_IN_ADDRESS:-}
+      MAIL_AVAILABLE: ${SMTP_HOST:+1}${RESEND_API_KEY:+1}
+      SOURCE_URL: ${SOURCE_URL:-}
+      NODE_OPTIONS: --max-old-space-size=384
+    mem_limit: 640m
+
+  drawio:
+    <<: *service
+    image: jgraph/drawio:33.0.3
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 320m
+
+  postgres:
+    <<: *service
+    image: postgres:15.20-bookworm
+    environment:
+      POSTGRES_USER: tellzm
+      POSTGRES_DB: tellzm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over the network: while the database is first made, only the local socket answers.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tellzm", "-d", "tellzm"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    shm_size: 128m
+    mem_limit: 768m
+
+  redis:
+    <<: *service
+    image: redis:7.2.17-bookworm
+    # Waiting jobs live here: they must survive a restart and may never be thrown away for space.
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 384m
+
+networks:
+  default:
+    # Without it, Docker hands every visitor over IPv6 to the proxy under one address, its own: they would share
+    # the limits for wrong passwords. ./setup.sh turns it on where the server can.
+    enable_ipv6: ${IPV6:-false}
+
+volumes:
+  caddy-data:
+  caddy-config:
+  uploads:
+  thumbnails:
+  db-data:
+  redis-data:

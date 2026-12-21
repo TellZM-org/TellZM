@@ -1,0 +1,115 @@
+"use client";
+
+import { useState, useCallback } from "react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { useCustomFields } from "../../hooks/useCustomFields";
+import FieldValueEditor from "../custom-fields/FieldValueEditor";
+import CreateFieldDialog from "../custom-fields/CreateFieldDialog";
+import { api } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
+
+type CustomFieldsSectionProps = {
+  taskId: string;
+  projectId: string;
+};
+
+type FieldValue = {
+  customFieldId: string;
+  value: unknown;
+};
+
+export function CustomFieldsSection({ taskId, projectId }: CustomFieldsSectionProps) {
+  const { data: fields } = useCustomFields(projectId);
+  const { toast } = useToast();
+  const [expanded, setExpanded] = useState(true);
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [loaded, setLoaded] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+
+  // Load field values for this task
+  if (fields && !loaded) {
+    void (async () => {
+      try {
+        const taskData = await api.get<{ customValues?: FieldValue[] }>(`/tasks/${taskId}`);
+        const vals: Record<string, unknown> = {};
+        if (taskData.customValues) {
+          for (const v of taskData.customValues) {
+            vals[v.customFieldId] = v.value;
+          }
+        }
+        setValues(vals);
+        setLoaded(true);
+      } catch {
+        setLoaded(true);
+      }
+    })();
+  }
+
+  const handleValueChange = useCallback(
+    async (fieldId: string, value: unknown) => {
+      const before = values[fieldId];
+      setValues((prev) => ({ ...prev, [fieldId]: value }));
+      try {
+        await api.patch(`/custom-fields/${fieldId}/values`, {
+          values: [{ taskId, value }],
+        });
+      } catch {
+        setValues((prev) => ({ ...prev, [fieldId]: before }));
+        toast("error", "The value could not be saved. Try again.");
+      }
+    },
+    [taskId, values, toast],
+  );
+
+  const fieldCount = fields?.length ?? 0;
+
+  return (
+    <div className="border-b border-border">
+      <div className="flex items-center gap-2 w-full px-4 py-2">
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="flex items-center gap-2 flex-1 text-xs font-medium text-text-muted uppercase tracking-wider hover:bg-surface-2 transition-colors rounded"
+        >
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          Custom Fields ({fieldCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCreate(true)}
+          className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover px-2 py-1 rounded hover:bg-surface-2"
+        >
+          <Plus size={12} />
+          Add field
+        </button>
+      </div>
+
+      {expanded && fields && fields.length > 0 && (
+        <div className="px-4 pb-3 space-y-2">
+          {fields.map((field) => (
+            <div key={field.id} className="flex items-center gap-3">
+              <label className="text-xs text-text-muted w-28 shrink-0 truncate">{field.name}</label>
+              <div className="flex-1 min-w-0">
+                <FieldValueEditor
+                  field={field}
+                  value={values[field.id] ?? null}
+                  onChange={(v: unknown) => void handleValueChange(field.id, v)}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {expanded && fieldCount === 0 && (
+        <p className="px-4 pb-3 text-xs text-text-muted">No custom fields yet. Add one for this project.</p>
+      )}
+
+      <CreateFieldDialog
+        isOpen={showCreate}
+        onClose={() => setShowCreate(false)}
+        projectId={projectId}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,79 @@
+name: Release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Can be started again after a break: every step may be repeated.
+jobs:
+  images:
+    if: github.repository == 'TellZM-org/tellzm'
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, machine: ubuntu-24.04 }
+          - { arch: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TELLZM_IMAGES: ghcr.io/tellzm-org
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qx "TELLZM_VERSION=$version" .env.example
+          for part in api web; do
+            docker build -f "docker/$part.Dockerfile" --build-arg "TELLZM_VERSION=$version" -t "$TELLZM_IMAGES/tellzm-$part:$version" .
+          done
+      - name: Install it as a new user would
+        run: |
+          ./setup.sh localhost 8080
+          docker compose up -d --wait --wait-timeout 300 || { docker compose ps -a; docker compose logs --tail 100; exit 1; }
+          docker compose logs api | grep -q 'Setup code'
+          curl -fsS http://localhost:8080/api/health/ready
+          curl -fsS -o /dev/null http://localhost:8080/setup
+      - name: Push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${GITHUB_REF_NAME#v}
+          for part in api web; do
+            docker tag "$TELLZM_IMAGES/tellzm-$part:$version" "$TELLZM_IMAGES/tellzm-$part:$version-${{ matrix.arch }}"
+            docker push "$TELLZM_IMAGES/tellzm-$part:$version-${{ matrix.arch }}"
+          done
+
+  release:
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: One name for both kinds of processor
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version=${GITHUB_REF_NAME#v}
+          for part in api web; do
+            image=ghcr.io/tellzm-org/tellzm-$part
+            docker buildx imagetools create -t "$image:$version" -t "$image:latest" "$image:$version-amd64" "$image:$version-arm64"
+          done
+      - name: The release, with the text of the tag
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 0; fi
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq .message > notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "TellZM ${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -1,0 +1,6 @@
+{
+  // What an image contains: the program without its tests. The tests hold most of the types; with them the
+  // build needs more memory than Node allows by default (5.8 GB of 4.1 GB). `npm run typecheck` covers them.
+  "extends": "./tsconfig.json",
+  "exclude": ["src/**/__tests__/**", "src/**/*.test.ts", "src/**/*.test.tsx"]
+}

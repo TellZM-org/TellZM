@@ -1,0 +1,26 @@
+{
+  "name": "Vendor Evaluation",
+  "nameAr": "تقييم المورد",
+  "description": "Structured vendor comparison and evaluation framework",
+  "descriptionAr": "إطار مقارنة وتقييم الموردين المنظم",
+  "icon": "⚖️",
+  "locale": "en",
+  "tags": ["operations", "vendor", "procurement"],
+  "category": "operations",
+  "variables": [
+    { "key": "category", "type": "text", "label": "Vendor Category", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Vendor Evaluation: {{category}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Requirements" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Must-have and nice-to-have requirements for a {{category}} vendor." } },
+    { "type": "heading", "content": { "text": "Candidates" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List of vendors evaluated. Brief description, pricing model, and key strengths of each." } },
+    { "type": "heading", "content": { "text": "Comparison" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Score each vendor against requirements: features, pricing, support, security, and scalability." } },
+    { "type": "heading", "content": { "text": "Recommendation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Recommended {{category}} vendor with justification and next steps for procurement." } }
+  ]
+}

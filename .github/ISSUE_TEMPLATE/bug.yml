@@ -1,0 +1,25 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Security problem?** Do not write it here. Write to security@tellzm.com. Remove names, addresses and secrets from everything that you paste."
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps to see it", placeholder: "1. Open a project\n2. ..." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: "Version", description: "Account menu, About TellZM" }
+    validations: { required: true }
+  - type: input
+    id: where
+    attributes: { label: "Browser and operating system of the server" }
+  - type: textarea
+    id: logs
+    attributes: { label: "Logs", description: "docker compose logs --tail=100 api", render: text }

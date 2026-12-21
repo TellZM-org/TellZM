@@ -1,0 +1,24 @@
+{
+  "name": "Daily Standup",
+  "nameAr": "الاجتماع اليومي",
+  "description": "Quick daily standup meeting notes",
+  "descriptionAr": "ملاحظات اجتماع الوقوف اليومي السريع",
+  "icon": "☀️",
+  "locale": "en",
+  "tags": ["meeting", "standup", "daily"],
+  "category": "meetings",
+  "variables": [
+    { "key": "team_name", "type": "text", "label": "Team Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{team_name}} Standup" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Yesterday" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What did {{team_name}} accomplish yesterday?" } },
+    { "type": "heading", "content": { "text": "Today" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What is {{team_name}} working on today?" } },
+    { "type": "heading", "content": { "text": "Blockers" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Anything blocking progress? Who can help unblock?" } }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "key": "promotions",
+  "name": "Promotions Development & Management",
+  "description": "Plan and run promotional offers — discount briefs flow into an execution project plus the promotional calendar.",
+  "icon": "Tag",
+  "color": "#FB923C",
+  "version": 2,
+  "primaryActionComponentRef": "comp_promo_form",
+  "components": [
+    {
+      "ref": "comp_promo_form",
+      "kind": "FORM",
+      "label": "Promotion Brief",
+      "spec": {
+        "name": "Promotion Brief",
+        "description": "Define a new promotional offer.",
+        "fields": [
+          {
+            "key": "promotion_name",
+            "type": "text",
+            "label": "Promotion name",
+            "required": true
+          },
+          {
+            "key": "discount_type",
+            "type": "text",
+            "label": "Discount type (percent / flat / BOGO)",
+            "required": true
+          },
+          {
+            "key": "discount_value",
+            "type": "number",
+            "label": "Discount value",
+            "required": false
+          },
+          {
+            "key": "eligible_skus",
+            "type": "textarea",
+            "label": "Eligible SKUs",
+            "required": false
+          },
+          {
+            "key": "start_date",
+            "type": "date",
+            "label": "Start date",
+            "required": true
+          },
+          {
+            "key": "end_date",
+            "type": "date",
+            "label": "End date",
+            "required": false
+          },
+          {
+            "key": "channels",
+            "type": "text",
+            "label": "Distribution channels",
+            "required": false
+          },
+          {
+            "key": "notes",
+            "type": "textarea",
+            "label": "Notes",
+            "required": false
+          }
+        ]
+      }
+    },
+    {
+      "ref": "comp_promo_project",
+      "kind": "PROJECT",
+      "label": "Promotion Execution",
+      "spec": {
+        "name": "Promotion Execution",
+        "description": "Tasks to design, approve, and ship a promotion.",
+        "color": "#FB923C",
+        "defaultView": "BOARD"
+      }
+    },
+    {
+      "ref": "comp_promo_calendar",
+      "kind": "SUB_CALENDAR",
+      "label": "Promotion Calendar",
+      "spec": {
+        "name": "Active Promotions",
+        "description": "Live and upcoming promotional offers.",
+        "color": "#FB923C",
+        "icon": "Tag"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "sourceComponentRef": "comp_promo_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_promo_project",
+      "targetAction": "project.create_from_template",
+      "actionConfig": {
+        "title_field": "promotion_name"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "projectId",
+      "isPrimaryActionWire": true
+    },
+    {
+      "sourceComponentRef": "comp_promo_form",
+      "sourceEvent": "form.submitted",
+      "targetComponentRef": "comp_promo_calendar",
+      "targetAction": "calendar.create_event",
+      "actionConfig": {
+        "title_field": "promotion_name",
+        "date_field": "start_date",
+        "end_date_field": "end_date"
+      },
+      "populatesInstancePointer": true,
+      "instancePointerField": "calendarEventIds",
+      "isPrimaryActionWire": false
+    }
+  ]
+}

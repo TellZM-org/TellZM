@@ -1,0 +1,25 @@
+{
+  "name": "Quarterly Business Review",
+  "nameAr": "مراجعة الأعمال الربع سنوية",
+  "description": "Client-facing QBR presentation outline",
+  "descriptionAr": "مخطط عرض مراجعة الأعمال الربع سنوية للعميل",
+  "icon": "📊",
+  "locale": "en",
+  "tags": ["sales", "qbr", "review"],
+  "category": "sales",
+  "variables": [
+    { "key": "client_name", "type": "text", "label": "Client Name", "required": true },
+    { "key": "quarter", "type": "text", "label": "Quarter", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "QBR: {{client_name}} — {{quarter}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Results Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Key results delivered for {{client_name}} during {{quarter}}. Highlight wins and impact." } },
+    { "type": "heading", "content": { "text": "Roadmap Update" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What's coming next that benefits {{client_name}}. Product updates, new features, and timeline." } },
+    { "type": "heading", "content": { "text": "Open Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Unresolved issues, pending requests, and action items to address for {{client_name}}." } }
+  ]
+}

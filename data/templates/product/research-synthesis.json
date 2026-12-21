@@ -1,0 +1,28 @@
+{
+  "name": "Research Synthesis",
+  "nameAr": "تلخيص البحث",
+  "description": "Synthesize user research findings into actionable insights",
+  "descriptionAr": "تلخيص نتائج بحث المستخدمين إلى رؤى قابلة للتنفيذ",
+  "icon": "🔬",
+  "locale": "en",
+  "tags": ["research", "ux", "insights"],
+  "category": "product",
+  "variables": [
+    { "key": "research_topic", "type": "text", "label": "Research Topic", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Research Synthesis: {{research_topic}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Research Objective" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What question did this research on {{research_topic}} set out to answer? Methodology used (interviews, surveys, usability tests)." } },
+    { "type": "heading", "content": { "text": "Participants" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Who was involved: sample size, demographics, recruitment criteria, and any notable limitations." } },
+    { "type": "heading", "content": { "text": "Key Findings" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Top 3-5 findings from the {{research_topic}} research. Each finding supported by evidence (quotes, data points)." } },
+    { "type": "heading", "content": { "text": "Themes & Patterns" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Recurring themes across participants. Group findings into meaningful clusters." } },
+    { "type": "heading", "content": { "text": "Recommendations" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Actionable recommendations based on findings. Prioritized by impact and effort." } }
+  ]
+}

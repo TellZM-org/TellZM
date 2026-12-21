@@ -1,0 +1,31 @@
+{
+  "name": "Flight Schedule",
+  "nameAr": "جدول البث الإعلاني",
+  "description": "Media flight schedule with weekly pacing and channel breakdown",
+  "descriptionAr": "جدول البث الإعلاني مع التوزيع الأسبوعي وتفصيل القنوات",
+  "icon": "✈️",
+  "locale": "en",
+  "tags": ["media", "schedule", "flight"],
+  "category": "media",
+  "variables": [
+    { "key": "campaign", "type": "text", "label": "Campaign Name", "required": true },
+    { "key": "start_date", "type": "text", "label": "Start Date", "required": true },
+    { "key": "end_date", "type": "text", "label": "End Date", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Flight Schedule: {{campaign}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Flight period: {{start_date}} to {{end_date}}" } },
+    { "type": "heading", "content": { "text": "Flight Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Total duration, number of waves, and overall spend pacing strategy for {{campaign}}." } },
+    { "type": "heading", "content": { "text": "Channel Timeline" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Per-channel start/end dates, daily/weekly budgets, and creative rotation schedule." } },
+    { "type": "heading", "content": { "text": "Weekly Pacing" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Week-by-week spend and impression targets. Flag any heavy-up periods or blackout dates." } },
+    { "type": "heading", "content": { "text": "Creative Rotation" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Which creatives run in which weeks. A/B test windows and refresh schedule." } },
+    { "type": "heading", "content": { "text": "Optimization Checkpoints" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Dates for performance reviews and budget reallocation decisions during the {{campaign}} flight." } }
+  ]
+}

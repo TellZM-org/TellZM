@@ -1,0 +1,28 @@
+{
+  "name": "Account Plan",
+  "nameAr": "خطة الحساب",
+  "description": "Strategic account plan for key client management",
+  "descriptionAr": "خطة استراتيجية لإدارة الحسابات الرئيسية",
+  "icon": "🏢",
+  "locale": "en",
+  "tags": ["sales", "account", "strategy"],
+  "category": "sales",
+  "variables": [
+    { "key": "account_name", "type": "text", "label": "Account Name", "required": true },
+    { "key": "owner", "type": "text", "label": "Account Owner", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Account Plan: {{account_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Owner: {{owner}}" } },
+    { "type": "heading", "content": { "text": "Account Overview" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Current relationship status, revenue history, and strategic importance of {{account_name}}." } },
+    { "type": "heading", "content": { "text": "Key Stakeholders" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Decision makers, influencers, champions, and blockers within {{account_name}}." } },
+    { "type": "heading", "content": { "text": "Growth Opportunities" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Expansion opportunities: upsell, cross-sell, and new use cases for {{account_name}}." } },
+    { "type": "heading", "content": { "text": "Action Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Next steps with owners and deadlines. Meetings to schedule, proposals to send, issues to resolve." } }
+  ]
+}

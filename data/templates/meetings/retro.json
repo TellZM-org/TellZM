@@ -1,0 +1,24 @@
+{
+  "name": "Retrospective",
+  "nameAr": "اجتماع المراجعة",
+  "description": "Sprint or project retrospective",
+  "descriptionAr": "مراجعة بأثر رجعي للسبرنت أو المشروع",
+  "icon": "🔄",
+  "locale": "en",
+  "tags": ["meeting", "retro", "agile"],
+  "category": "meetings",
+  "variables": [
+    { "key": "sprint_name", "type": "text", "label": "Sprint / Iteration Name", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Retrospective: {{sprint_name}}" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "What Went Well" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Successes and positive outcomes from {{sprint_name}}." } },
+    { "type": "heading", "content": { "text": "What Could Improve" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Challenges, friction points, and areas for improvement." } },
+    { "type": "heading", "content": { "text": "Action Items" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Concrete changes to implement in the next sprint. Assign owners." } }
+  ]
+}

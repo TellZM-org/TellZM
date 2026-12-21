@@ -1,0 +1,444 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Solid accent and danger fills use a darker token so white label text keeps
+   4.5:1 contrast; text-accent, border-accent and bg-accent/10 keep the lighter
+   colour. "html" raises these above Tailwind's own rules, hover variants
+   included, whatever order the build writes them in. */
+html .bg-accent,
+html .hover\:bg-accent:hover {
+  background-color: var(--color-accent-fill);
+}
+html .bg-accent-hover,
+html .hover\:bg-accent-hover:hover {
+  background-color: var(--color-accent-hover-fill);
+}
+html .bg-danger,
+html .hover\:bg-danger:hover {
+  background-color: var(--color-danger-fill);
+}
+
+:root {
+  --color-bg: #0F0F0F;
+  --color-surface: #1A1A1A;
+  --color-surface-2: #242424;
+  --color-border: #2E2E2E;
+  --color-text: #F2F2F0;
+  --color-text-muted: #A3A39E;
+  --color-accent: #8E84F8;
+  --color-accent-fill: #6355E0;
+  --color-accent-hover: #9389F8;
+  --color-accent-hover-fill: #7062E8;
+  --color-success: #3DDBA0;
+  --color-warning: #F5C84A;
+  --color-danger: #FA8A8A;
+  --color-danger-fill: #C73636;
+  --color-info: #72B5FC;
+
+  /* Priority colors */
+  --color-priority-urgent: #F87171;
+  --color-priority-high: #FB923C;
+  --color-priority-medium: #FBBF24;
+  --color-priority-low: #60A5FA;
+  --color-priority-none: #888884;
+
+  color-scheme: dark;
+}
+
+/* Light theme — applied when <html class="light"> is set by ThemeProvider / pre-paint script.
+   Hue identity preserved per spec FR-007; only luminance/saturation shift to keep WCAG 2.1 AA
+   contrast against light backgrounds. */
+html.light {
+  --color-bg: #FAFAFA;
+  --color-surface: #FFFFFF;
+  --color-surface-2: #F4F4F5;
+  --color-border: #E5E5E5;
+  --color-text: #18181B;
+  --color-text-muted: #52525B;
+  --color-accent: #5B4AE8;
+  --color-accent-fill: #5B4AE8;
+  --color-accent-hover: #4F3FD4;
+  --color-accent-hover-fill: #4F3FD4;
+  --color-success: #166534;
+  --color-warning: #92400E;
+  --color-danger: #B91C1C;
+  --color-danger-fill: #B91C1C;
+  --color-info: #1D4ED8;
+
+  --color-priority-urgent: #DC2626;
+  --color-priority-high: #EA580C;
+  --color-priority-medium: #CA8A04;
+  --color-priority-low: #2563EB;
+  --color-priority-none: #6B7280;
+
+  color-scheme: light;
+}
+
+/* Form elements follow the active theme */
+select,
+input,
+textarea {
+  color-scheme: dark;
+}
+html.light select,
+html.light input,
+html.light textarea {
+  color-scheme: light;
+}
+
+select option {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+/* react-grid-layout (inlined to avoid node_modules CSS import issues in Next.js App Router) */
+.react-grid-layout {
+  position: relative;
+  transition: height 200ms ease;
+}
+.react-grid-item {
+  transition: all 200ms ease;
+  transition-property: left, top, width, height;
+}
+.react-grid-item.cssTransforms {
+  transition-property: transform, width, height;
+}
+.react-grid-item.resizing {
+  opacity: 0.9;
+  z-index: 1;
+  will-change: width, height;
+}
+.react-grid-item.react-draggable-dragging {
+  transition: none;
+  z-index: 3;
+  will-change: transform;
+  opacity: 0.8;
+}
+.react-grid-placeholder {
+  background: var(--color-accent);
+  opacity: 0.15;
+  border-radius: 8px;
+  transition-duration: 100ms;
+  z-index: 2;
+}
+.react-grid-item > .react-resizable-handle {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+}
+.react-grid-item > .react-resizable-handle::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  border-right: 2px solid var(--color-text-muted);
+  border-bottom: 2px solid var(--color-text-muted);
+  opacity: 0.4;
+}
+.react-grid-item > .react-resizable-handle.react-resizable-handle-se {
+  bottom: 0;
+  right: 0;
+  cursor: se-resize;
+}
+
+/* ─── Page editor drop line (spec 079): where a drag lands ─── */
+div.page-doc-drop-indicator {
+  height: 0;
+  margin: -1px 0;
+  border-top: 2px solid var(--color-accent);
+  pointer-events: none;
+}
+span.page-doc-drop-indicator {
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  margin-left: -1px;
+  border-left: 2px solid var(--color-accent);
+  vertical-align: text-bottom;
+  pointer-events: none;
+}
+
+/* ─── Page editor content (spec 079 T108) ─────────────────────
+   The single-document editor (PageDocEditor.tsx, class `page-doc-content`)
+   draws every text block kind and mark from these rules, matching how the
+   previous per-block editor and the published page show each kind. Colours
+   come only from the theme's tokens, so the light and dark themes both follow.
+   Every rule stops at an island (`[data-island]`): the components drawn inside
+   one keep their own styles. Callouts, toggles, columns, equations and images
+   are drawn by their node views (NodeViews.tsx). Logical properties keep
+   right-to-left blocks right. The page's text drawn while the editor loads
+   (PageTextPlaceholder.tsx, class `page-doc-text`) takes the editor's rules,
+   so the editor takes its place without a jump (T100). */
+.page-doc-content .ProseMirror,
+.page-doc-content .page-doc-text {
+  color: var(--color-text);
+  font-size: 1rem;
+  line-height: 1.625;
+  overflow-wrap: break-word;
+}
+.page-doc-content .ProseMirror > * + *,
+.page-doc-content .page-doc-text > * + * {
+  margin-top: 0.5rem;
+}
+
+.page-doc-content p:not([data-island] *) {
+  margin: 0;
+}
+
+.page-doc-content h1:not([data-island] *),
+.page-doc-content h2:not([data-island] *),
+.page-doc-content h3:not([data-island] *),
+.page-doc-content h4:not([data-island] *) {
+  color: var(--color-text);
+  margin: 0;
+}
+.page-doc-content h1:not([data-island] *) {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.page-doc-content h2:not([data-island] *) {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.page-doc-content h3:not([data-island] *) {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+.page-doc-content h4:not([data-island] *) {
+  font-size: 1.125rem;
+  line-height: 1.75rem;
+  font-weight: 500;
+}
+.page-doc-content .ProseMirror > h1:not(:first-child),
+.page-doc-content .page-doc-text > h1:not(:first-child) {
+  margin-top: 1.5rem;
+}
+.page-doc-content .ProseMirror > h2:not(:first-child),
+.page-doc-content .page-doc-text > h2:not(:first-child) {
+  margin-top: 1.25rem;
+}
+.page-doc-content .ProseMirror > h3:not(:first-child),
+.page-doc-content .page-doc-text > h3:not(:first-child) {
+  margin-top: 1rem;
+}
+.page-doc-content .ProseMirror > h4:not(:first-child),
+.page-doc-content .page-doc-text > h4:not(:first-child) {
+  margin-top: 0.75rem;
+}
+
+.page-doc-content ul:not([data-type="taskList"]):not([data-island] *) {
+  list-style-type: disc;
+  padding-inline-start: 1.5rem;
+}
+.page-doc-content ul:not([data-type="taskList"]) ul:not([data-type="taskList"]):not([data-island] *) {
+  list-style-type: circle;
+}
+.page-doc-content ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]):not([data-island] *) {
+  list-style-type: square;
+}
+.page-doc-content ol:not([data-island] *) {
+  list-style-type: decimal;
+  padding-inline-start: 1.5rem;
+}
+.page-doc-content ol ol:not([data-island] *) {
+  list-style-type: lower-alpha;
+}
+.page-doc-content ol ol ol:not([data-island] *) {
+  list-style-type: lower-roman;
+}
+.page-doc-content li:not([data-island] *) {
+  padding-inline-start: 0.125rem;
+}
+.page-doc-content li:not([data-island] *)::marker {
+  color: var(--color-text-muted);
+}
+.page-doc-content li + li:not([data-island] *),
+.page-doc-content li > * + *:not([data-island] *) {
+  margin-top: 0.25rem;
+}
+
+.page-doc-content ul[data-type="taskList"]:not([data-island] *) {
+  list-style: none;
+  padding-inline-start: 0.125rem;
+}
+.page-doc-content ul[data-type="taskList"] > li:not([data-island] *) {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding-inline-start: 0;
+}
+.page-doc-content ul[data-type="taskList"] > li > label:not([data-island] *) {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  height: 1.625rem;
+  user-select: none;
+}
+.page-doc-content ul[data-type="taskList"] > li > label > input:not([data-island] *) {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--color-accent);
+}
+.page-doc-content ul[data-type="taskList"] > li > div:not([data-island] *) {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-top: 0;
+}
+.page-doc-content ul[data-type="taskList"] > li[data-checked="true"] > div:not([data-island] *) {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.page-doc-content blockquote:not([data-island] *) {
+  margin: 0;
+  border-inline-start: 4px solid var(--color-accent);
+  padding-block: 0.5rem;
+  padding-inline-start: 1rem;
+  font-style: italic;
+}
+
+.page-doc-content pre:not([data-island] *) {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.page-doc-content pre code:not([data-island] *) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+
+.page-doc-content hr:not([data-island] *) {
+  margin-block: 1rem;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+.page-doc-content hr.ProseMirror-selectednode:not([data-island] *) {
+  border-top-color: var(--color-accent);
+}
+
+.page-doc-content table:not([data-island] *) {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.page-doc-content th:not([data-island] *),
+.page-doc-content td:not([data-island] *) {
+  position: relative;
+  min-width: 2rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border);
+  vertical-align: top;
+  text-align: start;
+}
+.page-doc-content th:not([data-island] *) {
+  background: var(--color-surface-2);
+  font-weight: 600;
+}
+.page-doc-content :is(th, td).selectedCell:not([data-island] *)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent);
+  opacity: 0.15;
+  pointer-events: none;
+}
+
+.page-doc-content strong:not([data-island] *) {
+  font-weight: 600;
+}
+.page-doc-content em:not([data-island] *) {
+  font-style: italic;
+}
+.page-doc-content s:not([data-island] *) {
+  text-decoration: line-through;
+  color: var(--color-text-muted);
+}
+.page-doc-content code:not([data-island] *) {
+  padding: 0.125rem 0.375rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.25rem;
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.875em;
+}
+.page-doc-content a:not([data-island] *) {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.page-doc-content a:not([data-island] *):hover {
+  color: var(--color-accent-hover);
+}
+.page-doc-content span[data-type="mention"]:not([data-island] *) {
+  color: var(--color-accent);
+  font-weight: 500;
+}
+/* ─── end of page editor content ─── */
+
+/* ─── Print / PDF export (feature 041) ─────────────────────── */
+@media print {
+  :root {
+    --color-bg: #ffffff;
+    --color-surface: #f8f8f8;
+    --color-surface-2: #f0f0f0;
+    --color-border: #e0e0e0;
+    --color-text: #111111;
+    --color-text-muted: #666666;
+    color-scheme: light;
+  }
+  body { background: white !important; color: black !important; }
+  nav, header, aside, button, [data-no-print] { display: none !important; }
+  .react-grid-item { break-inside: avoid; page-break-inside: avoid; }
+  .react-grid-layout { height: auto !important; }
+  @page { margin: 1cm; }
+}
+
+/* Live page editing (spec 079 T042): another person's caret and name. */
+.collaboration-cursor__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.collaboration-cursor__label {
+  position: absolute;
+  top: -1.4em;
+  inset-inline-start: -1px;
+  padding: 0.1rem 0.3rem;
+  border-radius: 3px 3px 3px 0;
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: normal;
+  white-space: nowrap;
+  user-select: none;
+}

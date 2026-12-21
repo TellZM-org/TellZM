@@ -1,0 +1,28 @@
+{
+  "name": "Budget Allocation",
+  "nameAr": "توزيع الميزانية",
+  "description": "Media budget allocation across channels and time periods",
+  "descriptionAr": "توزيع ميزانية الإعلام عبر القنوات والفترات الزمنية",
+  "icon": "💰",
+  "locale": "en",
+  "tags": ["budget", "media", "allocation"],
+  "category": "media",
+  "variables": [
+    { "key": "total_budget", "type": "text", "label": "Total Budget", "required": true },
+    { "key": "client", "type": "text", "label": "Client", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{client}} Budget Allocation" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Total budget: {{total_budget}}" } },
+    { "type": "heading", "content": { "text": "Allocation by Channel" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Percentage and absolute amount per channel: digital, TV, radio, OOH, print. Justify each allocation." } },
+    { "type": "heading", "content": { "text": "Allocation by Quarter" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Quarterly spend distribution of {{total_budget}} based on seasonality and campaign calendar." } },
+    { "type": "heading", "content": { "text": "Agency & Production Costs" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Agency fees, production costs, and technology/tool costs carved out from {{total_budget}}." } },
+    { "type": "heading", "content": { "text": "Contingency" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Reserve amount (typically 5-10%) for opportunistic buys, testing, or reallocation." } }
+  ]
+}

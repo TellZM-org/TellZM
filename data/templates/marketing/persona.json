@@ -1,0 +1,30 @@
+{
+  "name": "Customer Persona",
+  "nameAr": "شخصية العميل",
+  "description": "Detailed customer persona profile for targeting and messaging",
+  "descriptionAr": "ملف شخصية العميل المفصل للاستهداف والرسائل",
+  "icon": "👤",
+  "locale": "en",
+  "tags": ["persona", "audience", "research"],
+  "category": "marketing",
+  "variables": [
+    { "key": "persona_name", "type": "text", "label": "Persona Name", "required": true },
+    { "key": "role", "type": "text", "label": "Job Role / Title", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Persona: {{persona_name}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Role: {{role}}" } },
+    { "type": "heading", "content": { "text": "Demographics" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Age range, location, education, income level, and household status of {{persona_name}}." } },
+    { "type": "heading", "content": { "text": "Goals & Motivations" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "What {{persona_name}} is trying to achieve in their role as {{role}}. Professional and personal motivations." } },
+    { "type": "heading", "content": { "text": "Pain Points" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Frustrations and challenges {{persona_name}} faces daily. What keeps them up at night?" } },
+    { "type": "heading", "content": { "text": "Media & Channels" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Where {{persona_name}} spends time online and offline. Preferred social platforms, publications, and communities." } },
+    { "type": "heading", "content": { "text": "Buying Behavior" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "How {{persona_name}} evaluates and purchases solutions. Decision criteria, influencers, and typical buying cycle." } }
+  ]
+}

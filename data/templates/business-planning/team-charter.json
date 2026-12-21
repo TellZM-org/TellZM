@@ -1,0 +1,29 @@
+{
+  "name": "Team Charter",
+  "nameAr": "ميثاق الفريق",
+  "description": "Define team purpose, norms, communication, and goals",
+  "descriptionAr": "تحديد غرض الفريق ومعاييره وطرق التواصل وأهدافه",
+  "icon": "🤝",
+  "locale": "en",
+  "tags": ["team", "charter", "culture"],
+  "category": "business-planning",
+  "variables": [
+    { "key": "team_name", "type": "text", "label": "Team Name", "required": true },
+    { "key": "lead", "type": "text", "label": "Team Lead", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{team_name}} Team Charter" }, "props": { "level": 1 } },
+    { "type": "heading", "content": { "text": "Purpose" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Why {{team_name}} exists and what it is accountable for delivering. Led by {{lead}}." } },
+    { "type": "heading", "content": { "text": "Members & Roles" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "List each team member, their role, and primary responsibilities within {{team_name}}." } },
+    { "type": "heading", "content": { "text": "Working Norms" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Agreed-upon behaviors: meeting etiquette, decision-making process, conflict resolution, and work hours." } },
+    { "type": "heading", "content": { "text": "Communication" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Primary channels (Slack, email, async docs), response time expectations, and escalation paths." } },
+    { "type": "heading", "content": { "text": "Goals" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Current quarter goals for {{team_name}}. Align with broader organizational OKRs." } }
+  ]
+}

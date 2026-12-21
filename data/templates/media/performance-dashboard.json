@@ -1,0 +1,30 @@
+{
+  "name": "Performance Dashboard",
+  "nameAr": "لوحة الأداء",
+  "description": "Campaign performance tracking dashboard template",
+  "descriptionAr": "قالب لوحة تتبع أداء الحملة",
+  "icon": "📊",
+  "locale": "en",
+  "tags": ["performance", "dashboard", "analytics"],
+  "category": "media",
+  "variables": [
+    { "key": "campaign", "type": "text", "label": "Campaign Name", "required": true },
+    { "key": "period", "type": "text", "label": "Reporting Period", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "{{campaign}} Performance Dashboard" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Period: {{period}}" } },
+    { "type": "heading", "content": { "text": "Executive Summary" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Top-line performance of {{campaign}} during {{period}}: spend, impressions, clicks, conversions, and ROAS." } },
+    { "type": "heading", "content": { "text": "Channel Performance" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Per-channel breakdown: spend vs. budget, CPM, CPC, CTR, and conversion rate." } },
+    { "type": "heading", "content": { "text": "Creative Performance" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Top and bottom performing creatives. Engagement rates, view-through rates, and creative fatigue indicators." } },
+    { "type": "heading", "content": { "text": "Audience Insights" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Which audience segments performed best. Geographic, demographic, and behavioral breakdowns." } },
+    { "type": "heading", "content": { "text": "Optimization Actions" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Recommended changes: budget reallocation, creative swaps, audience refinements, and bid adjustments." } }
+  ]
+}

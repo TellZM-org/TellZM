@@ -1,0 +1,32 @@
+{
+  "name": "Content Calendar",
+  "nameAr": "تقويم المحتوى",
+  "description": "Monthly content planning calendar by channel",
+  "descriptionAr": "تقويم تخطيط المحتوى الشهري حسب القناة",
+  "icon": "📆",
+  "locale": "en",
+  "tags": ["content", "calendar", "social"],
+  "category": "marketing",
+  "variables": [
+    { "key": "month", "type": "text", "label": "Month", "required": true },
+    { "key": "channel", "type": "text", "label": "Primary Channel", "required": true }
+  ],
+  "actions": [],
+  "conditions": [],
+  "blocks": [
+    { "type": "heading", "content": { "text": "Content Calendar — {{month}}" }, "props": { "level": 1 } },
+    { "type": "paragraph", "content": { "text": "Primary channel: {{channel}}" } },
+    { "type": "heading", "content": { "text": "Monthly Theme" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Overarching content theme for {{month}}. Tie to business goals, seasonal events, or campaign priorities." } },
+    { "type": "heading", "content": { "text": "Week 1" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Content pieces, formats, publish dates, and owners for the first week on {{channel}}." } },
+    { "type": "heading", "content": { "text": "Week 2" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Content pieces, formats, publish dates, and owners for the second week." } },
+    { "type": "heading", "content": { "text": "Week 3" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Content pieces, formats, publish dates, and owners for the third week." } },
+    { "type": "heading", "content": { "text": "Week 4" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "Content pieces, formats, publish dates, and owners for the fourth week." } },
+    { "type": "heading", "content": { "text": "Performance Review" }, "props": { "level": 2 } },
+    { "type": "paragraph", "content": { "text": "End-of-month review: top-performing content, engagement rates, and learnings to carry into next month." } }
+  ]
+}
