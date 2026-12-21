@@ -4,7 +4,7 @@
 
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE) [![Latest release](https://img.shields.io/github/v/release/TellZM-org/tellzm)](https://github.com/TellZM-org/tellzm/releases) [![GitHub stars](https://img.shields.io/github/stars/TellZM-org/tellzm?style=social)](https://github.com/TellZM-org/tellzm)
 
-[**Install**](#install) · [**Documentation**](https://tellzm.com/docs) · [**Use it without installing: tellzm.com**](https://tellzm.com/?utm_source=github&utm_medium=readme)
+[**Install**](#install) · [**Documentation**](https://tellzm.com/docs) · [**Roadmap**](#roadmap) · [**Use it without installing: tellzm.com**](https://tellzm.com/?utm_source=github&utm_medium=readme)
 
 ![A project board in TellZM](.github/assets/board.png)
 
@@ -18,76 +18,183 @@ Most teams keep their tasks in one tool, their documents in a second, their tabl
 - **Yours:** your server, your database, your backups. Apart from fetching a certificate, the installation contacts nobody unless you connect it.
 - **Agents as colleagues:** an assistant reads and writes through the same rights as its person, and every call it makes is listed.
 
-## What is in it
+## Modules and features
 
-| Modules | Features |
-|---|---|
-| **Projects and tasks** | Board, list, table, timeline and calendar; subtasks, checklists, custom fields, comments, files |
-| **Pages and wikis** | Several people write in one page at the same time; versions, comments, templates, export |
-| **Data** | Tables with many kinds of fields and views, CSV in and out, forms with a public link, reports, data APIs with keys |
-| **Processes** | Forms that go from person to person, checklists, routines, calendars |
-| **Workflows** | "When this happens, do that", with conditions, approval, a test run and a history; webhooks |
-| **Drawing** | Whiteboards and diagrams, drawn together |
-| **Spaces and apps** | Shared collections with comments and votes; three ready-made apps to start from |
-| **AI agents** | Claude, ChatGPT and other assistants connect over MCP and can read and change what their person can |
-| **People** | Invitations, roles of your own, two-step sign-in that you can require, activity log |
-| **Companies** | One per installation, with any number of workspaces |
-
-A feature that was free in a release stays free.
-
-Not ready yet, and hidden until they work: recurring tasks, project templates, page automations, publishing a page to the web, your own domain for a page, and guest portals. They will be free too.
-
-The program speaks English. Pages and public forms can be written in Arabic, from right to left.
-
-## AI agents
-
-Connect an assistant over MCP with one address, `https://<your server>/mcp`. It signs in as you, in the workspaces you pick, and can then do in TellZM what you can do. For example:
-
-> Turn the notes of Thursday's onboarding review into tasks in the onboarding project, with priorities and due dates.
-
-The assistant reads the project, makes the tasks and leaves a comment on each one saying where it came from. Every call it makes is listed under **Settings → AI Assistants**, and you can cut the connection there at any time.
-
-![The AI Assistants settings: one connection, its rights, and the list of calls it made, such as create_task and create_task_comment](.github/assets/ai-agent.png)
-
-More: [assistants on your own server](https://tellzm.com/docs/self-hosting/ai-assistants) · [connecting an assistant](https://tellzm.com/docs/help/connecting-an-assistant)
-
-## A look inside
+[Projects and tasks](#projects-and-tasks) · [Pages and wikis](#pages-and-wikis) · [Tables](#tables) · [Forms](#forms) · [Processes](#processes) · [Workflows](#workflows) · [Reports and formulas](#reports-and-formulas) · [Diagrams and whiteboards](#diagrams-and-whiteboards) · [Routines and calendars](#routines-and-calendars) · [Spaces and apps](#spaces-and-apps) · [Your own work](#your-own-work) · [AI agents](#ai-agents) · [People and security](#people-and-security)
 
 The pictures show an invented company, Harbor & Pine.
 
-**Projects.** Each project is a board, a list, a table, a timeline and a calendar of the same tasks. Drag a card to another column, or a bar to other dates.
+### Projects and tasks
+
+| Feature | What it does |
+|---|---|
+| **Five views** | Shows the same tasks as a board, a list, a table, a timeline or a calendar. Drag a card to another column, or a bar to other dates |
+| **Tasks** | Hold a person, dates, a priority, tags and files, and can be split into subtasks |
+| **Checklists** | List the small steps inside a task and tick them off |
+| **Custom fields** | Add what your team needs to know about a task, such as a budget or a customer |
+| **Comments and mentions** | Keep the discussion on the task. Whoever you mention is told at once |
 
 ![The tasks of a launch on a timeline, grouped by their column on the board](.github/assets/timeline.png)
 
-**Pages.** A page is a document the whole team writes in at the same time, with headings, lists, tables, tasks, diagrams and versions to go back to. Each person sees the others' cursors and changes as they type.
+### Pages and wikis
+
+| Feature | What it does |
+|---|---|
+| **Writing together** | Several people write in one page at the same time and see each other's cursors and changes as they type |
+| **Blocks** | Build a page from text, headings, lists, tables, checklists, pictures, diagrams, forms and reports |
+| **Versions** | Keep the earlier states of a page, to look at or go back to |
+| **Page templates** | Start from a ready-made page, such as meeting notes, a plan or a runbook |
+| **Wikis** | Gather pages into one place to look things up |
+| **Export** | Saves a page as Markdown or HTML, or prints it as a PDF |
 
 ![Two people editing the same page at once: each adds a line to a checklist and sees the other's cursor and text appear](.github/assets/coedit.gif)
 
-**Tables.** Tables of your own, with typed fields, views, filters, CSV in and out, forms that fill them and keys for other programs.
+### Tables
+
+| Feature | What it does |
+|---|---|
+| **Typed fields** | Give each column a kind: text, number, date, choice, person, file, link to another table, formula and more |
+| **Views** | Show the same rows as a table, board, list, calendar, timeline or pivot table |
+| **Filters and sorting** | Show only the rows you need, in the order you need |
+| **CSV in and out** | Brings rows in from a spreadsheet and takes them out again |
+| **Shared views** | Give somebody a link to one view |
+| **Data APIs** | Let another program use a table through an address and a key, limited to the fields you choose |
 
 ![A table of contacts with names, companies, stages and monthly revenue](.github/assets/table.png)
 
-**Reports.** Numbers and charts from your tasks, routines and tables, kept up to date.
+### Forms
 
-![A report with task counts, a completion rate and charts by priority and status](.github/assets/report.png)
+| Feature | What it does |
+|---|---|
+| **Form builder** | Puts questions together: text, choices, dates, files, checklists, approvals and calculated fields |
+| **Public link** | Lets people without an account fill in a form |
+| **Entries** | Collects every answer in a table of its own |
 
-**Processes.** A form goes from person to person, step by step: a request, an approval, the work. Each run shows which step is done, which is waiting and how long it may take.
+### Processes
+
+| Feature | What it does |
+|---|---|
+| **Steps from person to person** | Passes a form on, step by step: a request, an approval, the work |
+| **Runs** | Show which step is done, which is waiting and how long it may take |
+| **Process checklists** | Go through the same list of checks each time, and keep a record of every run |
 
 ![One run of an onboarding process: the request is done, the approval is waiting, the set-up comes next](.github/assets/process.png)
 
-**Workflows.** "When this happens, do that": a trigger, conditions and steps, with a test run before you switch it on and a history of every run.
+### Workflows
+
+| Feature | What it does |
+|---|---|
+| **Triggers** | Start a workflow when something happens: a new task, a form sent in, a changed row, a time of day or a message from another program (webhook) |
+| **Conditions** | Let it go on only when they are true, for example "priority is urgent" |
+| **Steps** | Do the work: make or change a task, a row, a page or a calendar event, start a process, or tell somebody |
+| **Approval** | Holds a workflow that goes beyond the rights of its owner until an admin allows it |
+| **Test run** | Shows what would happen, without doing it |
+| **History** | Lists every run with the result of each step |
 
 ![A workflow that makes a task on the onboarding board for each new customer request](.github/assets/workflow.png)
 
-**Diagrams and whiteboards.** Diagrams in a full diagram editor, and whiteboards for sketching, both drawn by several people at once.
+### Reports and formulas
+
+| Feature | What it does |
+|---|---|
+| **Reports** | Put numbers and charts from your tasks, routines and tables on one screen, kept up to date |
+| **14 kinds of widget** | Among them tiles, bar, line and pie charts, pivot tables, burndown, goals and heat maps |
+| **Reports in a page** | Show a report inside a document |
+| **Formulas** | Calculate or put text together from values you give, written as Jinja templates, and can be used in pages |
+
+![A report with task counts, a completion rate and charts by priority and status](.github/assets/report.png)
+
+### Diagrams and whiteboards
+
+| Feature | What it does |
+|---|---|
+| **Diagrams** | Draw flow charts, swim lanes and network plans in a full diagram editor |
+| **Whiteboards** | Sketch freely, with shapes, notes and arrows |
+| **Drawing together** | Several people draw in one diagram or whiteboard at the same time |
+| **Earlier versions** | Bring back a drawing as it was |
 
 ![A diagram of how a new customer is onboarded, in swim lanes](.github/assets/diagram.png)
 
 ![A whiteboard with notes for a launch, grouped by team](.github/assets/whiteboard.png)
 
-**Routines.** Work that comes back every day, week or month, with a weekly view of what was done and what is due.
+### Routines and calendars
+
+| Feature | What it does |
+|---|---|
+| **Routines** | Bring back work that is due every day, week or month |
+| **Weekly view** | Shows what was done, what was missed and what is due this week |
+| **Calendars** | Show the events and dates of the workspace by month or week |
 
 ![A weekly view of daily, weekly and monthly routines and the tasks due this week](.github/assets/routines.png)
+
+### Spaces and apps
+
+| Feature | What it does |
+|---|---|
+| **Spaces** | Collect entries of one subject, such as ideas, requests or decisions |
+| **Comments, votes and reactions** | Let the team say what matters most |
+| **Roles in a space** | Decide who only reads, who adds entries and who runs the space |
+| **Apps** | Bundle forms, projects, processes, workflows and pages for one purpose. Three ready-made ones to start from |
+
+### Your own work
+
+| Feature | What it does |
+|---|---|
+| **Your work** | Shows everything assigned to you, from all projects |
+| **Buckets** | Sort that work your own way, without changing it for the others |
+| **Get Things Done** | Keeps your personal to-do list next to the work of the team |
+
+### AI agents
+
+| Feature | What it does |
+|---|---|
+| **Connection over MCP** | Lets Claude, ChatGPT and other assistants work in TellZM through one address, `https://<your server>/mcp` |
+| **Rights of the person** | Limits an assistant to what the person who connected it can do, in the workspaces they picked |
+| **Reading and writing** | Lets it use projects, pages, tables, forms, processes, workflows and diagrams, not only read them |
+| **List of calls** | Shows every call it made, under **Settings → AI Assistants**. You can cut the connection there at any time |
+
+For example, tell your assistant:
+
+> Turn the notes of Thursday's onboarding review into tasks in the onboarding project, with priorities and due dates.
+
+It reads the project, makes the tasks and leaves a comment on each one saying where it came from.
+
+![The AI Assistants settings: one connection, its rights, and the list of calls it made, such as create_task and create_task_comment](.github/assets/ai-agent.png)
+
+More: [assistants on your own server](https://tellzm.com/docs/self-hosting/ai-assistants) · [connecting an assistant](https://tellzm.com/docs/help/connecting-an-assistant)
+
+### People and security
+
+| Feature | What it does |
+|---|---|
+| **Invitations** | Bring people in with a link, also without a mail server |
+| **Roles of your own** | Decide who may see, make, change and delete what |
+| **Two-step sign-in** | Asks for a code from the phone as well. You can require it for everybody |
+| **Sessions** | Show where you are signed in, and end the ones you do not know |
+| **Trash** | Brings back a project or a page that was deleted by mistake |
+| **Export** | Gives you your own data, or a whole workspace, as files |
+| **Company and workspaces** | One company per installation, with any number of workspaces |
+
+### Good to know
+
+A feature that was free in a release stays free.
+
+The program speaks English. Pages and public forms can be written in Arabic, from right to left.
+
+## Roadmap
+
+These come next, in no fixed order and without promised dates. Each one stays out of sight in the program until it works from start to finish, and each will be free.
+
+| Feature | What it will do |
+|---|---|
+| **Recurring tasks** | Make a task again by itself, for example every Monday |
+| **Project templates** | Start a new project from a ready-made one, with its columns, tasks and dates |
+| **Page automations** | Do something by itself when a page changes or at a set time |
+| **Pages on the web** | Publish a page for everybody to read, without an account |
+| **Your own domain** | Show published pages under your own web address |
+| **Guest portals** | Give customers or partners a place with only the pages meant for them |
+
+An idea of your own? [Tell us](https://github.com/TellZM-org/tellzm/issues/new/choose).
 
 ## Install
 
