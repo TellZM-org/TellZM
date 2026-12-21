@@ -197,7 +197,7 @@ describe("acceptInviteWithPassword", () => {
     expect(otherRow.inviteTokenHash).toBe(hashInviteToken(second.data.token));
   });
 
-  it("two simultaneous accepts: one succeeds and one is used", async () => {
+  it("two simultaneous accepts: one succeeds and one is refused", async () => {
     const { workspaceId, owner } = await seedOwner();
     const invited = await workspaceService.inviteWorkspaceMember(
       prisma,
@@ -220,7 +220,13 @@ describe("acceptInviteWithPassword", () => {
     ]);
     const outcomes = [a, b];
     expect(outcomes.filter((o) => "ok" in o && o.ok).length).toBe(1);
-    expect(outcomes.filter((o) => "error" in o && o.error === INVITE_USED).length).toBe(1);
+    // How far the winner had come when the other one looked decides which refusal it is.
+    const refusals = outcomes.flatMap((o) => ("error" in o ? [o.error] : []));
+    expect(refusals).toHaveLength(1);
+    expect([INVITE_USED, INVITE_ACCOUNT_EXISTS, "NOT_FOUND"]).toContain(refusals[0]);
+    const { userId } = invited.data.member;
+    expect(await prisma.localCredential.count({ where: { userId } })).toBe(1);
+    expect(await prisma.localSession.count({ where: { userId } })).toBe(1);
   });
 
   async function invite(to: string, email: string, ownerId: string) {

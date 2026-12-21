@@ -160,7 +160,7 @@ describe("DrawioEditor with several people", () => {
     expect(states.at(-1)).toBe("saved");
   });
 
-  it("closes an open label when the person presses something outside the canvas or goes back", () => {
+  it("closes an open label when the person presses something outside the canvas or goes back", async () => {
     const { sent, container } = open();
     const frame = container.querySelector("iframe") as HTMLIFrameElement;
     act(() => { window.dispatchEvent(new Event("pointerdown")); });
@@ -169,6 +169,16 @@ describe("DrawioEditor with several people", () => {
     act(() => { window.dispatchEvent(new Event("pointerdown")); });
     act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
     expect(sent()).toEqual([{ action: "snapshot" }, { action: "snapshot" }]);
+    // The held Back is done again before this test ends. Later, it would reach the editor of another test,
+    // which would then close as after a Back and store its diagram half a second late.
+    const again = vi.fn();
+    window.addEventListener("popstate", again);
+    try {
+      await exported("OLD");
+      await waitFor(() => expect(again).toHaveBeenCalledTimes(1));
+    } finally {
+      window.removeEventListener("popstate", again);
+    }
   });
 
 

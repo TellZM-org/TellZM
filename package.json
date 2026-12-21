@@ -3,7 +3,8 @@
   "private": true,
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "!packages/n8n-nodes-tellzm"
   ],
   "scripts": {
     "dev": "turbo run dev",

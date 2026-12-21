@@ -69,3 +69,6 @@ uploads/
 
 # Copied from node_modules before web build (spec 081 T079)
 apps/web/public/vendor/excalidraw/
+
+# The n8n nodes have a repository of their own
+packages/n8n-nodes-tellzm/

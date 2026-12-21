@@ -20,20 +20,20 @@ Most teams keep their tasks in one tool, their documents in a second, their tabl
 
 ## What is in it
 
-| | Free, in this repository | Not in it |
-|---|---|---|
-| **Projects and tasks** | Board, list, table, timeline and calendar; subtasks, checklists, custom fields, comments, files | |
-| **Pages and wikis** | Several people write in one page at the same time; versions, comments, templates, export | |
-| **Data** | Tables with many kinds of fields and views, CSV in and out, forms with a public link, reports, data APIs with keys | |
-| **Processes** | Forms that go from person to person, checklists, routines, calendars | |
-| **Workflows** | "When this happens, do that", with conditions, approval, a test run and a history; webhooks | |
-| **Drawing** | Whiteboards and diagrams, drawn together | |
-| **Spaces and apps** | Shared collections with comments and votes; three ready-made apps to start from | |
-| **AI agents** | Claude, ChatGPT and other assistants connect over MCP and can read and change what their person can | |
-| **People** | Invitations, roles of your own, two-step sign-in that you can require, activity log | Sign-in through your company's identity provider (SSO) |
-| **Companies** | One per installation, with any number of workspaces | More than one company |
+| Modules | Features |
+|---|---|
+| **Projects and tasks** | Board, list, table, timeline and calendar; subtasks, checklists, custom fields, comments, files |
+| **Pages and wikis** | Several people write in one page at the same time; versions, comments, templates, export |
+| **Data** | Tables with many kinds of fields and views, CSV in and out, forms with a public link, reports, data APIs with keys |
+| **Processes** | Forms that go from person to person, checklists, routines, calendars |
+| **Workflows** | "When this happens, do that", with conditions, approval, a test run and a history; webhooks |
+| **Drawing** | Whiteboards and diagrams, drawn together |
+| **Spaces and apps** | Shared collections with comments and votes; three ready-made apps to start from |
+| **AI agents** | Claude, ChatGPT and other assistants connect over MCP and can read and change what their person can |
+| **People** | Invitations, roles of your own, two-step sign-in that you can require, activity log |
+| **Companies** | One per installation, with any number of workspaces |
 
-What stands in the right column will be sold as separate add-ons. A feature that was free in a release stays free.
+A feature that was free in a release stays free.
 
 Not ready yet, and hidden until they work: recurring tasks, project templates, page automations, publishing a page to the web, your own domain for a page, and guest portals. They will be free too.
 

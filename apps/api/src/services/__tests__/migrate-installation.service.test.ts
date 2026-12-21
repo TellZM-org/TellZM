@@ -68,7 +68,8 @@ afterAll(async () => {
   for (const name of created) await dropDatabase(name);
   await dropDatabase(TEMPLATE_DB);
   await admin.$disconnect();
-});
+  // Several whole databases: more than the usual minute on a busy disk.
+}, 120_000);
 
 describe("migrateInstallation", () => {
   it("applies every migration to an empty database", async () => {
