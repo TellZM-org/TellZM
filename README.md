@@ -2,7 +2,7 @@
 
 **The open-source workspace where your team and its AI agents run projects, docs, data and workflows together.**
 
-[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE) [![Latest release](https://img.shields.io/github/v/release/TellZM-org/tellzm)](https://github.com/TellZM-org/tellzm/releases) [![GitHub stars](https://img.shields.io/github/stars/TellZM-org/tellzm?style=social)](https://github.com/TellZM-org/tellzm)
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue)](LICENSE) [![Latest release](https://img.shields.io/github/v/release/TellZM-org/TellZM)](https://github.com/TellZM-org/TellZM/releases) [![GitHub stars](https://img.shields.io/github/stars/TellZM-org/TellZM?style=social)](https://github.com/TellZM-org/TellZM)
 
 [**Install**](#install) · [**Documentation**](https://tellzm.com/docs) · [**Roadmap**](#roadmap) · [**Use it without installing: tellzm.com**](https://tellzm.com/?utm_source=github&utm_medium=readme)
 
@@ -17,6 +17,30 @@ Most teams keep their tasks in one tool, their documents in a second, their tabl
 - **One place:** a task can link to the page that explains it, the table row it came from and the process step it belongs to.
 - **Yours:** your server, your database, your backups. Apart from fetching a certificate, the installation contacts nobody unless you connect it.
 - **Agents as colleagues:** an assistant reads and writes through the same rights as its person, and every call it makes is listed.
+
+## Install
+
+You need a Linux server with Docker (and its Compose plugin), 2 processor cores, 4 GB of memory and 20 GB of disk. Two names must lead to the server: one for TellZM, and `draw.` plus the same name for the diagram editor. Ports 80 and 443 must be open.
+
+```sh
+git clone --depth 1 https://github.com/TellZM-org/TellZM.git
+cd TellZM
+./setup.sh
+docker compose up -d
+docker compose logs api | grep 'Setup code'
+```
+
+`setup.sh` asks for the name of the server and writes the passwords and keys into `.env`: keep a copy of that file. Then open `https://<your name>/setup`, type the setup code, and make the first account.
+
+**Only a try, on your own computer:** run `./setup.sh localhost 8080` instead, then open `http://localhost:8080/setup` in Chrome, Edge or Firefox.
+
+More: [servers without internet, private names, problems](https://tellzm.com/docs/self-hosting/install) · [all settings](https://tellzm.com/docs/self-hosting/settings) · [email](https://tellzm.com/docs/self-hosting/email) · [backup](https://tellzm.com/docs/self-hosting/backup) · [new versions](https://tellzm.com/docs/self-hosting/upgrade) · [build from source](https://tellzm.com/docs/self-hosting/build-from-source)
+
+Your installation contacts nobody on its own account. The exceptions are yours: the certificate for a public name (Let's Encrypt), and what you connect yourself, such as a mail server or a webhook.
+
+## Or let us run it
+
+[tellzm.com](https://tellzm.com/?utm_source=github&utm_medium=readme) is the same program, run by the people who make it, with several companies per account. It pays for the work on this repository.
 
 ## Modules and features
 
@@ -194,31 +218,7 @@ These come next, in no fixed order and without promised dates. Each one stays ou
 | **Your own domain** | Show published pages under your own web address |
 | **Guest portals** | Give customers or partners a place with only the pages meant for them |
 
-An idea of your own? [Tell us](https://github.com/TellZM-org/tellzm/issues/new/choose).
-
-## Install
-
-You need a Linux server with Docker (and its Compose plugin), 2 processor cores, 4 GB of memory and 20 GB of disk. Two names must lead to the server: one for TellZM, and `draw.` plus the same name for the diagram editor. Ports 80 and 443 must be open.
-
-```sh
-git clone --depth 1 https://github.com/TellZM-org/tellzm.git
-cd tellzm
-./setup.sh
-docker compose up -d
-docker compose logs api | grep 'Setup code'
-```
-
-`setup.sh` asks for the name of the server and writes the passwords and keys into `.env`: keep a copy of that file. Then open `https://<your name>/setup`, type the setup code, and make the first account.
-
-**Only a try, on your own computer:** run `./setup.sh localhost 8080` instead, then open `http://localhost:8080/setup` in Chrome, Edge or Firefox.
-
-More: [servers without internet, private names, problems](https://tellzm.com/docs/self-hosting/install) · [all settings](https://tellzm.com/docs/self-hosting/settings) · [email](https://tellzm.com/docs/self-hosting/email) · [backup](https://tellzm.com/docs/self-hosting/backup) · [new versions](https://tellzm.com/docs/self-hosting/upgrade) · [build from source](https://tellzm.com/docs/self-hosting/build-from-source)
-
-Your installation contacts nobody on its own account. The exceptions are yours: the certificate for a public name (Let's Encrypt), and what you connect yourself, such as a mail server or a webhook.
-
-## Or let us run it
-
-[tellzm.com](https://tellzm.com/?utm_source=github&utm_medium=readme) is the same program, run by the people who make it, with several companies per account. It pays for the work on this repository.
+An idea of your own? [Tell us](https://github.com/TellZM-org/TellZM/issues/new/choose).
 
 ## Releases
 
@@ -226,8 +226,8 @@ Releases have no fixed dates: one comes when it is ready and has run on tellzm.c
 
 ## Help
 
-- **Questions:** [Discussions](https://github.com/TellZM-org/tellzm/discussions). People help each other there; we read along, without a promised time.
-- **Bugs and ideas:** [Issues](https://github.com/TellZM-org/tellzm/issues/new/choose).
+- **Questions:** [Discussions](https://github.com/TellZM-org/TellZM/discussions). People help each other there; we read along, without a promised time.
+- **Bugs and ideas:** [Issues](https://github.com/TellZM-org/TellZM/issues/new/choose).
 - **Security problems:** privately, as [SECURITY.md](SECURITY.md) says. We answer within 3 working days.
 - **Pull requests:** welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the code is written in a private repository together with the cloud service, so your work arrives here with the next release.
 
