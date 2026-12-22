@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { updateOf } from "./update-of.js";
 
 export const RecurFrequencyEnum = z.enum([
   "MINUTELY",
@@ -27,7 +28,7 @@ export const CreateRecurringRuleSchema = z.object({
 
 export type CreateRecurringRuleInput = z.output<typeof CreateRecurringRuleSchema>;
 
-export const UpdateRecurringRuleSchema = CreateRecurringRuleSchema.partial();
+export const UpdateRecurringRuleSchema = updateOf(CreateRecurringRuleSchema);
 
 export type UpdateRecurringRuleInput = z.output<typeof UpdateRecurringRuleSchema>;
 

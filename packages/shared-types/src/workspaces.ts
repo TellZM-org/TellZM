@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { updateOf } from "./update-of.js";
 import { storedFileAddressSchema } from "./file-url.js";
 
 export const CreateWorkspaceSchema = z.object({
@@ -19,7 +20,7 @@ export type CreateWorkspaceInput = z.infer<typeof CreateWorkspaceSchema>;
 // H4 (hotfix 078): `companyId` is deliberately omitted — re-parenting a
 // workspace goes through the workspace-move route's own checks, never the
 // ordinary update route.
-export const UpdateWorkspaceSchema = CreateWorkspaceSchema.omit({ companyId: true }).partial();
+export const UpdateWorkspaceSchema = updateOf(CreateWorkspaceSchema.omit({ companyId: true }));
 
 export type UpdateWorkspaceInput = z.infer<typeof UpdateWorkspaceSchema>;
 

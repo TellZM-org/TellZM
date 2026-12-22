@@ -4,7 +4,7 @@ Move from one release to the next without losing data.
 
 ## Before you start
 
-1. **Read the release notes** for the version you are installing on the [releases page](https://github.com/TellZM-org/tellzm/releases). Security and breaking changes are listed at the top.
+1. **Read the release notes** for the version you are installing on the [releases page](https://github.com/TellZM-org/TellZM/releases). Security and breaking changes are listed at the top.
 2. **Back up** with `./backup.sh` and copy the folder somewhere safe. Do not change version without a good backup.
 
 ## Update steps

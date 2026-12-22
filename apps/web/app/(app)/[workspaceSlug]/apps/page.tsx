@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, Edit3, Package } from "lucide-react";
@@ -12,7 +12,8 @@ import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
 const PALETTE = ["#7C6FF7", "#FBBF24", "#34D399", "#FB923C", "#60A5FA", "#F87171"];
 
-export default function AppsGalleryPage({ params }: { params: { workspaceSlug: string } }) {
+export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);

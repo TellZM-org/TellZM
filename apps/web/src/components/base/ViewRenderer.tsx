@@ -1,5 +1,6 @@
 "use client";
 
+import type { JSX } from "react";
 import { useMemo } from "react";
 import { DndContext, useDraggable, useDroppable, type DragEndEvent } from "@dnd-kit/core";
 import type {

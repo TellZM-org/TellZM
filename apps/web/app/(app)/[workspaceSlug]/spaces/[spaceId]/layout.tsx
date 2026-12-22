@@ -3,16 +3,21 @@
 import { useSpace } from "../../../../../src/hooks/useSpaces";
 import { SpaceSidebar } from "../../../../../src/components/spaces/SpaceSidebar";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, use } from "react";
 import { useLayoutStore } from "../../../../../src/stores/layout.store";
 
-export default function SpaceLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: { workspaceSlug: string; spaceId: string };
-}) {
+export default function SpaceLayout(
+  props: {
+    children: React.ReactNode;
+    params: Promise<{ workspaceSlug: string; spaceId: string }>;
+  }
+) {
+  const params = use(props.params);
+
+  const {
+    children
+  } = props;
+
   const { data: space } = useSpace(params.spaceId);
   const searchParams = useSearchParams();
   const router = useRouter();

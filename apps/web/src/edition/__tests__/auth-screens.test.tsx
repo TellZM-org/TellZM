@@ -120,7 +120,7 @@ describe("community SignInScreen", () => {
       setSession({ kind: "loading" });
       render(<SignInScreen locale="en" fallbackRedirectUrl="/" />);
       expect(document.querySelector(".animate-spin")).toBeTruthy();
-      await vi.advanceTimersByTimeAsync(2000);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
       expect(screen.getByLabelText(/e-mail address/i)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SignInScreen } from "@edition/auth";
 import { arabicSignInLink } from "@edition/site";
+import { TellzmMark } from "../../../src/components/site/TellzmMark";
 import { SourceCodeLink } from "../../../src/components/layout/SourceCodeLink";
 
 export const metadata: Metadata = {
@@ -20,7 +21,14 @@ export const metadata: Metadata = {
 export default function SignInPage() {
   return (
     <div className="min-h-screen bg-bg text-text flex flex-col">
-      <header className="px-6 h-14 flex items-center justify-end">
+      <header className="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between px-6">
+        <Link
+          href="/"
+          aria-label="TellZM home"
+          className="flex rounded-md no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          <TellzmMark />
+        </Link>
         {arabicSignInLink ? (
           <Link
             href={arabicSignInLink.href}

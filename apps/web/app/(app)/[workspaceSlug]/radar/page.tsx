@@ -1,15 +1,13 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { RadarView } from "../../../../src/components/radar/RadarView";
 import { WorkspaceTabBar } from "../../../../src/components/layout/WorkspaceTabBar";
 
-export default function RadarPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function RadarPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
 

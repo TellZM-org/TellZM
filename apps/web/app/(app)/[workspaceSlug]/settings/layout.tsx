@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -58,13 +59,18 @@ function editionNav(specs: typeof workspaceSettingsNavTail): NavItem[] {
   }));
 }
 
-export default function SettingsLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: { workspaceSlug: string };
-}) {
+export default function SettingsLayout(
+  props: {
+    children: React.ReactNode;
+    params: Promise<{ workspaceSlug: string }>;
+  }
+) {
+  const params = use(props.params);
+
+  const {
+    children
+  } = props;
+
   const companySlug = useCompanySlug();
   const pathname = usePathname();
   const basePath = `${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/settings`;

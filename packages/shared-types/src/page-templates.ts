@@ -390,16 +390,16 @@ export const updatePageTemplateSchema = z.object({
 export type UpdatePageTemplateInput = z.infer<typeof updatePageTemplateSchema>;
 
 export const publishVersionSchema = z.object({
-  blocks: z.array(z.record(z.unknown())),
-  variables: z.array(z.record(z.unknown())),
-  actions: z.array(z.record(z.unknown())),
-  conditions: z.array(z.record(z.unknown())),
+  blocks: z.array(z.record(z.string(), z.unknown())),
+  variables: z.array(z.record(z.string(), z.unknown())),
+  actions: z.array(z.record(z.string(), z.unknown())),
+  conditions: z.array(z.record(z.string(), z.unknown())),
   changelog: z.string().max(500).optional(),
 });
 export type PublishVersionInput = z.infer<typeof publishVersionSchema>;
 
 export const instantiateTemplateSchema = z.object({
-  variableValues: z.record(z.unknown()),
+  variableValues: z.record(z.string(), z.unknown()),
   parentPageId: z.string().optional(),
   projectId: z.string().optional(),
   idempotencyKey: z.string().optional(),
@@ -411,7 +411,7 @@ export const createPageScheduleSchema = z.object({
   name: z.string().min(1).max(200),
   cronExpression: z.string(),
   timezone: z.string(),
-  variableExpressions: z.record(z.unknown()),
+  variableExpressions: z.record(z.string(), z.unknown()),
   targetParentPageId: z.string().optional(),
   targetProjectId: z.string().optional(),
 });
@@ -421,7 +421,7 @@ export const updatePageScheduleSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   cronExpression: z.string().optional(),
   timezone: z.string().optional(),
-  variableExpressions: z.record(z.unknown()).optional(),
+  variableExpressions: z.record(z.string(), z.unknown()).optional(),
   isActive: z.boolean().optional(),
 });
 export type UpdatePageScheduleInput = z.infer<typeof updatePageScheduleSchema>;
@@ -429,10 +429,10 @@ export type UpdatePageScheduleInput = z.infer<typeof updatePageScheduleSchema>;
 export const createPageAutomationSchema = z.object({
   name: z.string().min(1).max(200),
   triggerType: z.enum(AUTOMATION_TRIGGER_TYPES as unknown as [string, ...string[]]),
-  triggerConfig: z.record(z.unknown()).default({}),
+  triggerConfig: z.record(z.string(), z.unknown()).default({}),
   actions: z.array(z.object({
     type: z.enum(AUTOMATION_ACTION_TYPES as unknown as [string, ...string[]]),
-    config: z.record(z.unknown()),
+    config: z.record(z.string(), z.unknown()),
     order: z.number(),
   })),
 });
@@ -441,10 +441,10 @@ export type CreatePageAutomationInput = z.infer<typeof createPageAutomationSchem
 export const updatePageAutomationSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   triggerType: z.enum(AUTOMATION_TRIGGER_TYPES as unknown as [string, ...string[]]).optional(),
-  triggerConfig: z.record(z.unknown()).optional(),
+  triggerConfig: z.record(z.string(), z.unknown()).optional(),
   actions: z.array(z.object({
     type: z.enum(AUTOMATION_ACTION_TYPES as unknown as [string, ...string[]]),
-    config: z.record(z.unknown()),
+    config: z.record(z.string(), z.unknown()),
     order: z.number(),
   })).optional(),
   isActive: z.boolean().optional(),
@@ -452,6 +452,6 @@ export const updatePageAutomationSchema = z.object({
 export type UpdatePageAutomationInput = z.infer<typeof updatePageAutomationSchema>;
 
 export const submitFormSchema = z.object({
-  values: z.record(z.unknown()),
+  values: z.record(z.string(), z.unknown()),
 });
 export type SubmitFormInput = z.infer<typeof submitFormSchema>;

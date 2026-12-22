@@ -25,6 +25,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../../../../../../../src/hooks/useCompanySlug", () => ({ useCompanySlug: () => "" }));
 
 import WorkflowRunsPage from "../page";
+import { routeParams } from "../../../../../../../src/__tests__/route-params";
 
 const WORKFLOW = {
   id: "wf-1",
@@ -53,7 +54,7 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <WorkflowRunsPage params={{ workspaceSlug: "acme", workflowId: "wf-1" }} />
+      <WorkflowRunsPage params={routeParams({ workspaceSlug: "acme", workflowId: "wf-1" })} />
     </QueryClientProvider>,
   );
 }

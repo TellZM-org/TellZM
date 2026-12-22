@@ -29,7 +29,7 @@
 import { Transform } from "node:stream";
 import { BLOCK_LOAD_ORDER } from "../page/block-order.js";
 import type { Readable } from "node:stream";
-import archiver from "archiver";
+import { ZipArchive } from "archiver";
 import type { PrismaClient } from "@prisma/client";
 import type { ExportJobDTO, ExportScope, ExportStatus } from "@axon/shared-types";
 import { getPort } from "../../edition/registry.js";
@@ -434,8 +434,8 @@ function safeEntryName(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "file";
 }
 
-/** The concrete archiver instance type (archiver exports its types as a namespace). */
-type ZipArchiver = ReturnType<typeof archiver>;
+/** The archive being written. */
+type ZipArchiver = ZipArchive;
 
 async function appendModels(prisma: PrismaClient, files: ModelFile[], archive: ZipArchiver): Promise<void> {
   for (const model of files) {
@@ -532,7 +532,7 @@ async function writeArchive(
   cfg: StorageConfig,
   key: string,
 ): Promise<number> {
-  const archive = archiver("zip", { zlib: { level: 6 } });
+  const archive = new ZipArchive({ zlib: { level: 6 } });
   let size = 0;
   const counter = new Transform({
     transform(chunk: Buffer, _enc, cb) {

@@ -31,7 +31,7 @@ export type ChannelKey = (typeof CHANNEL_KEYS)[number];
 
 export const UpdateChannelSchema = z.object({
   isEnabled: z.boolean().optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
 });
 export type UpdateChannelInput = z.infer<typeof UpdateChannelSchema>;
 

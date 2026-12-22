@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { updateOf } from "./update-of.js";
 import { storedFileAddressSchema } from "./file-url.js";
 
 // ─── Process Guidance (per-task) ─────────────────────────────
@@ -68,7 +69,7 @@ export const CreateProcessTemplateSchema = z.object({
 });
 export type CreateProcessTemplateInput = z.infer<typeof CreateProcessTemplateSchema>;
 
-export const UpdateProcessTemplateSchema = CreateProcessTemplateSchema.partial().extend({
+export const UpdateProcessTemplateSchema = updateOf(CreateProcessTemplateSchema).extend({
   archivedAt: z.string().nullable().optional(),
   // Optional Company assignment (filter tag, not access gate) — see spec §6
   assignedToCompanyId: z.string().nullable().optional(),

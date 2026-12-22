@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { Archive, Loader2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -11,11 +12,8 @@ import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import type { PageDTO } from "@axon/shared-types";
 import { useToast } from "../../../../../src/components/ui/Toast";
 
-export default function ArchivedPagesPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function ArchivedPagesPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: pages = [], isLoading } = usePages(workspace?.id, { status: "archived" });

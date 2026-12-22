@@ -1,15 +1,13 @@
 "use client";
 
+import { use } from "react";
 import { Loader2, AlertTriangle } from "lucide-react";
 import { useFormProcessInstance } from "../../../../../../src/hooks/useFormProcess";
 import { InstanceStatusPage } from "../../../../../../src/components/form-process/InstanceStatusPage";
 import { InstanceTabBar } from "../../../../../../src/components/form-process/instance/InstanceTabBar";
 
-export default function ProcessInstancePage({
-  params,
-}: {
-  params: { workspaceSlug: string; instanceId: string };
-}) {
+export default function ProcessInstancePage(props: { params: Promise<{ workspaceSlug: string; instanceId: string }> }) {
+  const params = use(props.params);
   const { data: instance, isLoading, error } = useFormProcessInstance(params.instanceId);
 
   if (isLoading) {

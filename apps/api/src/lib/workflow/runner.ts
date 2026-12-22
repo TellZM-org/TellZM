@@ -532,11 +532,11 @@ export function cutHtml(text: string, max: number): string {
  * The longest string a schema accepts for a value of this shape: a string's own bound,
  * a record's value bound, or the widest string option of a union. Null when there is none.
  */
-export function stringLimitOf(schema: z.ZodTypeAny): number | null {
+export function stringLimitOf(schema: z.core.$ZodType): number | null {
   if (schema instanceof z.ZodString) return schema.maxLength;
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return stringLimitOf(schema.unwrap());
-  if (schema instanceof z.ZodEffects) return stringLimitOf(schema.innerType());
-  if (schema instanceof z.ZodRecord) return stringLimitOf(schema.valueSchema);
+  if (schema instanceof z.ZodPipe) return stringLimitOf(schema.in instanceof z.ZodTransform ? schema.out : schema.in);
+  if (schema instanceof z.ZodRecord) return stringLimitOf(schema.valueType);
   if (schema instanceof z.ZodUnion) {
     let widest: number | null = null;
     for (const option of schema.options) {
@@ -549,10 +549,10 @@ export function stringLimitOf(schema: z.ZodTypeAny): number | null {
 }
 
 /** The maximum length of a field of an action's config schema, or null when it has none. */
-export function stringMaxLength(schema: z.ZodTypeAny, key: string): number | null {
-  if (schema instanceof z.ZodEffects) return stringMaxLength(schema.innerType(), key);
+export function stringMaxLength(schema: z.core.$ZodType, key: string): number | null {
+  if (schema instanceof z.ZodPipe) return stringMaxLength(schema.in instanceof z.ZodTransform ? schema.out : schema.in, key);
   if (!(schema instanceof z.ZodObject)) return null;
-  const field: z.ZodTypeAny | undefined = schema.shape[key];
+  const field: z.core.$ZodType | undefined = schema.shape[key];
   return field === undefined ? null : stringLimitOf(field);
 }
 

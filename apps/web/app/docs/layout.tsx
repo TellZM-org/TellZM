@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import "highlight.js/styles/github-dark.css";
-import { DocsTopBar } from "./_components/DocsTopBar";
+import { SiteFooter } from "../../src/components/site/SiteFooter";
+import { SiteHeader } from "../../src/components/site/SiteHeader";
 import { DocsSidebar } from "./_components/DocsSidebar";
+import { MobileNav } from "./_components/MobileNav";
 
 export const metadata: Metadata = {
   title: {
@@ -15,8 +17,8 @@ export const metadata: Metadata = {
 export default function DocsLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-bg text-text antialiased">
-      <DocsTopBar />
-      <div className="max-w-7xl mx-auto px-6 lg:px-8">
+      <SiteHeader />
+      <div className="max-w-[1200px] mx-auto px-6">
         <div className="flex gap-10 pt-10 pb-20">
           {/* Sidebar (lg+) */}
           <aside className="hidden lg:block w-56 shrink-0">
@@ -24,9 +26,13 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
           </aside>
 
           {/* Content */}
-          <main className="flex-1 min-w-0">{children}</main>
+          <main id="content" className="flex-1 min-w-0">
+            <MobileNav />
+            {children}
+          </main>
         </div>
       </div>
+      <SiteFooter />
     </div>
   );
 }

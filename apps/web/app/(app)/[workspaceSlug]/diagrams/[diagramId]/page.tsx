@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useRef } from "react";
 import { ArrowLeft, Save, Share2, UserCheck, Image as ImageIcon } from "lucide-react";
 import { useWhiteboardScene, useUpdateWhiteboardTitle } from "../../../../../src/hooks/useWhiteboards";
@@ -13,7 +13,7 @@ import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import { TransferOwnershipDialog } from "../../../../../src/components/whiteboard/TransferOwnershipDialog";
 import { useMe } from "../../../../../src/hooks/useWorkspace";
 
-type Props = { params: { workspaceSlug: string; diagramId: string } };
+type Props = { params: Promise<{ workspaceSlug: string; diagramId: string }> };
 
 type SaveState = "saved" | "saving" | "unsaved";
 
@@ -23,7 +23,8 @@ const SAVE_LABELS: Record<SaveState, string> = {
   unsaved: "Unsaved",
 };
 
-export default function DiagramDetailPage({ params }: Props) {
+export default function DiagramDetailPage(props: Props) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: wb, isLoading, error, isFetchedAfterMount } = useWhiteboardScene(params.diagramId);
   const updateTitle = useUpdateWhiteboardTitle(params.diagramId);

@@ -56,7 +56,7 @@ function defineRecipe<T>(spec: {
   name: string;
   description: string;
   inputs: workflowV2.FieldDescriptor[];
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<T, unknown>;
   definition: (settings: T) => RecipeDefinition;
 }): Recipe {
   return {

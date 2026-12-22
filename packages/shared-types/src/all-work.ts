@@ -20,11 +20,11 @@ export const AllWorkPreferenceSchema = z.object({
     search: z.string().optional(),
     showProcessTemplates: z.boolean().default(true),
     projectIds: z.array(z.string()).optional(),
-  }).default({}),
+  }).prefault({}),
   sort: z.object({
     field: z.enum(["title", "status", "priority", "dueDate", "assigneeName", "projectName", "updatedAt"]).default("updatedAt"),
     direction: z.enum(["asc", "desc"]).default("desc"),
-  }).default({}),
+  }).prefault({}),
   visibleColumns: z.array(z.string()).optional(),
 });
 

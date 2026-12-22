@@ -30,7 +30,7 @@ const { useWhiteboardLockMock, useWhiteboardRoomMock, useSocketEventMock, coedit
 }));
 
 vi.mock("../../../hooks/useDrawioOrigin", () => ({
-  useDrawioOrigin: () => "https://drawio.tellzm.com",
+  useDrawioOrigin: () => "https://draw.example.test",
 }));
 
 vi.mock("../../../hooks/useWhiteboardLock", () => ({ useWhiteboardLock: useWhiteboardLockMock }));

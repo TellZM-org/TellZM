@@ -7,9 +7,12 @@
 import "./lib/instrument.js";
 import * as Sentry from "@sentry/node";
 import { errorReply } from "./lib/error-reply.js";
-import Fastify from "fastify";
+import Fastify, { type FastifyError } from "fastify";
 import { answerUnknownRoute, requestForLog, safeUrlForLog } from "./lib/log-safe-url.js";
 import cors from "@fastify/cors";
+import { acceptBodylessDelete } from "./lib/bodyless-delete.js";
+import { corsOptions } from "./lib/cors-options.js";
+import { trustOneProxy } from "./lib/trust-proxy.js";
 import multipart from "@fastify/multipart";
 
 import dbPlugin from "./plugins/db.plugin.js";
@@ -56,7 +59,7 @@ await import("./workers/start.js");
 // 5 MB body cap so the inline attachment audit-log payload (base64-encoded
 // files up to ~2 MB plus envelope) fits comfortably. Default is 1 MB.
 //
-// trustProxy: 1 — external traffic reaches the API through exactly ONE proxy
+// trustOneProxy — external traffic reaches the API through exactly ONE proxy
 // hop everywhere it runs: the hosting platform's edge on production, the
 // reverse proxy on UAT. Trusting that one hop makes request.ip the address
 // the proxy saw — the visitor's own address on UAT, but an edge node shared
@@ -70,13 +73,13 @@ await import("./workers/start.js");
 const fastify = Fastify({
   logger: { serializers: { req: requestForLog } },
   bodyLimit: PAGE_DOCUMENT_BODY_MAX_BYTES,
-  trustProxy: 1,
+  trustProxy: trustOneProxy,
 });
 
 // Set before any register(): a plugin copies its parent's error handler when it
 // is registered, so a handler set later reaches none of the routes (they then
 // answered with Fastify's own {statusCode,error,message}; spec 081 proof walk).
-fastify.setErrorHandler(async (err, request, reply) => {
+fastify.setErrorHandler(async (err: FastifyError, request, reply) => {
   const answer = errorReply(err, process.env["NODE_ENV"] === "production");
   if (answer.statusCode >= 500) {
     fastify.log.error({ err, requestId: request.id }, "Unhandled error");
@@ -107,32 +110,10 @@ fastify.addContentTypeParser(
   },
 );
 
+fastify.addHook("onRequest", acceptBodylessDelete);
+
 // Register plugins
-await fastify.register(cors, {
-  origin: (origin, cb) => {
-    // Allow no-origin requests (curl, server-to-server).
-    if (!origin) return cb(null, true);
-    const appUrl = process.env["APP_URL"];
-    const allowed = [
-      ...(appUrl ? [appUrl] : []),
-      "http://localhost:3000",
-      // MCP web clients
-      "https://claude.ai",
-      "https://www.claude.ai",
-      "https://chat.openai.com",
-      "https://chatgpt.com",
-    ];
-    if (allowed.includes(origin)) return cb(null, true);
-    return cb(new Error("Not allowed by CORS"), false);
-  },
-  credentials: true,
-  // X-Auth-Policy-Warning (policy-enforcement.plugin.ts, warn mode) must be
-  // readable by the web app's JS across the tellzm.com -> api.tellzm.com
-  // cross-origin boundary. Without an explicit exposedHeaders entry, browsers
-  // strip every response header except the small CORS-safelisted set, so the
-  // banner this header is meant to drive can never render.
-  exposedHeaders: ["X-Auth-Policy-Warning"],
-});
+await fastify.register(cors, corsOptions);
 // Hard upper bound — per-workspace policy clamps lower. Without this
 // Fastify rejects multipart > 1 MB by default.
 await fastify.register(multipart, {

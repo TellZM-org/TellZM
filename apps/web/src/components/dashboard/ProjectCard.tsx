@@ -22,7 +22,7 @@ function getHealthBadge(project: ProjectInsightDTO) {
       }
       return {
         label: staleDays > 0 ? `Stale ${staleDays}d` : "Stale",
-        className: "bg-warning text-black",
+        className: "bg-warning text-bg",
       };
     }
     case "at_risk":
@@ -33,7 +33,7 @@ function getHealthBadge(project: ProjectInsightDTO) {
     case "on_track":
       return {
         label: "On Track",
-        className: "bg-success text-black",
+        className: "bg-success text-bg",
       };
   }
 }

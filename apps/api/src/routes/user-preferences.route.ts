@@ -74,7 +74,7 @@ export default async function userPreferencesRoute(fastify: FastifyInstance) {
     "/email/unsubscribe",
     async (request, reply) => {
       const token = request.query.token ?? "";
-      return reply.redirect(302, unsubscribedPageUrlFor(token));
+      return reply.redirect(unsubscribedPageUrlFor(token), 302);
     },
   );
 

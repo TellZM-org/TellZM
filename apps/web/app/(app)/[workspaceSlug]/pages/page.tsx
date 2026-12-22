@@ -5,16 +5,13 @@ import { Loader2, FileText, Plus } from "lucide-react";
 import { usePages, useCreatePage } from "../../../../src/hooks/usePages";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useRouter } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, use } from "react";
 import { formatDistanceToNow } from "date-fns";
 import type { PageDTO } from "@axon/shared-types";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
-export default function PagesIndexPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PagesIndexPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: pages = [], isLoading } = usePages(workspace?.id);

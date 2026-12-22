@@ -23,7 +23,7 @@ const CreateBodySchema = z.object({
   name: NameSchema,
   description: DescriptionSchema.optional(),
   projectId: z.string().min(1).max(64).nullable().optional(),
-  recipe: z.object({ key: z.string().min(1).max(64), inputs: z.record(z.unknown()) }).optional(),
+  recipe: z.object({ key: z.string().min(1).max(64), inputs: z.record(z.string(), z.unknown()) }).optional(),
 });
 
 const PatchBodySchema = z.object({
@@ -49,14 +49,14 @@ const TestItemSchema = z.object({
 
 /** The sample a schedule or webhook trigger is tested with (or an item's changes). Other keys are dropped. */
 const TestSampleSchema = z.object({
-  before: z.record(z.unknown()).optional(),
-  after: z.record(z.unknown()).optional(),
+  before: z.record(z.string(), z.unknown()).optional(),
+  after: z.record(z.string(), z.unknown()).optional(),
   changed: z.array(z.string().max(200)).max(200).optional(),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
 });
 
 const TestBodySchema = z.object({
-  rule: z.unknown(),
+  rule: z.unknown().optional(),
   item: TestItemSchema.nullable().optional(),
   sample: TestSampleSchema.optional(),
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, use } from "react";
 import { format } from "date-fns";
 import {
   Users,
@@ -89,11 +89,8 @@ function formatInviteExpiry(iso: string | null): string | null {
   }
 }
 
-export default function MembersPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function MembersPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
   const [inviting, setInviting] = useState(false);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import { Loader2 } from "lucide-react";
 import { usePage } from "../../../../../src/hooks/usePages";
 import { useRecordPageView } from "../../../../../src/hooks/usePageAnalytics";
@@ -12,11 +12,8 @@ import { LazyPageDocEditor } from "../../../../../src/components/pages/doc/LazyP
 import type { LivePeer } from "../../../../../src/components/pages/doc/PageLiveProvider";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
-export default function PageDetailPage({
-  params,
-}: {
-  params: { workspaceSlug: string; pageId: string };
-}) {
+export default function PageDetailPage(props: { params: Promise<{ workspaceSlug: string; pageId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: page, isLoading, error, isFetchedAfterMount } = usePage(params.pageId);
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);

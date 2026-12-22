@@ -1,16 +1,14 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useFormProcessInstance } from "../../../../../../../src/hooks/useFormProcess";
 import { useMe } from "../../../../../../../src/hooks/useWorkspace";
 import { InstanceProcessView } from "../../../../../../../src/components/form-process/instance/InstanceProcessView";
 import { InstanceTabBar } from "../../../../../../../src/components/form-process/instance/InstanceTabBar";
 
-export default function ProcessInstanceWholeProcessPage({
-  params,
-}: {
-  params: { workspaceSlug: string; instanceId: string };
-}) {
+export default function ProcessInstanceWholeProcessPage(props: { params: Promise<{ workspaceSlug: string; instanceId: string }> }) {
+  const params = use(props.params);
   const { data: instance, isLoading, error } = useFormProcessInstance(params.instanceId);
   const { data: me } = useMe();
 

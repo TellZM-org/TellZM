@@ -19,7 +19,7 @@ const META: Record<FormProcessActionType, { label: string; icon: typeof ArrowRig
   review: { label: "Send for review", icon: ArrowLeft, cls: "bg-warning/15 text-warning border border-warning/40 hover:bg-warning/25" },
   cancel: { label: "Cancel", icon: X, cls: "border border-border text-text-muted hover:text-danger hover:border-danger/40" },
   reject: { label: "Reject", icon: AlertOctagon, cls: "bg-danger/15 text-danger border border-danger/40 hover:bg-danger/25" },
-  complete: { label: "Complete", icon: CheckCircle, cls: "bg-success text-white hover:bg-success/80" },
+  complete: { label: "Complete", icon: CheckCircle, cls: "bg-success text-bg hover:bg-success/90" },
 };
 
 type Props = {

@@ -101,7 +101,7 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   // Keyboard shortcut
   useEffect(() => {

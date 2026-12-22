@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { Upload, Loader2, Trash2, ShieldCheck } from "lucide-react";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
 import { api, ApiError } from "../../../../../src/lib/api-client";
@@ -26,11 +26,8 @@ type FileSettings = {
 const DEFAULT_EXTS = ["pdf", "doc", "docx", "xls", "xlsx", "csv", "txt", "md", "png", "jpg", "jpeg", "gif", "webp"];
 const MB = 1024 * 1024;
 
-export default function UploadsSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function UploadsSettingsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const { toast } = useToast();

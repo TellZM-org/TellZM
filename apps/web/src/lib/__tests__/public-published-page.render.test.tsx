@@ -46,6 +46,7 @@ import PublicPublishedPage, { generateMetadata } from "../../../app/p/[workspace
 import PublishPage from "../../../app/(app)/[workspaceSlug]/pages/publish/page";
 import { PUBLIC_ROUTE_PATTERNS } from "../public-routes";
 import { parseRoute, RESERVED_ROOT_SEGMENTS } from "../route-segments";
+import { routeParams } from "../../__tests__/route-params";
 
 function jsonResponse(
   status: number,
@@ -125,7 +126,7 @@ describe("public published page metadata and noindex (T217)", () => {
       jsonResponse(200, { success: true, data: { ...samplePage, denyIndexing: true } }),
     );
     const meta = await generateMetadata({
-      params: { workspaceSlug: "acme", pageSlug: "handbook" },
+      params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }),
     });
     expect(meta.robots).toEqual({ index: false, follow: false });
     expect(meta.title).toBe("Acme Public Handbook");
@@ -136,7 +137,7 @@ describe("public published page metadata and noindex (T217)", () => {
       jsonResponse(200, { success: true, data: { ...samplePage, denyIndexing: false } }),
     );
     const meta = await generateMetadata({
-      params: { workspaceSlug: "acme", pageSlug: "handbook" },
+      params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }),
     });
     expect(meta.robots).toBeUndefined();
     expect(meta.title).toBe("Acme Public Handbook");
@@ -148,7 +149,7 @@ describe("public published page metadata and noindex (T217)", () => {
       jsonResponse(401, { success: false, error: { code: "PASSWORD_REQUIRED", message: "Password required" } }),
     );
     const protectedMeta = await generateMetadata({
-      params: { workspaceSlug: "acme", pageSlug: "secret" },
+      params: routeParams({ workspaceSlug: "acme", pageSlug: "secret" }),
     });
     expect(protectedMeta.robots).toEqual({ index: false, follow: false });
 
@@ -156,20 +157,19 @@ describe("public published page metadata and noindex (T217)", () => {
       jsonResponse(404, { success: false, error: { code: "NOT_FOUND", message: "Not found" } }),
     );
     const missingMeta = await generateMetadata({
-      params: { workspaceSlug: "acme", pageSlug: "missing" },
+      params: routeParams({ workspaceSlug: "acme", pageSlug: "missing" }),
     });
     expect(missingMeta.robots).toEqual({ index: false, follow: false });
   });
 });
 
 describe("public published page rendering (T217)", () => {
-  it("renders on the server without any provider above it", () => {
+  it("renders on the server without any provider above it", async () => {
     mockFetch.mockResolvedValue(jsonResponse(200, { success: true, data: samplePage }));
     let html = "";
+    const page = await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }) });
     expect(() => {
-      html = renderToString(
-        <PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "handbook" }} />,
-      );
+      html = renderToString(page);
     }).not.toThrow();
     expect(html).toContain("TellZM");
   });
@@ -177,7 +177,7 @@ describe("public published page rendering (T217)", () => {
   it("loads and renders a public published page anonymously without sending Authorization", async () => {
     mockFetch.mockResolvedValueOnce(jsonResponse(200, { success: true, data: samplePage }));
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "handbook" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }) }));
 
     expect(await screen.findByRole("heading", { name: "Acme Handbook" })).toBeInTheDocument();
     expect(screen.getByText("Welcome to our public handbook.")).toBeInTheDocument();
@@ -197,7 +197,7 @@ describe("public published page rendering (T217)", () => {
       )
       .mockResolvedValueOnce(jsonResponse(200, { success: true, data: samplePage }));
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "handbook" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }) }));
 
     const input = await screen.findByLabelText(/password/i);
     fireEvent.change(input, { target: { value: "open-sesame" } });
@@ -221,7 +221,7 @@ describe("public published page rendering (T217)", () => {
         jsonResponse(401, { success: false, error: { code: "INVALID_PASSWORD", message: "Invalid password" } }),
       );
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "handbook" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }) }));
 
     const input = await screen.findByLabelText(/password/i);
     fireEvent.change(input, { target: { value: "wrong-guess" } });
@@ -244,7 +244,7 @@ describe("public published page rendering (T217)", () => {
         ),
       );
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "handbook" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "handbook" }) }));
 
     const input = await screen.findByLabelText(/password/i);
     fireEvent.change(input, { target: { value: "guess-11" } });
@@ -261,7 +261,7 @@ describe("public published page rendering (T217)", () => {
       jsonResponse(404, { success: false, error: { code: "NOT_FOUND", message: "Not found" } }),
     );
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "missing" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "missing" }) }));
 
     expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
   });
@@ -271,7 +271,7 @@ describe("public published page rendering (T217)", () => {
       jsonResponse(410, { success: false, error: { code: "GONE", message: "Published page has expired" } }),
     );
 
-    render(<PublicPublishedPage params={{ workspaceSlug: "acme", pageSlug: "old" }} />);
+    render(await PublicPublishedPage({ params: routeParams({ workspaceSlug: "acme", pageSlug: "old" }) }));
 
     expect(await screen.findByRole("heading", { name: /expired/i })).toBeInTheDocument();
   });
@@ -292,7 +292,7 @@ describe("web publishing screen link builder (T217)", () => {
       },
     ]);
 
-    render(<PublishPage params={{ workspaceSlug: "acme" }} />);
+    render(<PublishPage params={routeParams({ workspaceSlug: "acme" })} />);
 
     const publicLink = screen.getByTitle("View public page");
     expect(publicLink).toHaveAttribute("href", "/p/acme/handbook");

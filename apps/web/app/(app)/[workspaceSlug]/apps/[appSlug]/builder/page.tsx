@@ -1,15 +1,13 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../../../src/hooks/useWorkspace";
 import { useApps } from "../../../../../../src/hooks/useApps";
 import { AppBuilder } from "../../../../../../src/components/apps/AppBuilder/AppBuilder";
 
-export default function AppBuilderPage({
-  params,
-}: {
-  params: { workspaceSlug: string; appSlug: string };
-}) {
+export default function AppBuilderPage(props: { params: Promise<{ workspaceSlug: string; appSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const { data: apps } = useApps(workspace?.id ?? "");

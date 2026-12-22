@@ -1,5 +1,6 @@
 "use client";
 
+import type { JSX } from "react";
 import { Loader2, AlertTriangle, Settings } from "lucide-react";
 import type { WidgetDataResult } from "@axon/shared-types";
 import dynamic from "next/dynamic";

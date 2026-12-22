@@ -13,7 +13,7 @@ TellZM does not need outgoing internet for itself. With a public name, the proxy
 
 ## Download the files
 
-On the [releases page](https://github.com/TellZM-org/tellzm/releases) of the public repository, download the source archive for the version you want. Unpack it on your server into **one folder**. You need at least:
+On the [releases page](https://github.com/TellZM-org/TellZM/releases) of the public repository, download the source archive for the version you want. Unpack it on your server into **one folder**. You need at least:
 
 - `compose.yaml`
 - `.env.example`

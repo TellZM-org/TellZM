@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Search, ArrowLeft, Download, Globe, Wand2 } from "lucide-react";
@@ -27,11 +27,8 @@ type Category = {
   slug: string;
 };
 
-export default function TemplateGalleryPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function TemplateGalleryPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const router = useRouter();

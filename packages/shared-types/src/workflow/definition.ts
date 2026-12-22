@@ -24,6 +24,7 @@ export const MAX_LAYOUT_KEYS = 300;
 
 export const LayoutSchema = z
   .record(
+    z.string(),
     z.object({
       x: z.number().finite(),
       y: z.number().finite(),

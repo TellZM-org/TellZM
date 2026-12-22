@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -84,11 +84,8 @@ const ROLES = [
   { value: "GUEST", label: "Guest", icon: User, color: "text-text-muted" },
 ];
 
-export default function ProjectSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string; projectId: string };
-}) {
+export default function ProjectSettingsPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const qc = useQueryClient();

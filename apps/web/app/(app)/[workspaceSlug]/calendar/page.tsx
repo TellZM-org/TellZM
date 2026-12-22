@@ -1,14 +1,12 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { MasterCalendar } from "../../../../src/components/calendar/MasterCalendar";
 
-export default function CalendarPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function CalendarPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
 

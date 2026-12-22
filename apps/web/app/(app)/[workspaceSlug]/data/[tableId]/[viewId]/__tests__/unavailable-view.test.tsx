@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import TableViewPage from "../page";
+import { routeParams } from "../../../../../../../src/__tests__/route-params";
 
 const viewState = { isLoading: false, isError: true as boolean, data: undefined as undefined };
 
@@ -67,7 +68,7 @@ afterEach(() => {
 describe("Table view page — private view", () => {
   it("shows a message instead of an endless spinner when the view request fails", () => {
     wrap(
-      <TableViewPage params={{ workspaceSlug: "main", tableId: "t1", viewId: "v-private" }} />,
+      <TableViewPage params={routeParams({ workspaceSlug: "main", tableId: "t1", viewId: "v-private" })} />,
     );
     expect(screen.getByText("This view is not available to you.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to table" })).toHaveAttribute(

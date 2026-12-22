@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectsIndexPage from "../page";
+import { routeParams } from "../../../../../src/__tests__/route-params";
 
 const apiGet = vi.hoisted(() => vi.fn());
 
@@ -53,7 +54,7 @@ describe("projects process toggle", () => {
   it("persists show process projects in localStorage and shows hidden count", async () => {
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <ProjectsIndexPage params={{ workspaceSlug: "main" }} />
+        <ProjectsIndexPage params={routeParams({ workspaceSlug: "main" })} />
       </QueryClientProvider>,
     );
     expect(await screen.findByText("1 process project hidden")).toBeTruthy();

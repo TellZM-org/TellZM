@@ -33,7 +33,7 @@ export type BlockMenuProps = {
   /** Closes the menu; focus goes back to the handle. */
   onClose: () => void;
   /** The control that opens it: a press there is that control's (its click closes the menu), not a press outside. */
-  anchor?: RefObject<HTMLElement>;
+  anchor?: RefObject<HTMLElement | null>;
 };
 
 const ICONS = { duplicate: Copy, moveUp: MoveUp, moveDown: MoveDown, delete: Trash2 } as const;

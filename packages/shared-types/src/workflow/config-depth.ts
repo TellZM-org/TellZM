@@ -31,7 +31,7 @@ export function nestingExceeds(value: unknown, limit: number): boolean {
 }
 
 /** A trigger or action config: a record of values, nested at most MAX_CONFIG_DEPTH levels deep. */
-export const ConfigRecordSchema = z.record(z.unknown()).superRefine((config, ctx) => {
+export const ConfigRecordSchema = z.record(z.string(), z.unknown()).superRefine((config, ctx) => {
   if (nestingExceeds(config, MAX_CONFIG_DEPTH)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

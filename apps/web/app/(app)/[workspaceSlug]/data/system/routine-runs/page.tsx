@@ -1,12 +1,10 @@
 "use client";
 
+import { use } from "react";
 import { SystemTablePage } from "../../../../../../src/components/base/SystemTablePage";
 
-export default function SystemRoutineRunsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function SystemRoutineRunsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   return (
     <SystemTablePage
       workspaceSlug={params.workspaceSlug}

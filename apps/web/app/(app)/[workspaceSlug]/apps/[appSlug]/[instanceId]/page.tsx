@@ -1,16 +1,14 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../../../src/hooks/useWorkspace";
 import { useApps } from "../../../../../../src/hooks/useApps";
 import { AppShell } from "../../../../../../src/components/apps/AppShell";
 import { AppInstancePage } from "../../../../../../src/components/apps/AppInstancePage";
 
-export default function AppInstanceRoute({
-  params,
-}: {
-  params: { workspaceSlug: string; appSlug: string; instanceId: string };
-}) {
+export default function AppInstanceRoute(props: { params: Promise<{ workspaceSlug: string; appSlug: string; instanceId: string }> }) {
+  const params = use(props.params);
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const { data: apps } = useApps(workspace?.id ?? "");

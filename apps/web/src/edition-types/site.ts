@@ -17,10 +17,6 @@ export type EditionSitePort = {
   /** When false, `/.well-known/security.txt` answers 404. */
   securityTxtEnabled: boolean;
   buildSecurityTxt: (now?: Date, origin?: string) => string;
-  /** Header links on the 404 page (docs stays in core). */
-  notFoundNavLinks: readonly EditionSiteLink[];
-  /** Footer links on the 404 page. */
-  notFoundFooterLinks: readonly EditionSiteLink[];
   arabicSignInLink: EditionSiteLink | null;
   arabicSignUpLink: EditionSiteLink | null;
   /** True when this edition has no page at `pathname` (middleware should serve 404). */

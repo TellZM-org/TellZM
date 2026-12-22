@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import { Loader2, Eye, AlertTriangle, MessageSquare, BarChart3 } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useWorkspacePageStats } from "../../../../../src/hooks/usePageAnalytics";
@@ -57,11 +58,8 @@ function StatCard({
   );
 }
 
-export default function PageAnalyticsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PageAnalyticsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: stats, isLoading } = useWorkspacePageStats(workspace?.id) as {
     data: WorkspacePageStats | undefined;

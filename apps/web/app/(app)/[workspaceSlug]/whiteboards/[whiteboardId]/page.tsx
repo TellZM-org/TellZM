@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { ArrowLeft, Save, Share2, UserCheck } from "lucide-react";
 import { useWhiteboardScene, useUpdateWhiteboardTitle } from "../../../../../src/hooks/useWhiteboards";
 import { WhiteboardEditor } from "../../../../../src/components/whiteboard/WhiteboardEditor";
@@ -12,7 +12,7 @@ import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import { TransferOwnershipDialog } from "../../../../../src/components/whiteboard/TransferOwnershipDialog";
 import { useMe } from "../../../../../src/hooks/useWorkspace";
 
-type Props = { params: { workspaceSlug: string; whiteboardId: string } };
+type Props = { params: Promise<{ workspaceSlug: string; whiteboardId: string }> };
 
 type SaveState = "saved" | "saving" | "unsaved";
 
@@ -22,7 +22,8 @@ const SAVE_LABELS: Record<SaveState, string> = {
   unsaved: "Unsaved",
 };
 
-export default function WhiteboardDetailPage({ params }: Props) {
+export default function WhiteboardDetailPage(props: Props) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: wb, isLoading, error, isFetchedAfterMount } = useWhiteboardScene(params.whiteboardId);
   const updateTitle = useUpdateWhiteboardTitle(params.whiteboardId);

@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
@@ -7,7 +8,8 @@ import { ApprovalQueue } from "../../../../../src/components/workflows/approvals
 
 // The admin's approval queue for the workspace's workflows (spec 080, T104).
 
-export default function WorkflowApprovalsPage({ params }: { params: { workspaceSlug: string } }) {
+export default function WorkflowApprovalsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);

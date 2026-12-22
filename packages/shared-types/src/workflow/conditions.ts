@@ -153,7 +153,7 @@ const ConditionShapeSchema = z.object({
   value: ConditionValueSchema.optional(),
 });
 
-export const ConditionSchema: z.ZodType<Condition, z.ZodTypeDef, unknown> = ConditionShapeSchema.superRefine(
+export const ConditionSchema: z.ZodType<Condition, unknown> = ConditionShapeSchema.superRefine(
   (condition, ctx) => {
     if (condition.value === undefined && !NO_VALUE_OPERATORS.includes(condition.op)) {
       ctx.addIssue({
@@ -188,9 +188,8 @@ function looksLikeGroup(raw: object): boolean {
 }
 
 // One item of a group: a condition, or a nested group when the depth allows one.
-function itemSchema(nestedGroup: z.ZodType<ConditionGroup, z.ZodTypeDef, unknown> | undefined): z.ZodType<
+function itemSchema(nestedGroup: z.ZodType<ConditionGroup, unknown> | undefined): z.ZodType<
   Condition | ConditionGroup,
-  z.ZodTypeDef,
   unknown
 > {
   return z.unknown().transform((raw, ctx): Condition | ConditionGroup => {
@@ -209,7 +208,7 @@ function itemSchema(nestedGroup: z.ZodType<ConditionGroup, z.ZodTypeDef, unknown
 }
 
 // Built per depth: a group at the deepest allowed level holds only conditions.
-function groupSchemaAt(depth: number): z.ZodType<ConditionGroup, z.ZodTypeDef, unknown> {
+function groupSchemaAt(depth: number): z.ZodType<ConditionGroup, unknown> {
   const nested = depth < MAX_GROUP_DEPTH ? groupSchemaAt(depth + 1) : undefined;
   return z.object({
     match: z.enum(["all", "any"]),
@@ -217,7 +216,7 @@ function groupSchemaAt(depth: number): z.ZodType<ConditionGroup, z.ZodTypeDef, u
   });
 }
 
-export const ConditionGroupSchema: z.ZodType<ConditionGroup, z.ZodTypeDef, unknown> = groupSchemaAt(1);
+export const ConditionGroupSchema: z.ZodType<ConditionGroup, unknown> = groupSchemaAt(1);
 
 export type GroupProblem = { conditionId?: string; problem: string };
 

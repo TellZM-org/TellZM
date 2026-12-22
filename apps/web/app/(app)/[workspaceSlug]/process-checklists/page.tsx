@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus, ListChecks, Play, Trash2, Loader2 } from "lucide-react";
@@ -14,11 +14,8 @@ import {
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 
-export default function ProcessChecklistsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function ProcessChecklistsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);

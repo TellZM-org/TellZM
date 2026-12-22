@@ -22,14 +22,14 @@ describe("settings of the installation for the browser (spec 081 T075)", () => {
       mcpUrl: null,
       mailAvailable: false,
       version: null,
-      sourceUrl: "https://github.com/TellZM-org/tellzm",
+      sourceUrl: "https://github.com/TellZM-org/TellZM",
     });
   });
 
   it("the source code is that of the running version, or where the installation says", () => {
     vi.unstubAllEnvs();
     vi.stubEnv("TELLZM_VERSION", "1.2.3");
-    expect(readRuntimeConfig().sourceUrl).toBe("https://github.com/TellZM-org/tellzm/tree/v1.2.3");
+    expect(readRuntimeConfig().sourceUrl).toBe("https://github.com/TellZM-org/TellZM/tree/v1.2.3");
     vi.stubEnv("SOURCE_URL", "https://example.test/our-changes");
     expect(readRuntimeConfig().sourceUrl).toBe("https://example.test/our-changes");
   });
@@ -54,7 +54,7 @@ describe("settings of the installation for the browser (spec 081 T075)", () => {
       mcpUrl: "https://one.example/mcp",
       mailAvailable: false,
       version: null,
-      sourceUrl: "https://github.com/TellZM-org/tellzm",
+      sourceUrl: "https://github.com/TellZM-org/TellZM",
     });
   });
 

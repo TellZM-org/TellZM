@@ -39,12 +39,12 @@ export const SpaceBehaviourConfigSchema = z.object({
    *  defaults" instead of failing the whole config parse. */
   defaultFilters: z
     .object({
-      fields: z.record(z.array(z.string())).optional(),
+      fields: z.record(z.string(), z.array(z.string())).optional(),
       typeIds: z.array(z.string()).optional(),
       dates: z
-        .record(z.object({ from: z.string().optional(), to: z.string().optional() }))
+        .record(z.string(), z.object({ from: z.string().optional(), to: z.string().optional() }))
         .optional(),
-      negate: z.record(z.boolean()).optional(),
+      negate: z.record(z.string(), z.boolean()).optional(),
     })
     .optional()
     .catch(undefined),

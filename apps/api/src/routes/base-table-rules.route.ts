@@ -24,7 +24,7 @@ const ConditionSchema = z.object({
 });
 
 const ActionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("set"), fieldId: z.string().min(1), value: z.unknown() }),
+  z.object({ type: z.literal("set"), fieldId: z.string().min(1), value: z.unknown().optional() }),
   z.object({ type: z.literal("soft_delete") }),
 ]);
 

@@ -11,7 +11,6 @@ import {
   siblingPages,
 } from "../../../content/docs/manifest";
 import { readDocsPage } from "../../../src/lib/docs-text";
-import { MobileNav } from "../_components/MobileNav";
 import { DocsTOC } from "../_components/DocsTOC";
 import { PrevNext } from "../_components/PrevNext";
 import { CodeBlock } from "../_components/CodeBlock";
@@ -57,8 +56,6 @@ export default async function DocPage({ params }: { params: Promise<Params> }) {
   return (
     <div className="flex gap-10">
       <article className="flex-1 min-w-0 max-w-3xl">
-        <MobileNav />
-
         {/* Breadcrumb */}
         <nav
           aria-label="Breadcrumb"

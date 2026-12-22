@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { updateOf } from "./update-of.js";
 
 // ─── Project Document (PMO) ─────────────────────────────────
 
@@ -55,7 +56,7 @@ export const CreateProjectSchema = z.object({
 
 export type CreateProjectInput = z.infer<typeof CreateProjectSchema>;
 
-export const UpdateProjectSchema = CreateProjectSchema.partial().extend({
+export const UpdateProjectSchema = updateOf(CreateProjectSchema).extend({
   // Optional Company assignment (filter tag, not access gate) — see spec §6
   assignedToCompanyId: z.string().nullable().optional(),
 });
@@ -73,7 +74,7 @@ export type MoveProjectInput = z.infer<typeof MoveProjectSchema>;
 export const CreateProjectViewSchema = z.object({
   name: z.string().min(1).max(200),
   type: z.enum(["BOARD", "LIST", "TABLE", "TIMELINE", "CALENDAR"]),
-  config: z.record(z.unknown()).optional().default({}),
+  config: z.record(z.string(), z.unknown()).optional().default({}),
   isDefault: z.boolean().optional().default(false),
   sortOrder: z.number().optional().default(0),
 });
@@ -82,7 +83,7 @@ export type CreateProjectViewInput = z.infer<typeof CreateProjectViewSchema>;
 
 export const UpdateProjectViewSchema = z.object({
   name: z.string().min(1).max(200).optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   isDefault: z.boolean().optional(),
   sortOrder: z.number().optional(),
 });

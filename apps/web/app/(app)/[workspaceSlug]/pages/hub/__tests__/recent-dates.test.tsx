@@ -13,13 +13,14 @@ vi.mock("../../../../../../src/hooks/useWorkspace", () => ({ useWorkspaceBySlug:
 vi.mock("../../../../../../src/hooks/useCompanySlug", () => ({ useCompanySlug: () => null }));
 
 import PagesHubPage from "../page";
+import { routeParams } from "../../../../../../src/__tests__/route-params";
 
 afterEach(cleanup);
 
 it("every list opens the page itself and shows its name, and a date only where there is one", async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <PagesHubPage params={{ workspaceSlug: "acme" }} />
+      <PagesHubPage params={routeParams({ workspaceSlug: "acme" })} />
     </QueryClientProvider>,
   );
   const link = (name: RegExp) => screen.findByRole("link", { name });

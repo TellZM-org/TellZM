@@ -1,16 +1,14 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useMe, useWorkspaces } from "../../../src/hooks/useWorkspace";
 import { DashboardPage } from "../../../src/components/dashboard/DashboardPage";
 import { MyWorkDashboard } from "../../../src/components/my-work/MyWorkDashboard";
 import { WorkspaceTabBar } from "../../../src/components/layout/WorkspaceTabBar";
 
-export default function WorkspacePage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function WorkspacePage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces, isLoading } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const { data: me } = useMe();

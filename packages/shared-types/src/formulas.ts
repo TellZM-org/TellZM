@@ -148,7 +148,7 @@ export const UpdateFormulaSchema = z.object({
 export type UpdateFormulaInput = z.output<typeof UpdateFormulaSchema>;
 
 export const RunFormulaSchema = z.object({
-  variables: z.record(z.unknown()),
+  variables: z.record(z.string(), z.unknown()),
 });
 
 export type RunFormulaInput = z.output<typeof RunFormulaSchema>;
@@ -156,7 +156,7 @@ export type RunFormulaInput = z.output<typeof RunFormulaSchema>;
 /** Playground preview — unsaved template + optional sample variables / data reads. */
 export const PreviewFormulaSchema = z.object({
   template: z.string().min(1),
-  variables: z.record(z.unknown()).optional(),
+  variables: z.record(z.string(), z.unknown()).optional(),
   dataDependencies: z.array(FormulaDataDependencySchema).optional(),
   /** When previewing a saved formula, ties execution logs to that formula (FR-021). */
   formulaId: z.string().min(1).optional(),

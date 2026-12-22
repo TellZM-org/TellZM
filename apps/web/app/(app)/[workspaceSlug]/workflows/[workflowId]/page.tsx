@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -62,11 +62,8 @@ const SAME: <T>(value: T) => T = (value) => value;
 /** The workflow moved on since the page loaded it, and that is shown until the person reloads. */
 type Conflict = { currentVersion: number | null };
 
-export default function WorkflowDetailPage({
-  params,
-}: {
-  params: { workspaceSlug: string; workflowId: string };
-}) {
+export default function WorkflowDetailPage(props: { params: Promise<{ workspaceSlug: string; workflowId: string }> }) {
+  const params = use(props.params);
   const { workflowId } = params;
   const queryClient = useQueryClient();
   const router = useRouter();

@@ -5,7 +5,7 @@ import { z } from "zod";
 export const BindingSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("parent_variable"), key: z.string() }),
   z.object({ type: z.literal("expression"), expr: z.string() }),
-  z.object({ type: z.literal("literal"), value: z.unknown() }),
+  z.object({ type: z.literal("literal"), value: z.unknown().optional() }),
   z.object({ type: z.literal("dynamic_option"), field: z.string() }),
 ]);
 

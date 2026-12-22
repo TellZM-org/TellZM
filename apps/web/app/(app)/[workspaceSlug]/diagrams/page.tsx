@@ -1,11 +1,13 @@
 "use client";
 
+import { use } from "react";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { WhiteboardLibrary } from "../../../../src/components/whiteboard/WhiteboardLibrary";
 
-type Props = { params: { workspaceSlug: string } };
+type Props = { params: Promise<{ workspaceSlug: string }> };
 
-export default function DiagramsLibraryPage({ params }: Props) {
+export default function DiagramsLibraryPage(props: Props) {
+  const params = use(props.params);
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   if (!workspace) return <div className="p-6 text-sm text-text-muted">Loading workspace…</div>;
   return <WhiteboardLibrary workspaceId={workspace.id} workspaceSlug={params.workspaceSlug} kind="diagram" />;

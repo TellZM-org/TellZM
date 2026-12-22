@@ -960,7 +960,7 @@ function ApprovalInput({
             onClick={() => onChange({ ...approval, action: "approve" })}
             className={`flex-1 px-2 py-1.5 text-xs rounded ${
               approval.action === "approve"
-                ? "bg-success text-white"
+                ? "bg-success text-bg"
                 : "bg-success/10 text-success hover:bg-success/20"
             }`}
           >
@@ -986,7 +986,7 @@ function ApprovalInput({
             onClick={() => onChange({ ...approval, action: "request_changes" })}
             className={`flex-1 px-2 py-1.5 text-xs rounded ${
               approval.action === "request_changes"
-                ? "bg-warning text-white"
+                ? "bg-warning text-bg"
                 : "bg-warning/10 text-warning hover:bg-warning/20"
             }`}
           >

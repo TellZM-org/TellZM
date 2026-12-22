@@ -48,7 +48,7 @@ beforeEach(async () => {
 async function buildApp() {
   const app = Fastify();
   app.decorate("redis", redis);
-  app.setErrorHandler(async (err, request, reply) => {
+  app.setErrorHandler<Error & { statusCode?: number }>(async (err, request, reply) => {
     const statusCode = (err as { statusCode?: number }).statusCode ?? 500;
     const errWithResponse = err as Error & { response?: unknown };
     if (errWithResponse.response) {

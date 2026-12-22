@@ -35,14 +35,14 @@ const FieldTypeEnum = z.enum([
 const CreateFieldSchema = z.object({
   name: z.string().min(1).max(80),
   type: FieldTypeEnum,
-  config: z.record(z.unknown()),
+  config: z.record(z.string(), z.unknown()),
 });
 
 const UpdateFieldSchema = z.object({
   name: z.string().min(1).max(80).optional(),
   position: z.number().int().min(0).optional(),
   type: FieldTypeEnum.optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   confirm: z.boolean().optional(),
 });
 

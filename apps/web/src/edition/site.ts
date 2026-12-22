@@ -22,10 +22,6 @@ export function buildSecurityTxt(): string {
   return "";
 }
 
-export const notFoundNavLinks: EditionSitePort["notFoundNavLinks"] = [];
-
-export const notFoundFooterLinks: EditionSitePort["notFoundFooterLinks"] = [];
-
 export const arabicSignInLink: EditionSitePort["arabicSignInLink"] = null;
 
 export const arabicSignUpLink: EditionSitePort["arabicSignUpLink"] = null;

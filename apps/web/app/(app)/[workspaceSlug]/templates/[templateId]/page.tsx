@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,11 +28,8 @@ const TABS: { key: Tab; label: string; icon: typeof FileText }[] = [
   { key: "settings", label: "Settings", icon: Settings },
 ];
 
-export default function TemplateEditorPage({
-  params,
-}: {
-  params: { workspaceSlug: string; templateId: string };
-}) {
+export default function TemplateEditorPage(props: { params: Promise<{ workspaceSlug: string; templateId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: template, isLoading } = usePageTemplate(params.templateId);

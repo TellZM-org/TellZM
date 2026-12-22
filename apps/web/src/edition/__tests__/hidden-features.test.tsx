@@ -24,11 +24,12 @@ import SettingsLayout from "../../../app/(app)/[workspaceSlug]/settings/layout";
 import RecurringSettingsPage from "../../../app/(app)/[workspaceSlug]/settings/recurring/page";
 import PublicPublishedPage from "../../../app/p/[workspaceSlug]/[pageSlug]/page";
 import { isWorkflowPartShown } from "../../lib/hidden-features";
+import { routeParams } from "../../__tests__/route-params";
 
 // Not a plain import: in a package without the cloud this is the very module that is mocked.
 const { hiddenFeatures: hiddenHere } = await vi.importActual<typeof import("../hidden-features")>("../hidden-features");
 
-const params = { workspaceSlug: "ws" };
+const params = routeParams({ workspaceSlug: "ws" });
 
 function settingsMenu() {
   render(
@@ -43,16 +44,16 @@ describe("in the community edition", () => {
     edition.hiddenFeatures = hiddenHere;
   });
 
-  it("pages of a hidden feature do not exist", () => {
+  it("pages of a hidden feature do not exist", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     for (const page of [
       <PublishPage key="1" params={params} />,
       <PortalsPage key="2" params={params} />,
       <RecurringSettingsPage key="3" params={params} />,
-      <PublicPublishedPage key="4" params={{ ...params, pageSlug: "p" }} />,
     ]) {
       expect(() => render(page)).toThrow("page not found");
     }
+    await expect(PublicPublishedPage({ params: routeParams({ workspaceSlug: "ws", pageSlug: "p" }) })).rejects.toThrow("page not found");
   });
 
   it("the settings menu has no recurring tasks", () => {

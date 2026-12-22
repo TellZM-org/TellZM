@@ -165,7 +165,7 @@ describe.skipIf(!hasWorkflow)("intake-runner workflow against /mcp", () => {
     app = Fastify();
     app.decorate("prisma", prisma);
     app.decorate("redis", redis);
-    app.decorate("socketService", null);
+    app.decorate("socketService", null as never);
     await app.register(mcpRoute);
     const address = await app.listen({ port: 0, host: "127.0.0.1" });
     env = {

@@ -74,10 +74,9 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 type ActionDefinitionSchema = workflowV2.ActionDefinition["configSchema"];
 
-/** The top-level keys of an action's schema. Refined schemas (ZodEffects) are read through to their object. */
+/** The top-level keys of an action's schema. A refined schema is still the object itself. */
 function schemaKeys(schema: ActionDefinitionSchema): string[] {
   if (schema instanceof z.ZodObject) return Object.keys(schema.shape);
-  if (schema instanceof z.ZodEffects) return schemaKeys(schema.innerType());
   throw new Error("unexpected schema kind for an action config");
 }
 

@@ -22,7 +22,7 @@ const ConfigSchema = z.object({
   sort: z.array(z.object({ fieldId: z.string(), direction: z.enum(["asc", "desc"]) })),
   groupBy: z.object({ fieldId: z.string() }).nullable(),
   visibleFieldIds: z.array(z.string()),
-  typeConfig: z.any(),
+  typeConfig: z.any().optional(),
 });
 
 const CreateViewSchema = z.object({

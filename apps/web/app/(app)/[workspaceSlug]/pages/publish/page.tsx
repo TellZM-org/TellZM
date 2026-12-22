@@ -1,7 +1,7 @@
 "use client";
 
 import { notFound } from "next/navigation";
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, Globe, ExternalLink, Eye, EyeOff, Clock, Search } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
@@ -33,11 +33,8 @@ function displayStatus(page: PublishedPage): "active" | "expired" | "draft" {
   return "active";
 }
 
-export default function PublishPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PublishPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   if (isFeatureHidden("page_publish")) notFound();
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);

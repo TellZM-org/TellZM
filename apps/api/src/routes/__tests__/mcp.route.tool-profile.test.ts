@@ -84,7 +84,7 @@ describe("MCP route ?profile= plumbing", () => {
     const app = Fastify();
     app.decorate("prisma", prisma);
     app.decorate("redis", redis);
-    app.decorate("socketService", null);
+    app.decorate("socketService", null as never);
     await app.register(mcpRoute);
     await app.ready();
     return app;

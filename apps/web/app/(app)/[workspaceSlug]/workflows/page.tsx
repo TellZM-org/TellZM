@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../../src/lib/api-client";
@@ -33,11 +34,8 @@ type WorkflowForList = {
   runCount: number;
 };
 
-export default function WorkflowsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function WorkflowsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

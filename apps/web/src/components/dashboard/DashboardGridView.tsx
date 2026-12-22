@@ -621,7 +621,7 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
                               }}
                               className={`flex-shrink-0 w-4 h-4 rounded border transition-colors ${
                                 isDone
-                                  ? "bg-success border-success text-white"
+                                  ? "bg-success border-success text-bg"
                                   : "border-border hover:border-accent"
                               } flex items-center justify-center`}
                               title={isDone ? "Completed" : "Mark as done"}

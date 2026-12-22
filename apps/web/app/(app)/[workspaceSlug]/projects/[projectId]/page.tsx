@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -54,11 +54,8 @@ const VIEWS = [
   { slug: "calendar", label: "Calendar", icon: CalendarIcon, description: "Monthly due-date view" },
 ] as const;
 
-export default function ProjectHomePage({
-  params,
-}: {
-  params: { workspaceSlug: string; projectId: string };
-}) {
+export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const {
     data: project,

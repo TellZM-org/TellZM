@@ -59,7 +59,7 @@ export default fp(async (fastify: FastifyInstance) => {
       // so keying on it gave every visitor behind one node a single counter.
       return clientAddress(request);
     },
-    // @fastify/rate-limit v9 THROWS the errorResponseBuilder return value. We
+    // @fastify/rate-limit THROWS the errorResponseBuilder return value. We
     // throw an Error carrying the 429 (or 403 on ban) statusCode so the status
     // is correct and — being < 500 — the global error handler skips the
     // Sentry/"Unhandled error" path. The client-facing BODY is shaped by the

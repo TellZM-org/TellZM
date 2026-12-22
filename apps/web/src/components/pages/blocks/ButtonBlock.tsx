@@ -41,7 +41,7 @@ const ACTION_TYPES = [
 
 const BUTTON_COLORS: Record<string, string> = {
   accent: "bg-accent hover:bg-accent-hover text-white",
-  success: "bg-success hover:bg-success/90 text-white",
+  success: "bg-success hover:bg-success/90 text-bg",
   danger: "bg-danger hover:bg-danger/90 text-white",
   warning: "bg-warning hover:bg-warning/90 text-bg",
   neutral: "bg-surface-2 hover:bg-border text-text",

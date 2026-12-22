@@ -20,19 +20,10 @@ const nextConfig = {
   // `next start`, which does not work with this output. The two must always change together.
   ...(process.env.NEXT_STANDALONE === "1" ? { output: "standalone" } : {}),
   transpilePackages: ["@axon/shared-types", "@axon/page-doc", "@axon/db", "@axon/ui"],
-  experimental: {
-    // Next 14 runs instrumentation.ts (spec 078 T106) only behind this flag.
-    // It is stable in Next 15 — remove it when the web app upgrades.
-    instrumentationHook: true,
-    // The packages of the monorepo lie outside this folder.
-    ...(process.env.NEXT_STANDALONE === "1"
-      ? {
-          outputFileTracingRoot: path.join(__dirname, "../.."),
-          // Read while the server runs, so the build cannot see that they are needed.
-          outputFileTracingIncludes: { "/docs/**": ["./content/docs/**/*.md"] },
-        }
-      : {}),
-  },
+  // The packages of the monorepo lie outside this folder.
+  outputFileTracingRoot: path.join(__dirname, "../.."),
+  // Read while the server runs, so the build cannot see that they are needed.
+  ...(process.env.NEXT_STANDALONE === "1" ? { outputFileTracingIncludes: { "/docs/**": ["./content/docs/**/*.md"] } } : {}),
   // Security headers (spec 078 T184, research R43).
   async headers() {
     return buildSecurityHeaders();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
@@ -10,11 +10,8 @@ import { useProject } from "../../../../../../src/hooks/useProjects";
  * A project's calendar is the workspace calendar with a filter (feature 055).
  * The address holds the project's name; the filter needs its id.
  */
-export default function ProjectCalendarRedirectPage({
-  params,
-}: {
-  params: { workspaceSlug: string; projectId: string };
-}) {
+export default function ProjectCalendarRedirectPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+  const params = use(props.params);
   const router = useRouter();
   const companySlug = useCompanySlug();
   const { data: project, isError } = useProject(params.projectId);

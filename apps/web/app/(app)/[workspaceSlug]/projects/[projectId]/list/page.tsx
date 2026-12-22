@@ -1,17 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { use, useState } from "react";
 import { Suspense } from "react";
 import { ListView } from "../../../../../../src/components/list/ListView";
 import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDetailPanel";
 import { SectionDetailPanel } from "../../../../../../src/components/sections/SectionDetailPanel";
 import { useSections } from "../../../../../../src/hooks/useProjects";
 
-export default function ListViewPage({
-  params,
-}: {
-  params: { projectId: string };
-}) {
+export default function ListViewPage(props: { params: Promise<{ projectId: string }> }) {
+  const params = use(props.params);
   const { data: sections = [] } = useSections(params.projectId);
   const [editingSection, setEditingSection] = useState<{
     id: string; name: string; color: string | null; isMilestone: boolean; parentSectionId: string | null;

@@ -36,13 +36,13 @@ function gate<T>(
 const CreateMappingSchema = z.object({
   workspaceId: z.string().min(1),
   direction: z.enum(["pull", "push"]),
-  config: z.record(z.unknown()),
+  config: z.record(z.string(), z.unknown()),
 });
 
 const UpdateMappingSchema = z.object({
   intervalMinutes: z.number().int().optional(),
   onMissing: z.enum(["keep", "soft_delete"]).optional(),
-  columnMap: z.array(z.record(z.unknown())).optional(),
+  columnMap: z.array(z.record(z.string(), z.unknown())).optional(),
   keyColumnIndex: z.number().int().optional(),
 });
 

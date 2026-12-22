@@ -1,7 +1,7 @@
 "use client";
 
 import { notFound } from "next/navigation";
-import { useState, useCallback } from "react";
+import { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, UserCircle, Users, FileText, Search, X } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
@@ -21,11 +21,8 @@ type PortalItem = {
   rootPageTitle: string | null;
 };
 
-export default function PortalsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PortalsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   if (isFeatureHidden("guest_portals")) notFound();
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);

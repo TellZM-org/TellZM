@@ -41,7 +41,7 @@ async function buildRateLimitedApp() {
   const app = Fastify();
   app.decorate("prisma", prisma);
   app.decorate("redis", redis);
-  app.setErrorHandler(async (err, _request, reply) => {
+  app.setErrorHandler<Error & { statusCode?: number }>(async (err, _request, reply) => {
     const statusCode = (err as { statusCode?: number }).statusCode ?? 500;
     const errWithResponse = err as Error & { response?: unknown };
     if (errWithResponse.response) {

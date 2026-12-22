@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, Suspense, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { Fragment, Suspense, useState, useCallback, useMemo, useEffect, useRef, use } from "react";
 import { ArrowUpDown, Columns3, Download, Plus, X, GripVertical, ChevronLeft, ChevronRight, ChevronDown, FileSpreadsheet, Loader2, Pencil, ListChecks } from "lucide-react";
 import { csvCell } from "@axon/shared-types";
 import { DndContext, closestCenter } from "@dnd-kit/core";
@@ -232,11 +232,8 @@ function SortableRow({
   );
 }
 
-export default function TableView({
-  params,
-}: {
-  params: { workspaceSlug: string; projectId: string };
-}) {
+export default function TableView(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+  const params = use(props.params);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const openTask = useCallback((id: string) => setSelectedTaskId(id), []);
   const [editingSection, setEditingSection] = useState<{

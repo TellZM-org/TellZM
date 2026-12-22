@@ -12,7 +12,7 @@ concurrency:
 # Can be started again after a break: every step may be repeated.
 jobs:
   images:
-    if: github.repository == 'TellZM-org/tellzm'
+    if: github.repository == 'TellZM-org/TellZM'
     strategy:
       matrix:
         include:

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useCallback, use } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -50,11 +50,8 @@ const TABS: Array<{ key: Tab; label: string; icon: typeof Radio }> = [
   { key: "all", label: "All work", icon: Layers },
 ];
 
-export default function WorkInboxPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function WorkInboxPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const sp = useSearchParams();
   const router = useRouter();

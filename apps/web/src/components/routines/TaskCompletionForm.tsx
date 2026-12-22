@@ -148,7 +148,7 @@ function ConfirmationForm({
     <div className="flex items-center gap-2">
       <button
         onClick={() => onComplete({ completionStatus: "confirmed" })}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-success hover:bg-success/80 rounded-md transition-colors"
+        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-bg bg-success hover:bg-success/90 rounded-md transition-colors"
       >
         <Check size={12} />
         Confirm
@@ -189,7 +189,7 @@ function ApprovalForm({
               completionStatus: "approved",
             })
           }
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-success hover:bg-success/80 rounded-md transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-bg bg-success hover:bg-success/90 rounded-md transition-colors"
         >
           <Check size={12} />
           Approve
@@ -240,7 +240,7 @@ function ValidationForm({
         <div className="flex items-center gap-2">
           <button
             onClick={() => onComplete({ completionStatus: "passed" })}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-success hover:bg-success/80 rounded-md transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-bg bg-success hover:bg-success/90 rounded-md transition-colors"
           >
             <ClipboardCheck size={12} />
             Validated

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, useCallback, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, Suspense, use } from "react";
 import {
   addDays,
   differenceInDays,
@@ -13,6 +13,7 @@ import {
 import { ChevronLeft, ChevronRight, Loader2, ZoomIn, ZoomOut } from "lucide-react";
 import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDetailPanel";
 import { flattenTaskTree } from "../../../../../../src/lib/task-hierarchy";
+import { PRIORITY_FILL_TEXT } from "../../../../../../src/lib/priority-colors";
 import { api } from "../../../../../../src/lib/api-client";
 
 
@@ -67,6 +68,8 @@ const DAY_WIDTHS = [24, 36, 56, 80];
 const ROW_HEIGHT = 36;
 const LANE_HEIGHT = 28;
 const SECTION_HEADER_HEIGHT = 26;
+/** The row of dates: two lines of text (weekday and day), so taller than a section title. */
+const DAY_HEADER_HEIGHT = 40;
 
 // ─── Date helpers ───────────────────────────────────────────────
 function taskBounds(task: Task): { start: Date; end: Date } | null {
@@ -102,11 +105,8 @@ function assignLanes(tasks: Task[]): Task[][] {
   return lanes.map((l) => l.tasks);
 }
 
-export default function TimelinePage({
-  params,
-}: {
-  params: { projectId: string };
-}) {
+export default function TimelinePage(props: { params: Promise<{ projectId: string }> }) {
+  const params = use(props.params);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [links, setLinks] = useState<TaskLink[]>([]);
@@ -487,7 +487,7 @@ export default function TimelinePage({
         <div className="flex flex-1 overflow-hidden">
           {/* Task list (left) */}
           <div className="w-[240px] min-w-[240px] border-r border-border overflow-y-auto flex-shrink-0">
-            <div style={{ height: SECTION_HEADER_HEIGHT }} aria-hidden className="sticky top-0 bg-surface border-b border-border" />
+            <div style={{ height: DAY_HEADER_HEIGHT }} aria-hidden className="sticky top-0 bg-surface border-b border-border" />
             {layout.sectionLayouts.map((sl) => (
               <div key={sl.sectionId} style={{ height: sl.height }}>
                 <div
@@ -529,7 +529,7 @@ export default function TimelinePage({
               {/* Day headers */}
               <div
                 className="flex border-b border-border sticky top-0 bg-surface z-20"
-                style={{ height: SECTION_HEADER_HEIGHT }}
+                style={{ height: DAY_HEADER_HEIGHT }}
               >
                 {days.map((day) => {
                   const isToday = isSameDay(day, new Date());
@@ -642,7 +642,7 @@ export default function TimelinePage({
                       return (
                         <div
                           key={task.id}
-                          className={`absolute rounded-md flex items-center text-[10px] text-white font-medium select-none transition-shadow ${
+                          className={`absolute rounded-md flex items-center text-[10px] ${PRIORITY_FILL_TEXT[task.priority] ?? "text-bg"} font-medium select-none transition-shadow ${
                             isDragging ? "shadow-lg ring-1 ring-white/20 z-10" : "hover:brightness-110"
                           }`}
                           style={{

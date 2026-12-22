@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { updateOf } from "./update-of.js";
 
 // ─── Widget types ────────────────────────────────────────────
 
@@ -46,7 +47,7 @@ export const WidgetConfigSchema = z.object({
   }).default({}),
   groupBy: z.string().optional(),
   groupGranularity: z.enum(["day", "week", "month"]).optional(),
-  filters: z.record(z.array(z.string())).optional(),
+  filters: z.record(z.string(), z.array(z.string())).optional(),
   pivotColumns: z.array(z.object({
     field: z.string(),
     aggregation: z.enum(["sum", "avg", "min", "max", "count"]),
@@ -202,7 +203,7 @@ export const CreateWidgetSchema = z.object({
 });
 export type CreateWidgetInput = z.infer<typeof CreateWidgetSchema>;
 
-export const UpdateWidgetSchema = CreateWidgetSchema.partial();
+export const UpdateWidgetSchema = updateOf(CreateWidgetSchema);
 export type UpdateWidgetInput = z.infer<typeof UpdateWidgetSchema>;
 
 export const BatchLayoutSchema = z.object({

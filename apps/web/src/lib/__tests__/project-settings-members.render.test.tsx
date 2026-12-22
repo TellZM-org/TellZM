@@ -44,6 +44,7 @@ vi.mock("../../components/projects/ProjectDocumentEditor", () => ({ ProjectDocum
 vi.mock("../../components/assignments/AssignedToCard", () => ({ AssignedToCard: () => null }));
 
 import ProjectSettingsPage from "../../../app/(app)/[workspaceSlug]/projects/[projectId]/settings/page";
+import { routeParams } from "../../__tests__/route-params";
 
 type FixtureOpts = {
   meId: string;
@@ -142,7 +143,7 @@ function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ProjectSettingsPage params={{ workspaceSlug: "ws-slug", projectId: "proj-1" }} />
+      <ProjectSettingsPage params={routeParams({ workspaceSlug: "ws-slug", projectId: "proj-1" })} />
     </QueryClientProvider>,
   );
 }

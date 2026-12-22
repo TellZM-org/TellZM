@@ -19,10 +19,11 @@ import { notFound } from "next/navigation";
 export const dynamic = "force-dynamic";
 
 type PageParams = {
-  params: { workspaceSlug: string; pageSlug: string };
+  params: Promise<{ workspaceSlug: string; pageSlug: string }>;
 };
 
-export async function generateMetadata({ params }: PageParams): Promise<Metadata> {
+export async function generateMetadata(props: PageParams): Promise<Metadata> {
+  const params = await props.params;
   if (isFeatureHidden("page_publish")) notFound();
   const { workspaceSlug, pageSlug } = params;
   const canonical = buildPublicPagePath(workspaceSlug, pageSlug);
@@ -68,7 +69,8 @@ export async function generateMetadata({ params }: PageParams): Promise<Metadata
   }
 }
 
-export default function PublicPublishedPage({ params }: PageParams) {
+export default async function PublicPublishedPage(props: PageParams) {
+  const params = await props.params;
   if (isFeatureHidden("page_publish")) notFound();
   return (
     <PublishedPageClient

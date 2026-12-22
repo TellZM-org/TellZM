@@ -9,8 +9,9 @@ import { headers } from "next/headers";
  * the My Activities header.
  */
 
-export default function ProcessesIndexPage({ params }: { params: { workspaceSlug: string } }) {
-  const companySlug = headers().get("x-company-slug") ?? "";
+export default async function ProcessesIndexPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = await props.params;
+  const companySlug = (await headers()).get("x-company-slug") ?? "";
   const prefix = companySlug ? `/${companySlug}` : "";
   redirect(`${prefix}/${params.workspaceSlug}/processes/my-activities`);
 }

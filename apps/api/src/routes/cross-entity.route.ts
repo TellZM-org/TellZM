@@ -12,7 +12,7 @@ const CreateLinkSchema = z.object({
   fieldId: z.string().min(1),
   entityType: z.enum(["project", "task", "section"]),
   entityId: z.string().min(1),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 function statusFor(code: string): number {

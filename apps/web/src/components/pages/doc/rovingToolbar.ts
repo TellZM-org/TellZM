@@ -14,7 +14,7 @@ import { useCallback, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 export type RovingToolbar = {
-  ref: React.RefObject<HTMLDivElement>;
+  ref: React.RefObject<HTMLDivElement | null>;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
   /** Props of the item at `index` (its place among the toolbar's items). */
   itemProps: (index: number) => { "data-toolbar-item": ""; tabIndex: number; onFocus: () => void };

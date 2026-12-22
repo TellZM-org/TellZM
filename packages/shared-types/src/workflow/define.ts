@@ -1,5 +1,5 @@
 import type { DescribeNames } from "./triggers/common.js";
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import type { ConditionField, ConfigField, ConfigFieldKind } from "./fields.js";
 import type { WorkflowEvent, WorkflowItemKind } from "./events.js";
 import type { TriggerType } from "./triggers/keys.js";
@@ -37,7 +37,7 @@ export type TriggerSpec<C> = {
   label: string;
   category: TriggerCategory;
   itemKind: WorkflowItemKind;
-  configSchema: ZodType<C, ZodTypeDef, unknown>;
+  configSchema: ZodType<C, unknown>;
   configFields: FieldDescriptor[];
   conditionFields: (config: C) => ConditionFieldDescriptor[];
   placeholders: (config: C) => string[];
@@ -70,7 +70,7 @@ export type TriggerDefinition = {
   label: string;
   category: TriggerCategory;
   itemKind: WorkflowItemKind;
-  configSchema: ZodType<unknown, ZodTypeDef, unknown>;
+  configSchema: ZodType<unknown, unknown>;
   configFields: FieldDescriptor[];
   firesFrom: string[];
   conditionFields: (config: unknown) => ConditionFieldDescriptor[];
@@ -138,7 +138,7 @@ export type ActionSpec<C> = {
   type: string;
   label: string;
   category: string;
-  configSchema: ZodType<C, ZodTypeDef, unknown>;
+  configSchema: ZodType<C, unknown>;
   configFields: FieldDescriptor[];
   /** True when the step reaches outside the workspace (email, webhook, web address). */
   outsideEffect: boolean;
@@ -149,7 +149,7 @@ export type ActionDefinition = {
   type: string;
   label: string;
   category: string;
-  configSchema: ZodType<unknown, ZodTypeDef, unknown>;
+  configSchema: ZodType<unknown, unknown>;
   configFields: FieldDescriptor[];
   outsideEffect: boolean;
   describe: (config: unknown, names?: DescribeNames) => string;

@@ -104,7 +104,8 @@ vi.mock("@excalidraw/excalidraw", () => ({
 
     // Handed over while it is constructed, before it asks for the board, as the real one does.
     React.useState(() => props.excalidrawAPI?.({ updateScene: updateSceneMock, getAppState: getAppStateMock }));
-    React.useEffect(() => {
+    // In the commit that shows it, as the real one (componentDidUpdate): nobody can draw before the first report.
+    React.useLayoutEffect(() => {
       // The real editor reports the board it has loaded once, before any edit.
       const loaded = props.initialData?.().elements ?? [];
       lastPushedElementsJsonRef.current = JSON.stringify(loaded);

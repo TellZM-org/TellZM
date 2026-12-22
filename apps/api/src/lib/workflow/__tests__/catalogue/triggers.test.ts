@@ -80,13 +80,13 @@ function event(type: TriggerType, patch: Partial<WorkflowEvent> = {}): WorkflowE
   };
 }
 
-/** The keys a schema declares, following a discriminated union's variants and an effects wrapper. */
+/** The keys a schema declares, following a discriminated union's variants. */
 function schemaKeys(schema: TriggerDefinition["configSchema"]): string[] {
-  if (schema instanceof z.ZodEffects) return schemaKeys(schema.innerType());
   if (schema instanceof z.ZodObject) return Object.keys(schema.shape);
   if (schema instanceof z.ZodDiscriminatedUnion) {
     const keys = new Set<string>();
     for (const option of schema.options) {
+      if (!(option instanceof z.ZodObject)) throw new Error("unexpected variant kind for a trigger config");
       for (const key of Object.keys(option.shape)) keys.add(key);
     }
     return [...keys];

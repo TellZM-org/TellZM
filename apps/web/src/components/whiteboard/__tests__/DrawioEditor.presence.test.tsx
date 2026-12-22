@@ -22,7 +22,7 @@ const { sendPresenceMock, useWhiteboardRoomMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../hooks/useDrawioOrigin", () => ({
-  useDrawioOrigin: () => "https://drawio.tellzm.com",
+  useDrawioOrigin: () => "https://draw.example.test",
 }));
 
 vi.mock("../../../hooks/useWhiteboardRoom", () => ({

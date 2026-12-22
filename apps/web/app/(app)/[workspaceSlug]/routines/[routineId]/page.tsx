@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, use } from "react";
 import { useRouter } from "next/navigation";
 import { useWorkspaces, useWorkspaceMembers } from "../../../../../src/hooks/useWorkspace";
 import { useMayChange } from "../../../../../src/hooks/useCapabilities";
@@ -340,7 +340,7 @@ function ConditionalEditor({
         <button
           type="button"
           onClick={handleSave}
-          className="px-2 py-1 text-[11px] font-medium text-white bg-warning hover:bg-warning/80 rounded"
+          className="px-2 py-1 text-[11px] font-medium text-bg bg-warning hover:bg-warning/90 rounded"
         >
           Save
         </button>
@@ -612,11 +612,8 @@ function SortableTaskRow({
   );
 }
 
-export default function RoutineDetailPage({
-  params,
-}: {
-  params: { workspaceSlug: string; routineId: string };
-}) {
+export default function RoutineDetailPage(props: { params: Promise<{ workspaceSlug: string; routineId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

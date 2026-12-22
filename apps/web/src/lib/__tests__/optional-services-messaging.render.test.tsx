@@ -60,6 +60,7 @@ vi.mock("../../components/roles/RoleAssigner", () => ({
 
 import WorkspaceMembersPage from "../../../app/(app)/[workspaceSlug]/settings/members/page";
 import CommunicationChannelsAdminPage from "../../../app/(admin)/admin/communication-channels/page";
+import { routeParams } from "../../__tests__/route-params";
 
 function renderWithQuery(ui: ReactElement) {
   const qc = new QueryClient({
@@ -86,7 +87,7 @@ describe("optional service messaging", () => {
       return Promise.reject(new Error(`unexpected GET ${path}`));
     });
 
-    renderWithQuery(<WorkspaceMembersPage params={{ workspaceSlug: "demo-ws" }} />);
+    renderWithQuery(<WorkspaceMembersPage params={routeParams({ workspaceSlug: "demo-ws" })} />);
 
     await waitFor(() => {
       expect(screen.getByRole("note")).toHaveTextContent(/will not receive an invitation email/i);
@@ -98,7 +99,7 @@ describe("optional service messaging", () => {
     mockApiGet.mockResolvedValue({ mail: null, googleSheets: null });
     mockApiPost.mockResolvedValue({ emailQueued: false, inviteUrl: "https://example.test/invite/x" });
 
-    renderWithQuery(<WorkspaceMembersPage params={{ workspaceSlug: "demo-ws" }} />);
+    renderWithQuery(<WorkspaceMembersPage params={routeParams({ workspaceSlug: "demo-ws" })} />);
 
     const input = await screen.findByPlaceholderText("email@example.com");
     fireEvent.change(input, { target: { value: "peer@example.com" } });
@@ -113,7 +114,7 @@ describe("optional service messaging", () => {
   it("says to resend later, not to copy a link, when the answer brings no link", async () => {
     mockApiGet.mockResolvedValue({ mail: null, googleSheets: null });
     mockApiPost.mockResolvedValue({ emailQueued: false });
-    renderWithQuery(<WorkspaceMembersPage params={{ workspaceSlug: "demo-ws" }} />);
+    renderWithQuery(<WorkspaceMembersPage params={routeParams({ workspaceSlug: "demo-ws" })} />);
     fireEvent.change(await screen.findByPlaceholderText("email@example.com"), { target: { value: "peer@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: /invite/i }));
     expect(await screen.findByText(/no email could be sent\. resend/i)).toBeTruthy();
@@ -123,7 +124,7 @@ describe("optional service messaging", () => {
   it("workspace invite keeps the success copy when emailQueued is true or omitted", async () => {
     mockApiGet.mockResolvedValue({ mail: null, googleSheets: null });
     mockApiPost.mockResolvedValueOnce({ emailQueued: true });
-    renderWithQuery(<WorkspaceMembersPage params={{ workspaceSlug: "demo-ws" }} />);
+    renderWithQuery(<WorkspaceMembersPage params={routeParams({ workspaceSlug: "demo-ws" })} />);
     let input = await screen.findByPlaceholderText("email@example.com");
     fireEvent.change(input, { target: { value: "a@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: /invite/i }));
@@ -134,7 +135,7 @@ describe("optional service messaging", () => {
     cleanup();
     mockApiPost.mockReset();
     mockApiPost.mockResolvedValueOnce({});
-    renderWithQuery(<WorkspaceMembersPage params={{ workspaceSlug: "demo-ws" }} />);
+    renderWithQuery(<WorkspaceMembersPage params={routeParams({ workspaceSlug: "demo-ws" })} />);
     input = await screen.findByPlaceholderText("email@example.com");
     fireEvent.change(input, { target: { value: "b@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: /invite/i }));

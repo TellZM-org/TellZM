@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, BookOpen, FileText, Search, X } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
@@ -9,11 +9,8 @@ import { usePages } from "../../../../src/hooks/usePages";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 import type { WikiDTO } from "@axon/shared-types";
 
-export default function WikiListPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function WikiListPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: wikis = [], isLoading } = useWikis(workspace?.id) as {

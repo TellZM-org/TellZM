@@ -48,7 +48,7 @@ export type MoveTaskInput = z.infer<typeof MoveTaskSchema>;
 export const BulkTaskSchema = z.object({
   action: z.enum(["move", "assign", "set_status", "set_priority", "delete", "duplicate"]),
   taskIds: z.array(z.string()).min(1).max(50),
-  payload: z.record(z.unknown()).default({}),
+  payload: z.record(z.string(), z.unknown()).default({}),
 });
 
 export type BulkTaskInput = z.output<typeof BulkTaskSchema>;

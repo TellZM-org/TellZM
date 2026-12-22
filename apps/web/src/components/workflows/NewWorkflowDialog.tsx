@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Zap } from "lucide-react";
 import { z } from "zod";
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import type { workflowV2 } from "@axon/shared-types";
 import { useWorkflowRecipes, type WorkflowRecipeView } from "../../hooks/useWorkflowRecipes";
 import type { WorkflowCreateInput } from "../../hooks/useWorkflowMutation";
@@ -19,7 +19,7 @@ import { SettingsForm } from "./settings/SettingsForm";
  * the stored shape of a key, and `z.unknown()` gives it none, so each input is drawn from its
  * descriptor alone.
  */
-const RECIPE_INPUTS_SCHEMA: ZodType<unknown, ZodTypeDef, unknown> = z.unknown();
+const RECIPE_INPUTS_SCHEMA: ZodType<unknown, unknown> = z.unknown();
 
 /** The recipe as a settings definition: its inputs are the fields, and nothing else is needed for the form. */
 function recipeDefinition(recipe: WorkflowRecipeView): workflowV2.ActionDefinition {

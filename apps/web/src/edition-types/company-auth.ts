@@ -1,3 +1,4 @@
+import type { JSX } from "react";
 import type { CompanyMemberDTO } from "@axon/shared-types";
 
 export type InviteLinkShownOnceProps = {

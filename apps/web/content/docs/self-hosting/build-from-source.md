@@ -4,7 +4,7 @@ You can build the `tellzm-api` and `tellzm-web` images yourself instead of pulli
 
 ## Requirements
 
-Building both images needs the full source tree, Docker, Node.js 20 for local checks, and about 8 GB of memory (see [CONTRIBUTING](https://github.com/TellZM-org/tellzm/blob/main/CONTRIBUTING.md) in the public repository).
+Building both images needs the full source tree, Docker, Node.js 20 for local checks, and about 8 GB of memory (see [CONTRIBUTING](https://github.com/TellZM-org/TellZM/blob/main/CONTRIBUTING.md) in the public repository).
 
 ## Build the images
 

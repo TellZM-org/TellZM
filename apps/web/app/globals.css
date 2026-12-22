@@ -18,6 +18,12 @@ html .bg-danger,
 html .hover\:bg-danger:hover {
   background-color: var(--color-danger-fill);
 }
+/* A solid danger button that fades on hover would turn light pink under white
+   text in the dark theme; it darkens instead. */
+html .hover\:bg-danger\/80:hover,
+html .hover\:bg-danger\/90:hover {
+  background-color: color-mix(in srgb, var(--color-danger-fill) 88%, black);
+}
 
 :root {
   --color-bg: #0F0F0F;

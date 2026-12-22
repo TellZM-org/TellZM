@@ -3,7 +3,7 @@ import { z } from "zod";
 export const CreateCustomFieldSchema = z.object({
   name: z.string().min(1).max(100),
   type: z.enum(["TEXT", "NUMBER", "DATE", "SELECT", "MULTI_SELECT", "CHECKBOX", "URL", "PERSON"]),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   isRequired: z.boolean().optional(),
   sortOrder: z.number().optional(),
 });
@@ -12,7 +12,7 @@ export type CreateCustomFieldInput = z.output<typeof CreateCustomFieldSchema>;
 
 export const UpdateCustomFieldSchema = z.object({
   name: z.string().min(1).max(100).optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   isRequired: z.boolean().optional(),
   sortOrder: z.number().optional(),
 });
@@ -26,7 +26,7 @@ export const ReorderCustomFieldsSchema = z.object({
 export type ReorderCustomFieldsInput = z.output<typeof ReorderCustomFieldsSchema>;
 
 export const SetCustomFieldValueSchema = z.object({
-  value: z.unknown(),
+  value: z.unknown().optional(),
 });
 
 export type SetCustomFieldValueInput = z.output<typeof SetCustomFieldValueSchema>;
@@ -34,7 +34,7 @@ export type SetCustomFieldValueInput = z.output<typeof SetCustomFieldValueSchema
 export const BulkSetCustomFieldValuesSchema = z.object({
   values: z.array(z.object({
     taskId: z.string(),
-    value: z.unknown(),
+    value: z.unknown().optional(),
   })).min(1),
 });
 

@@ -17,7 +17,7 @@ FROM base
 ARG TELLZM_VERSION=dev
 LABEL org.opencontainers.image.title="TellZM web" \
       org.opencontainers.image.version=$TELLZM_VERSION \
-      org.opencontainers.image.source="https://github.com/TellZM-org/tellzm" \
+      org.opencontainers.image.source="https://github.com/TellZM-org/TellZM" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /app/apps/web/.next/standalone /app
 COPY --from=build /app/apps/web/.next/static /app/apps/web/.next/static

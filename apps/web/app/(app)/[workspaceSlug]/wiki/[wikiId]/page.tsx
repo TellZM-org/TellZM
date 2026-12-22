@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import {
   Loader2, Plus, BookOpen, FileText, CheckCircle2, AlertTriangle,
@@ -12,11 +12,8 @@ import { usePages, useCreatePage } from "../../../../../src/hooks/usePages";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import type { WikiDetailDTO, WikiPageDTO } from "@axon/shared-types";
 
-export default function WikiDetailPage({
-  params,
-}: {
-  params: { workspaceSlug: string; wikiId: string };
-}) {
+export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug: string; wikiId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: wiki, isLoading } = useWiki(params.wikiId) as {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, use } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -29,11 +29,8 @@ function newClientId(): string {
   return `i_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export default function EditChecklistPage({
-  params,
-}: {
-  params: { workspaceSlug: string; templateId: string };
-}) {
+export default function EditChecklistPage(props: { params: Promise<{ workspaceSlug: string; templateId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const workspaceId = workspace?.id;

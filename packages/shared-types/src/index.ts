@@ -9,6 +9,7 @@ export * from "./sections.js";
 export * from "./socket-events.js";
 export * from "./custom-fields.js";
 export * from "./tags.js";
+export * from "./update-of.js";
 export * from "./recurring.js";
 export * from "./billing.js";
 export * from "./notifications.js";

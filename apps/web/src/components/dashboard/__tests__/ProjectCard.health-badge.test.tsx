@@ -35,4 +35,15 @@ describe("ProjectCard health badge", () => {
     expect(badge?.className).toContain("bg-warning/10");
     expect(badge?.className).not.toContain("orange-500");
   });
+
+  it.each([
+    ["on_track", "On Track", "bg-success"],
+    ["stale", "Stale", "bg-warning"],
+  ] as const)("gives the solid %s badge a text colour that follows the theme", (health, label, fill) => {
+    render(<ProjectCard project={{ ...base, health }} />);
+    const classes = screen.getByText(label).className.split(/\s+/);
+    expect(classes).toContain(fill);
+    expect(classes).toContain("text-bg");
+    expect(classes).not.toContain("text-black");
+  });
 });

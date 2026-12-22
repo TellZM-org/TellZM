@@ -317,14 +317,14 @@ const CapabilityValueSchema = z.union([z.boolean(), CapabilityScopeEnum]);
 export const CreateRoleSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500).optional(),
-  capabilities: z.record(CapabilityEnum, CapabilityValueSchema),
+  capabilities: z.partialRecord(CapabilityEnum, CapabilityValueSchema),
 });
 export type CreateRoleInput = z.output<typeof CreateRoleSchema>;
 
 export const UpdateRoleSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().max(500).optional(),
-  capabilities: z.record(CapabilityEnum, CapabilityValueSchema).optional(),
+  capabilities: z.partialRecord(CapabilityEnum, CapabilityValueSchema).optional(),
 });
 export type UpdateRoleInput = z.output<typeof UpdateRoleSchema>;
 

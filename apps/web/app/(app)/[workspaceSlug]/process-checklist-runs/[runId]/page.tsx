@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, use } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -28,11 +28,8 @@ const STATUS_STYLES: Record<ChecklistRunItem["status"], { label: string; cls: st
   skipped:     { label: "Skipped",     cls: "text-text-muted bg-surface-2",        Icon: SkipForward },
 };
 
-export default function ChecklistRunPage({
-  params,
-}: {
-  params: { workspaceSlug: string; runId: string };
-}) {
+export default function ChecklistRunPage(props: { params: Promise<{ workspaceSlug: string; runId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: run, isLoading } = useChecklistRun(params.runId);
   const setStatus = useSetChecklistItemStatus(params.runId);

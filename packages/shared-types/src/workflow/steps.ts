@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ZodType, ZodTypeDef } from "zod";
+import type { ZodType } from "zod";
 import { ConditionGroupSchema, groupProblems, type ConditionGroup } from "./conditions.js";
 import { ConfigRecordSchema } from "./config-depth.js";
 
@@ -99,7 +99,7 @@ const StepUnionSchema = z.discriminatedUnion("kind", [ActionStepSchema, BranchSt
  * Callers that parse untrusted input must use `StepListSchema` (depth and count are
  * checked first) or `RuleInputSchema`, never `StepSchema` directly.
  */
-export const StepSchema: ZodType<Step, ZodTypeDef, unknown> = z.lazy(() => StepUnionSchema);
+export const StepSchema: ZodType<Step, unknown> = z.lazy(() => StepUnionSchema);
 
 // Drift guard: `Step` must stay mutually assignable with the schema's inferred type.
 // If either side changes alone, this line fails to compile.

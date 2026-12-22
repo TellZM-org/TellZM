@@ -13,6 +13,15 @@
 		reverse_proxy api:4000
 	}
 
+	# The web never switches protocols: live updates go to the API above. An upgrade that reached it could be sent on to
+	# other addresses (GHSA-c4j6-fc7j-m34r). CONNECT is how HTTP/2 and HTTP/3 open a WebSocket.
+	@upgrade {
+		expression `{http.request.method} == "CONNECT" || {http.request.header.Upgrade} != ""`
+	}
+	handle @upgrade {
+		respond 400
+	}
+
 	handle {
 		reverse_proxy web:3000
 	}

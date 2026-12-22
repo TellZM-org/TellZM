@@ -28,7 +28,7 @@ beforeEach(async () => {
   world = await seedTwoWorkspaces();
   app = Fastify();
   app.decorate("prisma", prisma);
-  app.decorate("redis", null);
+  app.decorate("redis", null as never);
   await app.register(socketPlugin, { localSessionSweepMs: 60_000_000 });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const address = app.server.address();

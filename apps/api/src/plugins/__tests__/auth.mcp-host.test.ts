@@ -37,6 +37,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Redis } from "ioredis";
 import cors from "@fastify/cors";
+import { corsOptions } from "../../lib/cors-options.js";
 import { prisma } from "../../__tests__/setup.js";
 import authPlugin, { isMcpHostRoute } from "../auth.plugin.js";
 import oauthRoute from "../../routes/oauth.route.js";
@@ -623,30 +624,7 @@ describe("a browser preflight on the assistant host is answered by CORS, not the
     const preflightApp = Fastify();
     preflightApp.decorate("prisma", prisma);
     preflightApp.decorate("redis", redis);
-    // Same options as src/index.ts's cors registration.
-    await preflightApp.register(cors, {
-      origin: (origin, cb) => {
-        // Allow no-origin requests (curl, server-to-server).
-        if (!origin) return cb(null, true);
-        const appUrl = process.env["APP_URL"];
-        const allowed = [
-          ...(appUrl ? [appUrl] : []),
-          "http://localhost:3000",
-          // MCP web clients
-          "https://claude.ai",
-          "https://www.claude.ai",
-          "https://chat.openai.com",
-          "https://chatgpt.com",
-        ];
-        if (allowed.includes(origin)) return cb(null, true);
-        return cb(new Error("Not allowed by CORS"), false);
-      },
-      credentials: true,
-      // X-Auth-Policy-Warning (policy-enforcement.plugin.ts, warn mode) must
-      // be readable by the web app's JS across the tellzm.com ->
-      // api.tellzm.com cross-origin boundary.
-      exposedHeaders: ["X-Auth-Policy-Warning"],
-    });
+    await preflightApp.register(cors, corsOptions);
     await preflightApp.register(authPlugin);
     await preflightApp.register(oauthRoute);
     await preflightApp.register(mcpWhoamiRoute);

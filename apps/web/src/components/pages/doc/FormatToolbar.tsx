@@ -506,7 +506,7 @@ type Snapshot = { element: HTMLElement; top: number };
  * page's top) is reserved as the toolbar's height until the page is scrolled
  * that far. Scroll anchoring is never turned off.
  */
-function useKeepTextInPlace(ref: RefObject<HTMLDivElement>, editor: Editor): { snapshot: () => void } {
+function useKeepTextInPlace(ref: RefObject<HTMLDivElement | null>, editor: Editor): { snapshot: () => void } {
   const pending = useRef<Snapshot | null>(null);
   const reserved = useRef(false);
   const rows = useRef<number | null>(null);

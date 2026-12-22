@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Database, Plus, Loader2, CheckSquare, FolderKanban, RefreshCw, Share2 } from "lucide-react";
@@ -8,11 +8,8 @@ import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { useBaseTables, useCreateBaseTable } from "../../../../src/hooks/useBaseTables";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
-export default function DataHomePage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function DataHomePage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

@@ -42,7 +42,7 @@ export function useAppInstances(appId: string, status: AppInstanceStatus | "all"
   }, [isExpected]);
 
   const count = query.data?.items.length;
-  const countBefore = useRef<number>();
+  const countBefore = useRef<number>(undefined);
   useEffect(() => {
     if (count === undefined) return;
     countBefore.current ??= count;

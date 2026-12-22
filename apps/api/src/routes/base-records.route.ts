@@ -11,11 +11,11 @@ import type { FieldValue, FilterTree, SortSpec, SystemTableKey } from "@axon/sha
 import { requireRecordAccess } from "../lib/require-record-access.js";
 
 const CreateRecordSchema = z.object({
-  values: z.record(z.unknown()),
+  values: z.record(z.string(), z.unknown()),
 });
 
 const PatchRecordSchema = z.object({
-  values: z.record(z.unknown()),
+  values: z.record(z.string(), z.unknown()),
 });
 
 const BulkSchema = z.object({
@@ -25,11 +25,11 @@ const BulkSchema = z.object({
   operations: z
     .array(
       z.discriminatedUnion("op", [
-        z.object({ op: z.literal("create"), values: z.record(z.unknown()) }),
+        z.object({ op: z.literal("create"), values: z.record(z.string(), z.unknown()) }),
         z.object({
           op: z.literal("update"),
           id: z.string().min(1),
-          values: z.record(z.unknown()),
+          values: z.record(z.string(), z.unknown()),
         }),
         z.object({ op: z.literal("delete"), id: z.string().min(1) }),
       ]),

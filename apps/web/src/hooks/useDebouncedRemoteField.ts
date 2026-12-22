@@ -22,7 +22,7 @@ export function useDebouncedRemoteField({
   const [saveError, setSaveError] = useState<string | null>(null);
   const focused = useRef(false);
   const unsaved = useRef<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const persist = useRef(onPersist);
   persist.current = onPersist;
   const remote = useRef(remoteValue);

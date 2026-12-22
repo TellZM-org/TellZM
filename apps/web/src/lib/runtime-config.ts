@@ -8,7 +8,7 @@ declare global {
   }
 }
 
-const SOURCE = "https://github.com/TellZM-org/tellzm";
+const SOURCE = "https://github.com/TellZM-org/TellZM";
 
 /** Read on the server, at each request. Nothing secret may be added: it is sent to everybody. */
 export function readRuntimeConfig(): RuntimeConfig {

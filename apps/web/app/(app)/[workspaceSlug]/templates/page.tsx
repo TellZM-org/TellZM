@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, FileText, LayoutTemplate, Search, X } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
@@ -18,11 +18,8 @@ type TemplateItem = {
   icon: string | null;
 };
 
-export default function PageTemplatesPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PageTemplatesPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: templates = [], isLoading } = usePageTemplates(workspace?.id) as {

@@ -22,7 +22,6 @@ const ALLOWED: Record<string, { hosts: string[]; reason: string }> = {
     reason: PLACEHOLDER,
   },
   "app/(app)/profile/page.tsx": { hosts: ["example.com"], reason: PLACEHOLDER },
-  "app/docs/_components/DocsTopBar.tsx": { hosts: ["www.npmjs.com"], reason: LINK },
   "src/components/base/CaptchaWidget.tsx": {
     hosts: ["challenges.cloudflare.com", "js.hcaptcha.com", "www.google.com"],
     reason: CAPTCHA,

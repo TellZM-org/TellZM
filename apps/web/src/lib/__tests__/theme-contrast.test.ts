@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PRIORITY_FILL_TEXT } from "../priority-colors";
 
 type ThemeTokens = Record<string, string>;
 
@@ -84,6 +85,12 @@ function pairsForTheme(theme: "dark" | "light", tokens: ThemeTokens): Pair[] {
     ];
   });
 
+  const priorityBars: Pair[] = Object.entries(PRIORITY_FILL_TEXT).map(([priority, textClass]) => ({
+    name: `timeline bar, priority ${priority}`,
+    fg: textClass === "text-black" ? "#000000" : bg,
+    bg: tokens[`--color-priority-${priority.toLowerCase()}`]!,
+  }));
+
   return [
     { name: "white on accent fill (buttons)", fg: white, bg: accentFill },
     { name: "white on accent hover fill", fg: white, bg: accentHoverFill },
@@ -96,11 +103,16 @@ function pairsForTheme(theme: "dark" | "light", tokens: ThemeTokens): Pair[] {
     { name: "text on surface", fg: text, bg: surface },
     { name: "text on surface-2", fg: text, bg: surface2 },
     { name: "Active badge", fg: success, bg: tintSurface(tokens, "--color-success", 0.1) },
+    { name: "page background as text on solid success (On Track badge)", fg: bg, bg: success },
+    { name: "page background as text on solid warning (Stale badge)", fg: bg, bg: warning },
     { name: "Admin badge", fg: accent, bg: tintSurface(tokens, "--color-accent", 0.15) },
     { name: "Archive row action", fg: muted, bg: surface },
     { name: "accent on surface (selected menu)", fg: accent, bg: surface },
     { name: "This device label", fg: accent, bg: surface },
     { name: "danger on danger/10 (dialog button)", fg: danger, bg: tintSurface(tokens, "--color-danger", 0.1) },
+    { name: "solid success button, hovered", fg: bg, bg: tintSurface(tokens, "--color-success", 0.9) },
+    { name: "solid warning button, hovered", fg: bg, bg: tintSurface(tokens, "--color-warning", 0.9) },
+    ...priorityBars,
     ...semantic,
   ];
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, use } from "react";
 import { PageSidebar } from "../../../../src/components/pages/PageSidebar";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 
@@ -28,13 +28,18 @@ function PagesLayoutInner({
   );
 }
 
-export default function PagesLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: { workspaceSlug: string };
-}) {
+export default function PagesLayout(
+  props: {
+    children: React.ReactNode;
+    params: Promise<{ workspaceSlug: string }>;
+  }
+) {
+  const params = use(props.params);
+
+  const {
+    children
+  } = props;
+
   return (
     <Suspense>
       <PagesLayoutInner params={params}>{children}</PagesLayoutInner>

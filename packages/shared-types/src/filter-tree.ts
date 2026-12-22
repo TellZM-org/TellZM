@@ -40,7 +40,7 @@ const ComparisonOpSchema = z.enum([
 const TriggerFilterConditionSchema = z.object({
   field: z.string().min(1).max(200),
   op: ComparisonOpSchema,
-  value: z.unknown(),
+  value: z.unknown().optional(),
 });
 
 // Recursive shape — Zod's type inference can't follow z.lazy cleanly so we

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, use } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bell, Loader2, Send, AlertTriangle, CheckCircle2, MessageSquare, ChevronDown, ChevronRight, Plus, Trash2, Save, RotateCcw } from "lucide-react";
 import { CHANNEL_MESSAGE_HINTS, type ChannelKey } from "@axon/shared-types";
@@ -46,11 +46,8 @@ const CATEGORY_LABEL: Record<Rule["category"], string> = {
   system: "System",
 };
 
-export default function WorkspaceNotificationsSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function WorkspaceNotificationsSettingsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const qc = useQueryClient();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const workspaceId = workspace?.id;

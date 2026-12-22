@@ -52,7 +52,7 @@ export const CreatePageSchema = z.object({
   icon: z.string().max(40).nullable().optional(),
   coverImageUrl: storedFileAddressSchema.nullable().optional(),
   status: z.enum(["draft", "published", "archived"]).optional(),
-  properties: z.record(z.unknown()).optional(),
+  properties: z.record(z.string(), z.unknown()).optional(),
   sortOrder: z.number().optional(),
 });
 export type CreatePageInput = z.infer<typeof CreatePageSchema>;
@@ -65,7 +65,7 @@ export const UpdatePageSchema = z.object({
   projectId: z.string().nullable().optional(),
   spaceId: z.string().nullable().optional(),
   status: z.enum(["draft", "published", "archived"]).optional(),
-  properties: z.record(z.unknown()).optional(),
+  properties: z.record(z.string(), z.unknown()).optional(),
   sortOrder: z.number().optional(),
   // Optional Company assignment (filter tag, not access gate) — see spec §6
   assignedToCompanyId: z.string().nullable().optional(),
@@ -75,7 +75,7 @@ export type UpdatePageInput = z.infer<typeof UpdatePageSchema>;
 export const CreateBlockSchema = z.object({
   type: z.enum(BLOCK_TYPES),
   content: z.unknown().optional(),
-  props: z.record(z.unknown()).optional(),
+  props: z.record(z.string(), z.unknown()).optional(),
   parentBlockId: z.string().nullable().optional(),
   position: z.number(),
   direction: z.enum(["auto", "ltr", "rtl"]).optional(),
@@ -85,7 +85,7 @@ export type CreateBlockInput = z.infer<typeof CreateBlockSchema>;
 export const UpdateBlockSchema = z.object({
   type: z.enum(BLOCK_TYPES).optional(),
   content: z.unknown().optional(),
-  props: z.record(z.unknown()).optional(),
+  props: z.record(z.string(), z.unknown()).optional(),
   parentBlockId: z.string().nullable().optional(),
   position: z.number().optional(),
   direction: z.enum(["auto", "ltr", "rtl"]).optional(),
@@ -117,8 +117,8 @@ export const SaveDocumentSchema = z
           .object({
             id: z.string().min(1),
             type: z.string(),
-            content: z.unknown(),
-            props: z.record(z.unknown()),
+            content: z.unknown().optional(),
+            props: z.record(z.string(), z.unknown()),
             direction: z.enum(["auto", "ltr", "rtl"]).optional(),
           })
           .strict(),
@@ -162,7 +162,7 @@ export type BatchBlocksInput = z.infer<typeof BatchBlocksSchema>;
 
 export const CreatePageCommentSchema = z.object({
   blockId: z.string().nullable().optional(),
-  content: z.unknown(),
+  content: z.unknown().optional(),
   parentCommentId: z.string().nullable().optional(),
 });
 export type CreatePageCommentInput = z.infer<typeof CreatePageCommentSchema>;

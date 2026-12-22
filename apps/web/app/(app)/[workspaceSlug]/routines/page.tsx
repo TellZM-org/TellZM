@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import { useRouter } from "next/navigation";
 import { useWorkspaces, useMe } from "../../../../src/hooks/useWorkspace";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
@@ -32,11 +32,8 @@ const FREQUENCY_LABELS: Record<string, string> = {
   YEARLY: "Yearly",
 };
 
-export default function RoutinesPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

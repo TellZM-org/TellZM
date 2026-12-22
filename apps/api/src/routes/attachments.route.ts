@@ -17,14 +17,14 @@ function isServiceError(r: unknown): r is { error: string; message: string } {
 function publicBaseUrlOf(request: {
   headers: Record<string, unknown>;
   protocol: string;
-  hostname: string;
+  host: string;
 }): string {
   const configured = process.env["FILE_PUBLIC_BASE_URL"];
   if (configured) return configured.replace(/\/$/, "");
   const forwarded = request.headers["x-forwarded-proto"];
   const proto =
     (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : "") || request.protocol;
-  const host = (request.headers["host"] as string | undefined) ?? request.hostname;
+  const host = (request.headers["host"] as string | undefined) ?? request.host;
   return `${proto}://${host}`;
 }
 

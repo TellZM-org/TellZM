@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useState, use } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
@@ -82,7 +82,8 @@ function WorkflowRunsView({ params }: { params: RunsParams }) {
   );
 }
 
-export default function WorkflowRunsPage({ params }: { params: RunsParams }) {
+export default function WorkflowRunsPage(props: { params: Promise<RunsParams> }) {
+  const params = use(props.params);
   // `useSearchParams` needs a Suspense boundary so the page can render before the URL is read.
   return (
     <Suspense fallback={null}>

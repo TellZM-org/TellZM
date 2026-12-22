@@ -1,7 +1,7 @@
 "use client";
 
 import { notFound } from "next/navigation";
-import { useState } from "react";
+import { useState, use } from "react";
 import { RefreshCw, Pause, Play, Trash2, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
@@ -57,11 +57,8 @@ function formatDate(iso: string): string {
   });
 }
 
-export default function RecurringSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function RecurringSettingsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   if (isFeatureHidden("recurring_tasks")) notFound();
   const queryClient = useQueryClient();
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();

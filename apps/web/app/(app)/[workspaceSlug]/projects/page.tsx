@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, use } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Folder, Loader2, Workflow } from "lucide-react";
@@ -23,11 +23,8 @@ type Project = {
   _count?: { tasks: number; sections: number };
 };
 
-export default function ProjectsIndexPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function ProjectsIndexPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspaces = [] } = useWorkspaces();
   const workspace = workspaces?.find((w: { slug: string }) => w.slug === params.workspaceSlug);

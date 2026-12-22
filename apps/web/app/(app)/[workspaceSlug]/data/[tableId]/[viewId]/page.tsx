@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Loader2, Settings } from "lucide-react";
@@ -44,11 +44,8 @@ import { EntitySettingsDialog } from "../../../../../../src/components/ui/Entity
 import { AssignedToCard } from "../../../../../../src/components/assignments/AssignedToCard";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
-export default function TableViewPage({
-  params,
-}: {
-  params: { workspaceSlug: string; tableId: string; viewId: string };
-}) {
+export default function TableViewPage(props: { params: Promise<{ workspaceSlug: string; tableId: string; viewId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

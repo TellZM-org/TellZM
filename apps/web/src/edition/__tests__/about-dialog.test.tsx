@@ -33,13 +33,13 @@ describe("version and source code", () => {
   it("a build without a version says so and links to the project", () => {
     render(<AboutDialog open onOpenChange={() => undefined} />);
     expect(screen.getByText("development version")).toBeTruthy();
-    expect(href(/source code of this version/)).toBe("https://github.com/TellZM-org/tellzm");
+    expect(href(/source code of this version/)).toBe("https://github.com/TellZM-org/TellZM");
   });
 
   it("signed-out pages offer the source where the licence asks for it", () => {
     edition.product = community;
     render(<SourceCodeLink />);
-    expect(href(/Source code/)).toBe("https://github.com/TellZM-org/tellzm");
+    expect(href(/Source code/)).toBe("https://github.com/TellZM-org/TellZM");
     cleanup();
     edition.product = { ...community, offersSource: false };
     expect(render(<SourceCodeLink />).container.innerHTML).toBe("");

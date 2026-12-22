@@ -79,7 +79,7 @@ export type AddDependencyInput = z.output<typeof AddDependencySchema>;
 
 export const CompleteRoutineTaskSchema = z.object({
   completed: z.boolean(),
-  completionData: z.record(z.unknown()).optional(),
+  completionData: z.record(z.string(), z.unknown()).optional(),
   completionStatus: z.string().optional(), // "approved", "rejected", "confirmed", "passed", "failed", "reviewed"
 });
 
@@ -112,7 +112,7 @@ export const CreateRoutineTaskSchema = z.object({
   assigneeId: z.string().optional(),
   sortOrder: z.number().optional(),
   taskType: RoutineTaskTypeEnum.optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   isActive: z.boolean().optional(),
   requiredWhen: RequiredWhenSchema.nullable().optional(),
 });
@@ -125,7 +125,7 @@ export const UpdateRoutineTaskSchema = z.object({
   assigneeId: z.string().nullable().optional(),
   sortOrder: z.number().optional(),
   taskType: RoutineTaskTypeEnum.optional(),
-  config: z.record(z.unknown()).optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
   isActive: z.boolean().optional(),
   requiredWhen: RequiredWhenSchema.nullable().optional(),
 });

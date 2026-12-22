@@ -173,7 +173,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     description: z.string().max(5000).optional(),
     icon: z.string().max(100).optional(),
     fields: z.array(z.object({ key: z.string().min(1), type: z.string().min(1), label: z.string() }).passthrough()).default([]),
-    settings: z.record(z.unknown()).optional(),
+    settings: z.record(z.string(), z.unknown()).optional(),
     defaultLanguage: z.string().max(10).optional(),
   });
   fastify.post<{ Params: { workspaceId: string }; Body: unknown }>(

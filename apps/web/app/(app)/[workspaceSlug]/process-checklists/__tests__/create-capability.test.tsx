@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ProcessChecklistsPage from "../page";
+import { routeParams } from "../../../../../src/__tests__/route-params";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -36,7 +37,7 @@ afterEach(() => {
 function show() {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ProcessChecklistsPage params={{ workspaceSlug: "main" }} />
+      <ProcessChecklistsPage params={routeParams({ workspaceSlug: "main" })} />
     </QueryClientProvider>,
   );
 }
@@ -45,7 +46,7 @@ describe("process checklists create", () => {
   it("hides New checklist when the member cannot edit processes", () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <ProcessChecklistsPage params={{ workspaceSlug: "main" }} />
+        <ProcessChecklistsPage params={routeParams({ workspaceSlug: "main" })} />
       </QueryClientProvider>,
     );
     expect(screen.queryByRole("button", { name: /New checklist/i })).toBeNull();

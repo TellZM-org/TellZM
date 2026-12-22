@@ -12,7 +12,7 @@ import { DrawioEditor } from "../DrawioEditor";
 import { ApiError } from "../../../lib/api-client";
 import type { Whiteboard } from "@axon/shared-types";
 
-const DRAWIO_ORIGIN = "https://drawio.tellzm.com";
+const DRAWIO_ORIGIN = "https://draw.example.test";
 
 vi.mock("../../../hooks/useDrawioOrigin", () => ({
   useDrawioOrigin: () => DRAWIO_ORIGIN,

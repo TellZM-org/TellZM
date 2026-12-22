@@ -1320,7 +1320,7 @@ function ApprovalField({ fieldKey, config, values, onChange }: {
       <div className="flex gap-2">
         {actions.includes("approve") && (
           <button type="button" onClick={() => onChange(fieldKey, { ...approval, action: "approve" })}
-            className={`flex-1 px-3 py-2 text-xs rounded-lg ${approval.action === "approve" ? "bg-success text-white" : "bg-success/10 text-success hover:bg-success/20"}`}>
+            className={`flex-1 px-3 py-2 text-xs rounded-lg ${approval.action === "approve" ? "bg-success text-bg" : "bg-success/10 text-success hover:bg-success/20"}`}>
             Approve
           </button>
         )}
@@ -1332,7 +1332,7 @@ function ApprovalField({ fieldKey, config, values, onChange }: {
         )}
         {actions.includes("request_changes") && (
           <button type="button" onClick={() => onChange(fieldKey, { ...approval, action: "request_changes" })}
-            className={`flex-1 px-3 py-2 text-xs rounded-lg ${approval.action === "request_changes" ? "bg-warning text-white" : "bg-warning/10 text-warning hover:bg-warning/20"}`}>
+            className={`flex-1 px-3 py-2 text-xs rounded-lg ${approval.action === "request_changes" ? "bg-warning text-bg" : "bg-warning/10 text-warning hover:bg-warning/20"}`}>
             Request Changes
           </button>
         )}

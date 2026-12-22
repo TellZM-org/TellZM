@@ -4,6 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import MembersPage from "../page";
+import { routeParams } from "../../../../../../src/__tests__/route-params";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ workspaceSlug: "main" }),
@@ -39,7 +40,7 @@ afterEach(cleanup);
 
 describe("Members invite row", () => {
   it('names the role picker "Role for the invitation"', () => {
-    wrap(<MembersPage params={{ workspaceSlug: "main" }} />);
+    wrap(<MembersPage params={routeParams({ workspaceSlug: "main" })} />);
     expect(screen.getByRole("combobox", { name: "Role for the invitation" })).toBeTruthy();
   });
 });

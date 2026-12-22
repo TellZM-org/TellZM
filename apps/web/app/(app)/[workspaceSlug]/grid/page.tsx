@@ -1,15 +1,13 @@
 "use client";
 
+import { use } from "react";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { WorkspaceTabBar } from "../../../../src/components/layout/WorkspaceTabBar";
 import { DashboardGridView } from "../../../../src/components/dashboard/DashboardGridView";
 
-export default function GridPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function GridPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
 

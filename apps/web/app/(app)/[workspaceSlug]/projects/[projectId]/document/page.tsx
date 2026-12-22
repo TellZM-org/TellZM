@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowLeft, FileText, Settings, Loader2 } from "lucide-react";
@@ -16,11 +17,8 @@ type Project = {
   workspaceId: string;
 };
 
-export default function ProjectDocumentPage({
-  params,
-}: {
-  params: { workspaceSlug: string; projectId: string };
-}) {
+export default function ProjectDocumentPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: project } = useQuery({
     queryKey: ["project", params.projectId],

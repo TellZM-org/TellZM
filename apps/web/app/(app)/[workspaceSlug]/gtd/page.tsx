@@ -3,11 +3,7 @@
 import { ListChecks } from "lucide-react";
 import { GtdSpreadsheet } from "../../../../src/components/gtd/GtdSpreadsheet";
 
-export default function GtdPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function GtdPage() {
   return (
     <div className="flex flex-col h-full">
       {/* Header */}

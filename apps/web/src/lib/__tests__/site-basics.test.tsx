@@ -12,6 +12,11 @@ vi.mock("@edition/auth-provider", () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+vi.mock("@edition/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@edition/auth")>()),
+  useAuth: () => ({ isLoaded: true, isSignedIn: false, userId: null, getToken: async () => null }),
+}));
+
 import { getSiteOrigin } from "../site-url";
 import { parseRoute, RESERVED_ROOT_SEGMENTS } from "../route-segments";
 import { PUBLIC_ROUTE_PATTERNS } from "../public-routes";
@@ -229,6 +234,19 @@ describe("middleware public routes and reserved segments (T183 & T185)", () => {
       workspaceSlug: "",
       rest: [],
     });
+  });
+
+  it("asks nobody to sign in for the whiteboard's fonts and their licences, and still guards everything beside them", () => {
+    const source = readFileSync(MIDDLEWARE_PATH, "utf8");
+    const pattern = JSON.parse(/^\s*("\/\(\(\?!_next.*")/m.exec(source)![1]!) as string;
+    const guarded = (path: string) => new RegExp(`^${pattern}$`).test(path);
+    for (const path of ["/vendor/excalidraw/fonts/Virgil/LICENSE.txt", "/vendor/excalidraw/fonts/Virgil/Virgil-Regular.woff2"]) {
+      expect(guarded(path), path).toBe(false);
+    }
+    // A workspace can be called "vendor", and other text files stay behind the sign-in.
+    for (const path of ["/vendor", "/vendor/projects", "/vendor/excalidraw-notes", "/acme/notes.txt", "/acme/vendor/excalidraw/x"]) {
+      expect(guarded(path), path).toBe(true);
+    }
   });
 
   it.skipIf(!HAS_CLOUD_TREE)("includes robots, sitemap, icon, opengraph-image, security and security.txt in middleware public routes (core + @edition/site)", () => {

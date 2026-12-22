@@ -1,17 +1,14 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
 import { useBaseViews } from "../../../../../src/hooks/useBaseViews";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
-export default function TablePage({
-  params,
-}: {
-  params: { workspaceSlug: string; tableId: string };
-}) {
+export default function TablePage(props: { params: Promise<{ workspaceSlug: string; tableId: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const { data: workspaces } = useWorkspaces();

@@ -1,15 +1,13 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { CheckSquare, ArrowLeft } from "lucide-react";
 import { GtdTableView } from "../../../../../src/components/gtd/GtdTableView";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
-export default function GtdPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function GtdPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   return (
     <div className="p-8 max-w-6xl">

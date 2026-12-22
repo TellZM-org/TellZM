@@ -18,13 +18,13 @@ const TiptapNodeSchema: z.ZodType<unknown> = z.lazy(() =>
   z
     .object({
       type: z.string().min(1),
-      attrs: z.record(z.unknown()).optional(),
+      attrs: z.record(z.string(), z.unknown()).optional(),
       content: z.array(TiptapNodeSchema).optional(),
       marks: z
         .array(
           z.object({
             type: z.string().min(1),
-            attrs: z.record(z.unknown()).optional(),
+            attrs: z.record(z.string(), z.unknown()).optional(),
           }),
         )
         .optional(),

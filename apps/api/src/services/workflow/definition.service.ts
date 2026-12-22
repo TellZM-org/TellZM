@@ -216,7 +216,7 @@ function shapeProblem(raw: unknown, error: ZodError): DefinitionProblem {
   let cursor: unknown = ruleRaw;
   let stepId: string | undefined;
   let kind: unknown;
-  let rest: Array<string | number> = path.slice(2);
+  let rest: PropertyKey[] = path.slice(2);
   for (;;) {
     const [key, index] = rest;
     if (typeof key !== "string" || typeof index !== "number") break;

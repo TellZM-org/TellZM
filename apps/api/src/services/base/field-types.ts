@@ -26,7 +26,7 @@ export const FieldTypeConfigSchema: z.ZodType<FieldTypeConfig> = z.discriminated
     sourceTableId: z.string().optional(),
     sourceLabelFieldId: z.string().optional(),
     optionsMode: z.enum(["inline", "linked"]).optional(),
-    cachedLabels: z.record(z.string()).optional(),
+    cachedLabels: z.record(z.string(), z.string()).optional(),
   }),
   z.object({
     type: z.literal("multi_select"),
@@ -34,7 +34,7 @@ export const FieldTypeConfigSchema: z.ZodType<FieldTypeConfig> = z.discriminated
     sourceTableId: z.string().optional(),
     sourceLabelFieldId: z.string().optional(),
     optionsMode: z.enum(["inline", "linked"]).optional(),
-    cachedLabels: z.record(z.string()).optional(),
+    cachedLabels: z.record(z.string(), z.string()).optional(),
   }),
   z.object({ type: z.literal("user") }),
   z.object({

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Settings, Trash2, Loader2, ArrowRightLeft, Copy, LogOut } from "lucide-react";
@@ -14,11 +14,8 @@ import { useMyCompanies } from "../../../../../src/hooks/useCompanies";
 import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
 import { DuplicateWorkspaceDialog } from "../../../../../src/components/workspace/DuplicateWorkspaceDialog";
 
-export default function GeneralSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function GeneralSettingsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const router = useRouter();
   const qc = useQueryClient();
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();

@@ -25,12 +25,13 @@ vi.mock("../../../../../../src/components/pages/doc/LazyPageDocEditor", () => ({
 }));
 
 import PageDetailPage from "../page";
+import { routeParams } from "../../../../../../src/__tests__/route-params";
 
 const PAGE = pageDTO([]);
 
 function show(next: Partial<PageQuery>) {
   query.current = { data: undefined, isLoading: false, error: null, isFetchedAfterMount: true, ...next };
-  return render(<PageDetailPage params={{ workspaceSlug: "acme", pageId: "page-1" }} />);
+  return render(<PageDetailPage params={routeParams({ workspaceSlug: "acme", pageId: "page-1" })} />);
 }
 
 afterEach(cleanup);

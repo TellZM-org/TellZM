@@ -40,7 +40,7 @@ export type AdminWorkspaceDTO = {
 
 export const UpdateSystemSettingsSchema = z.object({
   key: z.string().min(1).max(100),
-  value: z.unknown(),
+  value: z.unknown().optional(),
 });
 
 export type UpdateSystemSettingsInput = z.infer<typeof UpdateSystemSettingsSchema>;

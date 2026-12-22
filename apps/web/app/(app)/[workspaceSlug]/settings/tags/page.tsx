@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import { Tag, Trash2, Plus, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
@@ -24,11 +24,8 @@ const DEFAULT_COLORS = [
   "#888884",
 ];
 
-export default function TagsSettingsPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function TagsSettingsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const queryClient = useQueryClient();
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);

@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Settings, Users, type LucideIcon } from "lucide-react";
@@ -24,13 +25,18 @@ function editionNav(specs: typeof companySettingsNavAfterMembers, isAdmin: boole
     }));
 }
 
-export default function CompanySettingsLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: { companySlug: string };
-}) {
+export default function CompanySettingsLayout(
+  props: {
+    children: React.ReactNode;
+    params: Promise<{ companySlug: string }>;
+  }
+) {
+  const params = use(props.params);
+
+  const {
+    children
+  } = props;
+
   const pathname = usePathname();
   const { data: company } = useCompanyBySlug(params.companySlug);
   const base = `/companies/${params.companySlug}/settings`;

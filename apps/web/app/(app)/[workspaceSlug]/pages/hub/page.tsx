@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import Link from "next/link";
 import { Loader2, Pin, Clock, FileText, Users, CheckSquare, Home } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
@@ -92,11 +93,8 @@ function HubSection({
   );
 }
 
-export default function PagesHubPage({
-  params,
-}: {
-  params: { workspaceSlug: string };
-}) {
+export default function PagesHubPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+  const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const wsId = workspace?.id;

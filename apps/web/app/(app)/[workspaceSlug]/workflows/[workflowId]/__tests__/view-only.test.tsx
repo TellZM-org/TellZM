@@ -36,6 +36,7 @@ vi.mock("../../../../../../src/components/workflows/canvas/WorkflowCanvas", () =
 }));
 
 import WorkflowDetailPage from "../page";
+import { routeParams } from "../../../../../../src/__tests__/route-params";
 
 const RULE: EditableRuleView = {
   id: "r1",
@@ -74,7 +75,7 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <WorkflowDetailPage params={{ workspaceSlug: "acme", workflowId: "wf-1" }} />
+        <WorkflowDetailPage params={routeParams({ workspaceSlug: "acme", workflowId: "wf-1" })} />
       </ToastProvider>
     </QueryClientProvider>,
   );
