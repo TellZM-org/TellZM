@@ -20,6 +20,7 @@ import type {
 import { api } from "../lib/api-client";
 import { apiPath, pathSegment } from "../lib/api-path";
 import { getSocket } from "../lib/socket";
+import { usePagedList } from "./useWorkspaceLists";
 
 // ─── Query Keys ─────────────────────────────────────────────
 
@@ -113,6 +114,44 @@ export function useMovePage(pageId: string) {
       void qc.invalidateQueries({ queryKey: pageKeys.all });
     },
   });
+}
+
+/** `useMovePage` for lists, where the page is chosen later. What is left out of `to` stays as it is. */
+export function usePlacePage() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pageId, to }: { pageId: string; to: MovePageInput }) => api.post<PageDTO>(apiPath`/pages/${pageId}/move`, to),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: pageKeys.all });
+    },
+  });
+}
+
+/** What a page can be linked to. */
+export type PagePlace = { kind: "project" | "space"; id: string };
+
+export type PageRow = Pick<PageDTO, "id" | "title" | "icon" | "parentPageId" | "projectId" | "spaceId" | "childPages">;
+
+function isPageRow(value: unknown): value is PageRow {
+  return typeof value === "object" && value !== null && "id" in value && typeof value.id === "string" && "title" in value && typeof value.title === "string";
+}
+
+/** The pages of a project or a space that this person can open, each with its sub-pages. */
+export function useLinkedPages(workspaceId: string | undefined, place: PagePlace) {
+  return usePagedList(
+    [...pageKeys.list(workspaceId ?? ""), "linked", place.kind, place.id],
+    workspaceId && place.id ? `${apiPath`/workspaces/${workspaceId}/pages`}?limit=200&includeChildren=1&${place.kind}Id=${encodeURIComponent(place.id)}` : undefined,
+    isPageRow,
+  );
+}
+
+/** Every page of the workspace that this person can open, with its place. */
+export function useAllPages(workspaceId: string | undefined) {
+  return usePagedList(
+    [...pageKeys.list(workspaceId ?? ""), "every"],
+    workspaceId ? `${apiPath`/workspaces/${workspaceId}/pages`}?limit=200` : undefined,
+    isPageRow,
+  );
 }
 
 export function useDuplicatePage(pageId: string) {

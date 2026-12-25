@@ -1,4 +1,5 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { z } from "zod";
 import { BLOCK_LOAD_ORDER } from "./block-order.js";
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
 import { assertCanCreate } from "../../edition/entitlements.js";
@@ -8,7 +9,7 @@ import { fireAndForget } from "../../lib/fire-and-forget.js";
 import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
 import { getPageAccess, getProjectAccess, pageWhere, projectWhere, type PageAccess } from "../project-access/index.js";
 import { checkPageAccess } from "./page-permission.service.js";
-import { belowPage, hideClosedPlaces, isOpenProject, mayChangePagesOf, openPlace } from "./page-place.js";
+import { belowPage, hideClosedPlaces, isOpenProject, mayChangePagesOf, openPlace, spacePlaceRefusal } from "./page-place.js";
 import { notifyPagesAccessChanged } from "./live/access-notify.js";
 import { createBlocksRaw, updateBlockRaw } from "./page-block.service.js";
 import { copiedRows } from "./document-rows.js";
@@ -88,6 +89,10 @@ export async function createPage(
 
   const place = await openPlace(prisma, { ...input, userId: input.ownerId });
   if ("error" in place) return place;
+  if (input.spaceId != null) {
+    const refusal = await spacePlaceRefusal(prisma, { workspaceId: input.workspaceId, userId: input.ownerId, spaceId: input.spaceId });
+    if (refusal) return refusal;
+  }
 
   // Calculate sortOrder if not provided
   let sortOrder = input.sortOrder ?? 0;
@@ -147,6 +152,38 @@ export async function getPage(
 
 // ─── List ───────────────────────────────────────────────────
 
+/**
+ * Where a part of the list ended. It carries the place itself and not only the id of the last page: that page may be
+ * moved, archived or closed to the person before the next part is asked, and its id must tell nothing.
+ */
+type ListPlace = Pick<PageRow, "sortOrder" | "createdAt" | "id">;
+const listPlaceSchema = z.tuple([z.number(), z.string().datetime(), z.string()]);
+
+function toCursor(last: ListPlace): string {
+  return Buffer.from(JSON.stringify([last.sortOrder, last.createdAt.toISOString(), last.id])).toString("base64url");
+}
+
+/** The pages after a cursor, in the order of `listPages`; null for a cursor that is none. */
+function afterCursor(cursor: string): Prisma.PageWhereInput | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  const place = listPlaceSchema.safeParse(raw);
+  if (!place.success) return null;
+  const [sortOrder, created, id] = place.data;
+  const createdAt = new Date(created);
+  return {
+    OR: [
+      { sortOrder: { gt: sortOrder } },
+      { sortOrder, createdAt: { lt: createdAt } },
+      { sortOrder, createdAt, id: { gt: id } },
+    ],
+  };
+}
+
 export async function listPages(
   prisma: PrismaClient,
   workspaceId: string,
@@ -174,23 +211,26 @@ export async function listPages(
   const access = await getPageAccess(prisma, userId, workspaceId);
   if (opts?.projectId && !isOpenProject(access, opts.projectId)) return { data: { items: [], nextCursor: null } };
 
+  const after = opts?.cursor ? afterCursor(opts.cursor) : {};
+  if (after === null) return { error: "VALIDATION", message: "This cursor is not valid. Start again without one." };
+
   const limit = Math.min(opts?.limit ?? 50, 200);
   const live: Prisma.PageWhereInput = { deletedAt: null, status: opts?.status ? opts.status : { not: "archived" } };
   const where: Prisma.PageWhereInput = {};
   if (opts?.projectId) where.projectId = opts.projectId;
   if (opts?.spaceId) where.spaceId = opts.spaceId;
-  if (opts?.cursor) where.id = { gt: opts.cursor };
 
   const pages = await prisma.page.findMany({
-    where: pageWhere(access, live, where, opts?.parentPageId === undefined ? {} : belowPage(access, opts.parentPageId)),
+    where: pageWhere(access, live, where, after, opts?.parentPageId === undefined ? {} : belowPage(access, opts.parentPageId)),
     include: PAGE_INCLUDE,
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
+    // The id settles equal places, so that the next part goes on exactly after the last page of this one.
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }, { id: "asc" }],
     take: limit + 1,
   });
 
   const hasMore = pages.length > limit;
   const items = hasMore ? pages.slice(0, limit) : pages;
-  const nextCursor = hasMore ? items[items.length - 1]!.id : null;
+  const nextCursor = hasMore ? toCursor(items[items.length - 1]!) : null;
 
   const roots = await hideClosedPlaces(prisma, access, items.map((p) => pageToDTO(p)));
   if (!opts?.includeChildren) return { data: { items: roots, nextCursor } };
@@ -311,6 +351,13 @@ export async function movePage(
   if (place.projectId !== page.projectId && !(await mayChangePagesOf(prisma, page.projectId, actorUserId))) {
     return { error: "FORBIDDEN", message: "Insufficient permissions" };
   }
+  if (input.parentPageId === undefined && page.parentPageId !== null && place.projectId !== page.projectId) {
+    return { error: "VALIDATION", message: "A sub-page is always in the project of the page above it. Change the project there, or move this page." };
+  }
+  if (input.spaceId != null && input.spaceId !== page.spaceId) {
+    const refusal = await spacePlaceRefusal(prisma, { workspaceId: page.workspaceId, userId: actorUserId, spaceId: input.spaceId });
+    if (refusal) return refusal;
+  }
 
   // Prevent circular parent references
   if (input.parentPageId) {
@@ -327,7 +374,7 @@ export async function movePage(
   }
 
   let sortOrder = input.sortOrder ?? page.sortOrder;
-  if (input.sortOrder === undefined) {
+  if (input.sortOrder === undefined && input.parentPageId !== undefined) {
     const last = await prisma.page.findFirst({
       where: { workspaceId: page.workspaceId, parentPageId: input.parentPageId, deletedAt: null },
       orderBy: { sortOrder: "desc" },
@@ -387,6 +434,8 @@ export async function duplicatePage(
   // The copy stands beside the original. Outside a closed project it would open the content to everybody.
   if (!(await mayChangePagesOf(prisma, page.projectId, userId))) return { error: "FORBIDDEN", message: "Insufficient permissions" };
   if (!(await mayChangeWorkspace(prisma, page.workspaceId, userId))) return GUEST_REFUSED;
+  // Somebody who may not add pages to the space gets the copy outside of it.
+  const inSpace = page.spaceId !== null && (await spacePlaceRefusal(prisma, { workspaceId: page.workspaceId, userId, spaceId: page.spaceId })) === null;
 
   const gate = await assertCanCreate(prisma, { workspaceId: page.workspaceId }, "page", {
     actorUserId: userId,
@@ -400,7 +449,7 @@ export async function duplicatePage(
         workspaceId: page.workspaceId,
         parentPageId: page.parentPageId,
         projectId: page.projectId,
-        spaceId: page.spaceId,
+        spaceId: inSpace ? page.spaceId : null,
         title: `${page.title} (copy)`,
         icon: page.icon,
         coverImageUrl: page.coverImageUrl,

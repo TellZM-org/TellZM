@@ -13,7 +13,7 @@
 import * as wikiService from "../../page/page-wiki.service.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg, numberArg } from "./types.js";
-import { assertPageOpens, assertWikiInWorkspace, assertWikiPageInWorkspace, assertWorkspaceMemberUser } from "./tenancy.js";
+import { assertNotGuest, assertPageOpens, assertWikiInWorkspace, assertWikiPageInWorkspace, assertWorkspaceMemberUser } from "./tenancy.js";
 
 function svcUnwrap<T>(result: { data: T } | { error: string; message: string }): T {
   if ("error" in result) throw new Error(result.message);
@@ -108,6 +108,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const name = stringArg(args, "name");
         const homePageId = stringArg(args, "homePageId");
         if (!name) throw new Error("name is required");
@@ -145,6 +146,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
         const patch: Parameters<typeof wikiService.updateWiki>[3] = {};
@@ -173,6 +175,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
         await assertWikiInWorkspace(ctx, wikiId);
@@ -205,6 +208,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiId = stringArg(args, "wikiId");
         const pageId = stringArg(args, "pageId");
         if (!wikiId) throw new Error("wikiId is required");
@@ -240,6 +244,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiId = stringArg(args, "wikiId");
         const pageId = stringArg(args, "pageId");
         if (!wikiId) throw new Error("wikiId is required");
@@ -267,6 +272,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiPageId = stringArg(args, "wikiPageId");
         if (!wikiPageId) throw new Error("wikiPageId is required");
         await assertWikiPageInWorkspace(ctx, wikiPageId);
@@ -293,6 +299,7 @@ export function getWikiTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        await assertNotGuest(ctx);
         const wikiPageId = stringArg(args, "wikiPageId");
         if (!wikiPageId) throw new Error("wikiPageId is required");
         await assertWikiPageInWorkspace(ctx, wikiPageId);

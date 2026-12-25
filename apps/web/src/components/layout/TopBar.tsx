@@ -25,6 +25,7 @@ const VIEW_TABS = [
   { label: "Table", slug: "table" },
   { label: "Timeline", slug: "timeline" },
   { label: "Calendar", slug: "calendar" },
+  { label: "Pages", slug: "pages" },
 ];
 
 /** The project in the address, with or without the company in front: where its views start, and the one that is open. */

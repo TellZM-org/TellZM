@@ -72,6 +72,7 @@ describe("a closed page", () => {
       expect(invented, key).toMatch(/not found/i);
       expect(await made({ [key]: closed }), key).toBe(invented);
     }
+    await prisma.pagePermission.create({ data: { pageId: w.a.pageId, subjectType: "user", subjectId: w.lena.id, level: "edit", grantedById: w.olaf.id } });
     expect(await call(w.lena, "embed_project_tasks", { pageId: w.a.pageId, projectId: w.b.projectId })).toBe("Project not found");
     expect(await call(w.lena, "add_wiki_page", { wikiId: w.wikiId, pageId: w.b.pageId })).toMatch(/not found/i);
     expect(await prisma.page.count({ where: { title: "New" } })).toBe(0);
@@ -95,4 +96,21 @@ it("a board on a closed page, and the versions of both, are not found", async ()
     expect(await call(w.lena, "list_entity_versions", { entityType, entityId })).toBe("not found");
     expect(await call(w.olaf, "list_entity_versions", { entityType, entityId })).toBeTypeOf("object");
   }
+});
+
+describe("update_page and the space of a page", () => {
+  const place = (id: string) => prisma.page.findUniqueOrThrow({ where: { id }, select: { spaceId: true, parentPageId: true, title: true } });
+
+  it("puts the page there for a contributor, and keeps the page above it", async () => {
+    expect(await call(w.olaf, "update_page", { pageId: w.a.subPageId, spaceId: w.spaceId, title: "Renamed" })).toMatchObject({ title: "Renamed", spaceId: w.spaceId });
+    expect(await place(w.a.subPageId)).toEqual({ spaceId: w.spaceId, parentPageId: w.a.pageId, title: "Renamed" });
+    await call(w.olaf, "update_page", { pageId: w.a.subPageId, spaceId: null });
+    expect((await place(w.a.subPageId)).spaceId).toBeNull();
+  });
+
+  it("changes nothing when the person may not", async () => {
+    const mine = await prisma.page.create({ data: { workspaceId: w.workspaceId, title: "Mine", ownerId: w.lena.id } });
+    expect(await call(w.lena, "update_page", { pageId: mine.id, spaceId: w.spaceId, title: "New" })).toMatch(/contributor/);
+    expect(await place(mine.id)).toEqual({ spaceId: null, parentPageId: null, title: "Mine" });
+  });
 });

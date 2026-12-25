@@ -20,6 +20,8 @@
 import { checkPageAccess } from "../../page/page-permission.service.js";
 import { tableOpens } from "../../base/table-access.js";
 import { openProject, openTask, type Purpose } from "../../project-access/index.js";
+import { mayChangeWorkspace } from "../../../lib/workspace-guard.js";
+import { McpServiceError } from "../errors.js";
 import type { ToolContext } from "./types.js";
 
 // ─── Projects, tasks and pages (spec 086) ────────────────────────────────────
@@ -63,6 +65,33 @@ export async function assertPageOpens(
       })
     : null;
   if (!page || !(await checkPageAccess(ctx.prisma, page.id, ctx.connection.userId, "view", options))) throw new Error(missing);
+}
+
+export type PageNeed = "view" | "comment" | "edit";
+
+/**
+ * The same for a tool that does something with the page, as the route of the app decides it: a page the person cannot
+ * read is "not found", one they can only read is refused. Without a level a tool that writes asks for "edit", so that a
+ * new one cannot forget it.
+ */
+export async function assertPageAllows(
+  ctx: ToolContext,
+  pageId: string | null | undefined,
+  missing = "Page not found",
+  need: PageNeed = purposeOf(ctx) === "read" ? "view" : "edit",
+): Promise<void> {
+  await assertPageOpens(ctx, pageId, missing, { allowDeleted: true });
+  if (need === "view" || !pageId) return;
+  if (!(await checkPageAccess(ctx.prisma, pageId, ctx.connection.userId, need, { allowDeleted: true }))) {
+    throw new McpServiceError("FORBIDDEN", need === "edit" ? "You can read this page but not change it" : "You can read this page but not comment on it");
+  }
+}
+
+/** For what guests may not do in the app either: wikis and page templates (`minRole: "MEMBER"` in the access manifest). */
+export async function assertNotGuest(ctx: ToolContext): Promise<void> {
+  if (!(await mayChangeWorkspace(ctx.prisma, ctx.connection.workspaceId, ctx.connection.userId))) {
+    throw new McpServiceError("FORBIDDEN", "Guests cannot do this");
+  }
 }
 
 /** Projects that are open to the person. */
@@ -460,6 +489,7 @@ export async function assertWhiteboardFolderInWorkspace(
 /** Pages of the connection's workspace (shared helper for the diagrams module). */
 export async function assertPageInWorkspace(ctx: ToolContext, pageId: string): Promise<void> {
   await assertPageOpens(ctx, pageId);
+  await assertPageAllows(ctx, pageId);
 }
 
 /** Tags of the connection's workspace. */

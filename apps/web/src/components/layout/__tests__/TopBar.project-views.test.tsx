@@ -61,6 +61,7 @@ it.each([
     ["Table", `${base}/table`],
     ["Timeline", `${base}/timeline`],
     ["Calendar", `${base}/calendar`],
+    ["Pages", `${base}/pages`],
   ]);
   expect(views.filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.textContent)).toEqual(["Board"]);
 });

@@ -16,6 +16,7 @@ import {
   AlertCircle,
   Workflow,
   FileText,
+  Files,
 } from "lucide-react";
 import { api } from "../../../../../src/lib/api-client";
 import { useProjectTasks } from "../../../../../src/hooks/useTasks";
@@ -54,6 +55,7 @@ const VIEWS = [
   { slug: "table", label: "Table", icon: TableIcon, description: "Spreadsheet-style editing" },
   { slug: "timeline", label: "Timeline", icon: GanttChart, description: "Gantt with dependencies" },
   { slug: "calendar", label: "Calendar", icon: CalendarIcon, description: "Monthly due-date view" },
+  { slug: "pages", label: "Pages", icon: Files, description: "Pages linked to this project" },
 ] as const;
 
 export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {

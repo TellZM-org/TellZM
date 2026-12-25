@@ -24,7 +24,7 @@ import * as galleryService from "../../page/page-gallery.service.js";
 import * as fingerprintService from "../../page/page-fingerprint.service.js";
 import { listBacklinks } from "../../page/page-backlink.service.js";
 import { actionProjectRefusal } from "../../page/page-place.js";
-import { assertPageOpens, assertProjectInWorkspace } from "./tenancy.js";
+import { assertNotGuest, assertPageAllows, assertPageOpens, assertProjectInWorkspace, type PageNeed } from "./tenancy.js";
 import type { ToolDefinition, ToolContext } from "./types.js";
 import { stringArg, numberArg, boolArg, stringArrayArg } from "./types.js";
 import { McpServiceError, throwMcpIfPlanError } from "../errors.js";
@@ -145,24 +145,29 @@ function readableContent(row: ReadableRow, format: ReadFormat): { content: unkno
 // mcp-server.ts maps an Error whose message contains "not found" to NOT_FOUND.
 
 // Within the workspace the person must be able to read the page: a page of a closed project is "not found" too
-// (spec 086). Archived pages pass, because tools list and restore them.
+// (spec 086). Archived pages pass, because tools list and restore them. A tool that writes needs the right to edit the
+// page; the few that need less say so.
 
-async function assertPageInWorkspace(ctx: ToolContext, pageId: string | undefined): Promise<void> {
-  await assertPageOpens(ctx, pageId, "Page not found", { allowDeleted: true });
+async function assertPageInWorkspace(ctx: ToolContext, pageId: string | undefined, need?: PageNeed): Promise<void> {
+  await assertPageAllows(ctx, pageId, "Page not found", need);
 }
 
-async function assertBlockInWorkspace(ctx: ToolContext, blockId: string | undefined): Promise<void> {
+/** The block must be of the page the call names: a version of that page is saved afterwards (mcp-versioned-tools). */
+async function assertBlockInWorkspace(ctx: ToolContext, blockId: string | undefined, pageId: string | undefined): Promise<void> {
   const found = blockId
     ? await ctx.prisma.pageBlock.findUnique({ where: { id: blockId }, select: { pageId: true } })
     : null;
-  await assertPageOpens(ctx, found?.pageId, "Block not found", { allowDeleted: true });
+  const blockPageId = pageId === undefined || pageId === found?.pageId ? found?.pageId : null;
+  await assertPageOpens(ctx, blockPageId, "Block not found"); // not on an archived page
+  await assertPageAllows(ctx, blockPageId, "Block not found");
 }
 
 async function assertCommentInWorkspace(ctx: ToolContext, commentId: string | undefined): Promise<void> {
   const found = commentId
-    ? await ctx.prisma.pageComment.findUnique({ where: { id: commentId }, select: { pageId: true } })
+    ? await ctx.prisma.pageComment.findFirst({ where: { id: commentId, deletedAt: null }, select: { pageId: true } })
     : null;
-  await assertPageOpens(ctx, found?.pageId, "Comment not found", { allowDeleted: true });
+  await assertPageOpens(ctx, found?.pageId, "Comment not found");
+  await assertPageAllows(ctx, found?.pageId, "Comment not found", "comment");
 }
 
 // A template is visible to this connection iff it belongs to the caller's
@@ -584,9 +589,12 @@ export function getPageTools(): ToolDefinition[] {
         if (icon !== undefined) patch.icon = icon;
         const status = stringArg(args, "status");
         if (status !== undefined) patch.status = status;
-        // spaceId: accept a string (attach) or explicit null (detach).
-        if ("spaceId" in args) patch.spaceId = (args["spaceId"] as string | null) ?? null;
         if (args["properties"]) patch.properties = args["properties"];
+        // spaceId: a string attaches, an explicit null detaches. First, so that a refusal changes nothing.
+        if ("spaceId" in args) {
+          const moved = svcUnwrap(await pageService.movePage(ctx.prisma, pageId, { spaceId: stringArg(args, "spaceId") ?? null }, ctx.connection.userId));
+          if (Object.keys(patch).length === 0) return moved;
+        }
         return svcUnwrap(await pageService.updatePage(ctx.prisma, pageId, patch, { actorId: ctx.connection.userId }));
       },
     },
@@ -703,7 +711,7 @@ export function getPageTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const blockId = stringArg(args, "blockId");
         if (!blockId) throw new Error("blockId is required");
-        await assertBlockInWorkspace(ctx, blockId);
+        await assertBlockInWorkspace(ctx, blockId, stringArg(args, "pageId"));
         const rawType = stringArg(args, "type");
         return svcUnwrap(await blockService.updateBlock(ctx.prisma, blockId, {
           type: rawType ? normalizeBlockType(rawType) : undefined,
@@ -732,7 +740,7 @@ export function getPageTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const blockId = stringArg(args, "blockId");
         if (!blockId) throw new Error("blockId is required");
-        await assertBlockInWorkspace(ctx, blockId);
+        await assertBlockInWorkspace(ctx, blockId, stringArg(args, "pageId"));
         return svcUnwrap(await blockService.deleteBlock(ctx.prisma, blockId, ctx.connection.userId));
       },
     },
@@ -960,7 +968,7 @@ export function getPageTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const pageId = stringArg(args, "pageId");
         if (!pageId) throw new Error("pageId is required");
-        await assertPageInWorkspace(ctx, pageId);
+        await assertPageInWorkspace(ctx, pageId, "view");
         const result = svcUnwrap(await pageService.duplicatePage(ctx.prisma, pageId, ctx.connection.userId));
         const title = stringArg(args, "title");
         if (title) {
@@ -1052,6 +1060,7 @@ export function getPageTools(): ToolDefinition[] {
             parentPageId: stringArg(args, "parentPageId"),
             projectId: stringArg(args, "projectId"),
             idempotencyKey: stringArg(args, "idempotency_key"),
+            workspaceId: ctx.connection.workspaceId,
           },
         ));
       },
@@ -1078,7 +1087,8 @@ export function getPageTools(): ToolDefinition[] {
         const sourcePageId = stringArg(args, "sourcePageId");
         const name = stringArg(args, "name");
         if (!sourcePageId || !name) throw new Error("sourcePageId and name are required");
-        await assertPageInWorkspace(ctx, sourcePageId);
+        await assertNotGuest(ctx);
+        await assertPageInWorkspace(ctx, sourcePageId, "view");
         return svcUnwrap(await templateService.createFromPage(
           ctx.prisma,
           sourcePageId,
@@ -1340,7 +1350,7 @@ export function getPageTools(): ToolDefinition[] {
         const pageId = stringArg(args, "pageId");
         const content = args["content"];
         if (!pageId || !content) throw new Error("pageId and content are required");
-        await assertPageInWorkspace(ctx, pageId);
+        await assertPageInWorkspace(ctx, pageId, "comment");
 
         const tiptapContent = typeof content === "string"
           ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: content }] }] }

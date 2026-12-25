@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, LayoutList, Pin, Activity, Users, Filter, Folder } from "lucide-react";
+import { ChevronLeft, ChevronRight, LayoutList, Pin, Activity, Users, Filter, Folder, FileText } from "lucide-react";
 import type { SpaceDTO, SpaceContentTypeDTO } from "@axon/shared-types";
 
 type Props = {
@@ -56,6 +56,9 @@ export function SpaceSidebar({ space, contentTypeFilter, categoryFilter, onConte
         </Link>
         <Link href={`${basePath}/projects`} className="flex items-center gap-2 px-2 py-1.5 text-xs text-text-muted hover:bg-surface-2 rounded no-underline">
           <Folder size={12} /> Projects
+        </Link>
+        <Link href={`${basePath}/pages`} className="flex items-center gap-2 px-2 py-1.5 text-xs text-text-muted hover:bg-surface-2 rounded no-underline">
+          <FileText size={12} /> Pages
         </Link>
       </div>
 

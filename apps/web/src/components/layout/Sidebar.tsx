@@ -59,10 +59,10 @@ function SidebarPageNode({ page, workspaceSlug, depth }: { page: SidebarPage; wo
 // don't see two stacked sidebars eating horizontal space — until the user
 // explicitly toggles, after which their preference is respected.
 const HAS_OWN_SIDEBAR_PATTERNS = [/\/pages(\/|$)/, /\/spaces\/[^/]+/];
-// Space settings is the exception: it deliberately does not render the space
+// Space settings is an exception: it deliberately does not render the space
 // sidebar, so collapsing the platform sidebar there would take away the main
-// navigation without anything replacing it.
-const NO_OWN_SIDEBAR_PATTERNS = [/\/spaces\/[^/]+\/settings(\/|$)/];
+// navigation without anything replacing it. So is the list of a project's pages.
+const NO_OWN_SIDEBAR_PATTERNS = [/\/spaces\/[^/]+\/settings(\/|$)/, /\/projects\/[^/]+\/pages(\/|$)/];
 function pathHasOwnSidebar(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
   if (NO_OWN_SIDEBAR_PATTERNS.some((re) => re.test(pathname))) return false;

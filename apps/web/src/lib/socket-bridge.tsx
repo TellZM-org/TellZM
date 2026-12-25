@@ -281,6 +281,17 @@ function SocketBridgeInner() {
     void queryClient.invalidateQueries({ queryKey: ["breadcrumb-page", pageId] });
   });
 
+  const readPageLists = () => void queryClient.invalidateQueries({ queryKey: ["pages", "list"] });
+  useSocketEvent("page:created", readPageLists);
+  useSocketEvent("page:deleted", readPageLists);
+  // Another place, project or space. An open page shows them, and a sub-page takes over the project.
+  const onPagePlace = () => {
+    readPageLists();
+    void queryClient.invalidateQueries({ queryKey: ["pages", "detail"] });
+  };
+  useSocketEvent("page:moved", onPagePlace);
+  useSocketEvent("page:left", onPagePlace);
+
   // Stale presence cleanup every 60s
   useEffect(() => {
     const interval = setInterval(() => {

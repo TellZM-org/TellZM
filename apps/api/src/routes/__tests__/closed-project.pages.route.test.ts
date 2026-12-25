@@ -168,3 +168,16 @@ it("the public address of a published page stays as it is", async () => {
   const answer = await ask(w.nils, ["GET", `/public/${w.workspace.slug}/zzclosed`]);
   expect([answer.status, answer.body.includes("ZZCLOSED page")]).toEqual([200, true]);
 });
+
+it("the pages of a space are asked with ?spaceId=, and a page is put there without naming the page above it", async () => {
+  const { spaceId } = await prisma.project.findUniqueOrThrow({ where: { id: w.a.projectId }, select: { spaceId: true } });
+  const list = async (person: { id: string }) => {
+    const { body } = await ask(person, ["GET", `/workspaces/${w.workspaceId}/pages?spaceId=${spaceId}`]);
+    return (JSON.parse(body) as { data: { items: { id: string }[] } }).data.items.map(({ id }) => id).sort();
+  };
+  expect(await list(w.olaf)).toEqual([]);
+  for (const pageId of [w.a.subPageId, w.b.subPageId]) expect((await ask(w.olaf, ["POST", `/pages/${pageId}/move`, { spaceId }])).status).toBe(200);
+  expect(await list(w.olaf)).toEqual([w.a.subPageId, w.b.subPageId].sort());
+  expect(await list(w.lena)).toEqual([w.a.subPageId]);
+  expect(await prisma.page.findUniqueOrThrow({ where: { id: w.a.subPageId }, select: { parentPageId: true } })).toEqual({ parentPageId: w.a.pageId });
+});

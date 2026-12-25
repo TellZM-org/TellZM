@@ -140,8 +140,9 @@ export type GrantPagePermissionInput = z.infer<
   typeof GrantPagePermissionSchema
 >;
 
+/** Left out means unchanged. A page above takes its project along; `projectId` counts only for a page without one. */
 export const MovePageSchema = z.object({
-  parentPageId: z.string().nullable(),
+  parentPageId: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
   spaceId: z.string().nullable().optional(),
   sortOrder: z.number().optional(),

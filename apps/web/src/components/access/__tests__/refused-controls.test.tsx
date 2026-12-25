@@ -88,10 +88,10 @@ describe.each([["GUEST", false], ["MEMBER", true]] as const)("for the type %s", 
 
   it.each(["project", "base_table"])("an embedded %s that the page lets people edit", async (sourceType) => {
     await show(<EditMode sourceType={sourceType} setting="editable" />);
+    // Read only is also what stands there before anything is known, so the answer about the person comes first.
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/workspaces/w1/members"));
+    await act(async () => { await Promise.all(api.get.mock.results.map((result) => result.value)); });
     await waitFor(() => expect(screen.getByText(/^mode/).textContent).toBe(may ? "mode editable" : "mode readonly"));
-    // The answer about the person is there, and it stays.
-    await act(async () => {});
-    expect(screen.getByText(/^mode/).textContent).toBe(may ? "mode editable" : "mode readonly");
   });
 });
 

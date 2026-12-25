@@ -35,7 +35,7 @@ import * as syncService from "../services/page/page-sync.service.js";
 import * as buttonService from "../services/page/page-button.service.js";
 import * as subscriptionService from "../services/page/page-subscription.service.js";
 import * as formService from "../services/page/page-form.service.js";
-import { emitAboutPage } from "../services/page/page-live.js";
+import { emitAboutPage, emitPageLeft, pageRoom } from "../services/page/page-live.js";
 import { socketIdFrom } from "../lib/socket-id.js";
 import { requirePageFormat } from "../lib/page-format-guard.js";
 import { publishPageUpdated } from "../services/workflow/page-events.js";
@@ -109,6 +109,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       const result = await pageService.listPages(fastify.prisma, request.params.workspaceId, request.user.id, {
         parentPageId: q["parentPageId"] === "null" ? null : q["parentPageId"],
         projectId: q["projectId"],
+        spaceId: q["spaceId"],
         status: q["status"],
         limit: q["limit"] ? Number(q["limit"]) : undefined,
         cursor: q["cursor"],
@@ -175,9 +176,11 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "edit");
     if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No edit access"));
     const data = validate(MovePageSchema, request.body);
+    const before = await pageRoom(fastify.prisma, request.params.pageId);
     const result = await pageService.movePage(fastify.prisma, request.params.pageId, data, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     await emitAboutPage(fastify.prisma, request.params.pageId, "page:moved");
+    await emitPageLeft(fastify.prisma, request.params.pageId, before);
     return reply.send(success(result.data));
   });
 

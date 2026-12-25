@@ -11,6 +11,7 @@ import { useIsGuest, useMe, useWorkspaceBySlug, useWorkspaceMembers } from "../.
 import { EntitySettingsDialog } from "../ui/EntitySettingsDialog";
 import { AssignedToCard } from "../assignments/AssignedToCard";
 import { useDebounce } from "../../hooks/useDebounce";
+import { PagePlaces } from "./PagePlaces";
 import { PageSubscribeButton } from "./PageSubscribeButton";
 import { PageExportMenu as ExportMenu } from "./PageExportMenu";
 import { useVersionsStore } from "../../stores/versions.store";
@@ -344,6 +345,8 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
           </div>
         </div>
 
+        <PagePlaces page={page} workspaceSlug={workspaceSlug} readOnly={readOnly === true} isGuest={isGuest} />
+
         {/* Move-to picker */}
         {showMovePanel && (
           <div className="mt-4 border border-border rounded-xl bg-surface p-4">
@@ -362,7 +365,7 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
             </div>
             <p className="text-xs text-text-muted mb-3">
               Pick a new parent page, or send this page to the top level. Self and descendants are
-              hidden to keep the tree consistent.
+              hidden to keep the tree consistent. Below another page, it goes into the project of that page.
             </p>
             <input
               type="text"

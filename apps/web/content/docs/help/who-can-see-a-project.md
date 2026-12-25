@@ -53,6 +53,13 @@ TellZM does not ask when somebody leaves the workspace. With the setting **Team*
 - **Workflows** work with the access of their owner. If the owner cannot open a project, the workflow skips it and says so in its history.
 - **AI assistants and connected apps** reach only what the person who connected them can open.
 
+## Pages of a project or a space
+
+A page can belong to one project and one space. You see its places under the title of the page, and you change them there if you may edit the page. The pages of a project are under **Pages** beside its other views; the pages of a space are under **Pages** in its menu. There you can also make a new page or link an existing one.
+
+- **A project** decides who sees the page: only people who can open the project, and those the page itself was shared with. If you take the page out again, everybody in the workspace can see it, guests too. Sub-pages go along.
+- **A space** does not change who sees the page. To add a page you need the role contributor or manager in the space.
+
 ## What the setting does not do
 
 - It does not hide single tasks or fields inside an open project.

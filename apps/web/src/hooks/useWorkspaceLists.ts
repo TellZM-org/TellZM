@@ -77,7 +77,7 @@ export async function collectPages<T>(
 }
 
 /** A list read page by page: `path` may already carry a query string (`?limit=…`). */
-function usePagedList<T>(key: readonly unknown[], path: string | undefined, keep: (row: unknown) => row is T) {
+export function usePagedList<T>(key: readonly unknown[], path: string | undefined, keep: (row: unknown) => row is T) {
   return useQuery({
     queryKey: key,
     queryFn: () =>

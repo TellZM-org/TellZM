@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { openProject, pageWhere, type AccessRefusal, type PageAccess } from "../project-access/index.js";
+import { spaceRoleRefusal } from "../space/space-permissions.service.js";
 import { checkPageAccess } from "./page-permission.service.js";
 
 // Where a page stands: its project and the page above it (spec 086 R15).
@@ -8,6 +9,7 @@ import { checkPageAccess } from "./page-permission.service.js";
 const REFUSED: AccessRefusal = { error: "FORBIDDEN", message: "Insufficient permissions" };
 const PARENT_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Parent page not found" };
 const PROJECT_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Project not found" };
+const SPACE_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Space not found" };
 
 /** Whether pages may be put into this project, or taken out of it. A page stays when its project is deleted. */
 export async function mayChangePagesOf(prisma: PrismaClient, projectId: string | null, userId: string): Promise<boolean> {
@@ -32,6 +34,20 @@ export async function openPlace(
   const opened = await openProject(prisma, projectId, userId, "change");
   if ("error" in opened) return opened;
   return opened.project.workspaceId === workspaceId ? { projectId } : PROJECT_MISSING;
+}
+
+/**
+ * Why `userId` may not list a page in this space, or null. It is like a new entry there: the contributor role is needed.
+ * Whoever may edit a page may take it out of a space.
+ */
+export async function spacePlaceRefusal(prisma: PrismaClient, place: { workspaceId: string; userId: string; spaceId: string }): Promise<AccessRefusal | null> {
+  const space = await prisma.space.findFirst({
+    where: { id: place.spaceId, workspaceId: place.workspaceId, deletedAt: null },
+    select: { id: true, tableId: true },
+  });
+  if (!space) return SPACE_MISSING;
+  const message = await spaceRoleRefusal(prisma, space, place.userId, { kind: "contribute" });
+  return message === null ? null : { error: "FORBIDDEN", message };
 }
 
 /**
