@@ -93,6 +93,8 @@ model User {
   deletedRoutineRuns                RoutineRun[]                   @relation("RoutineRunDeleter")
   deletedReports                    Report[]                       @relation("ReportDeleter")
   deletedReportWidgets              ReportWidget[]                 @relation("ReportWidgetDeleter")
+  reportSchedulesRunAs              ReportSchedule[]               @relation("ReportScheduleRunAs")
+  reportSnapshotsRunAs              ReportSnapshot[]               @relation("ReportSnapshotRunAs")
   // Personal Buckets (feature 037)
   buckets                           Bucket[]                       @relation("UserBuckets")
   bucketAssignments                 BucketAssignment[]             @relation("UserBucketAssignments")
@@ -186,6 +188,9 @@ model User {
   // Stripe Per-Seat Billing & Controlled Plans (feature 075)
   planGrantsGranted                 PlanGrant[]                    @relation("PlanGrantsGranted")
   planGrantsRevoked                 PlanGrant[]                    @relation("PlanGrantsRevoked")
+  offersCreated                     Offer[]                        @relation("OffersCreated")
+  promoCodesCreated                 PromoCode[]                    @relation("PromoCodesCreated")
+  offerRedemptions                  OfferRedemption[]              @relation("OfferRedemptions")
 }
 
 model Workspace {
@@ -246,6 +251,7 @@ model Workspace {
   // Analytics & Report Builder (feature 033)
   reports                       Report[]
   reportTemplates               ReportTemplate[]
+  reportSnapshotScopes          ReportSnapshotScope[]
   // Granular Permissions (feature 035)
   roles                         WorkspaceRole[]
   // Weekly Radar View (feature 038)
@@ -346,6 +352,7 @@ model Company {
   subscriptions    Subscription[]
   planGrants       PlanGrant[]
   billingAuditLogs BillingAuditLog[]
+  offerRedemptions OfferRedemption[]
 
   @@index([deletedAt])
   @@index([effectivePlanKey])
@@ -405,24 +412,27 @@ enum CompanyMemberRole {
 }
 
 model WorkspaceMember {
-  id              String     @id @default(cuid())
-  workspaceId     String
-  userId          String
-  role            MemberRole @default(MEMBER)
-  isActive        Boolean    @default(true)
-  deactivatedAt   DateTime?
+  id               String     @id @default(cuid())
+  workspaceId      String
+  userId           String
+  role             MemberRole @default(MEMBER)
+  isActive         Boolean    @default(true)
+  deactivatedAt    DateTime?
   /// Set when USER-LEVEL archival deactivated this row, so un-archive can
   /// restore exactly what archiving changed. Distinct from deactivatedAt,
   /// which means "an admin removed this person from this one workspace"
   /// and must survive an archive -> un-archive round trip untouched.
-  archivedAt      DateTime?
-  invitedAt       DateTime?
+  archivedAt       DateTime?
+  invitedAt        DateTime?
   /// SHA-256 of the invite token (feature 078, Migration C). The token itself
   /// is only ever in the email. Null once accepted.
-  inviteTokenHash String?    @unique
+  inviteTokenHash  String?    @unique
   /// 14 days after the invite or its last resend.
-  inviteExpiresAt DateTime?
-  joinedAt        DateTime   @default(now())
+  inviteExpiresAt  DateTime?
+  /// Projects chosen in the invitation of a guest (spec 086). They become project members when the
+  /// invitation is accepted; empty afterwards.
+  inviteProjectIds String[]   @default([])
+  joinedAt         DateTime   @default(now())
 
   roleId String?
 
@@ -587,6 +597,7 @@ model ProjectMember {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, userId])
+  @@index([userId])
 }
 
 model ProjectView {
@@ -715,6 +726,7 @@ model Task {
   @@index([dueDate])
   @@index([completedAt])
   @@index([sectionId])
+  @@index([parentTaskId])
   @@index([projectId, status])
   @@index([assigneeId, status])
   @@index([workspaceId, assigneeId])
@@ -1359,15 +1371,20 @@ model ActivityLog {
 }
 
 model Notification {
-  id        String    @id @default(cuid())
-  userId    String
-  type      String
-  title     String
-  body      String?
-  data      Json?
-  isRead    Boolean   @default(false)
-  readAt    DateTime?
-  createdAt DateTime  @default(now())
+  id          String    @id @default(cuid())
+  userId      String
+  type        String
+  title       String
+  body        String?
+  data        Json?
+  // What it is about (spec 086): the list hides an entry whose project or task is closed to the person now.
+  // No relations on purpose: an entry stays when its task is deleted for good.
+  workspaceId String?
+  projectId   String?
+  taskId      String?
+  isRead      Boolean   @default(false)
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -1754,6 +1771,7 @@ model TeamMember {
   user User @relation(fields: [userId], references: [id])
 
   @@unique([teamId, userId])
+  @@index([userId])
 }
 
 model Permission {
@@ -2470,31 +2488,91 @@ model RadarFilterPreset {
 
 // ─── REPORT SNAPSHOTS (feature 041) ──────────────────────────
 
+/// The saved figures of one report for one day (feature 084). `snapshotDate` is the calendar day in `timezone`,
+/// written as 00:00 UTC of that date, so the unique key gives one snapshot per report and day.
 model ReportSnapshot {
   id           String   @id @default(cuid())
   reportId     String
   snapshotDate DateTime
-  widgetValues Json
+  timezone     String   @default("UTC")
+  /// Not used since feature 084; the figures stand in `tiles`.
+  widgetValues Json     @default("{}")
+  runAsUserId  String?
+  /// How often the report was saved at that time: daily, weekly, or empty when saved by hand with saving off.
+  frequency    String?
+  savedAt      DateTime @default(now())
   createdAt    DateTime @default(now())
 
-  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  report Report               @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  runAs  User?                @relation("ReportSnapshotRunAs", fields: [runAsUserId], references: [id], onDelete: SetNull)
+  tiles  ReportSnapshotTile[]
 
   @@unique([reportId, snapshotDate])
   @@index([reportId])
+  @@index([snapshotDate])
+}
+
+/// One tile of a snapshot. Read it only through `visibleTiles` (services/reports/snapshots/visible.ts).
+model ReportSnapshotTile {
+  id          String  @id @default(cuid())
+  snapshotId  String
+  /// The tile of the report. No relation: the tile can be deleted and its history stays.
+  widgetId    String
+  title       String
+  widgetType  String
+  config      Json
+  gridX       Int
+  gridY       Int
+  gridW       Int
+  gridH       Int
+  settingsKey String
+  /// ok, error or not_saved
+  status      String
+  value       Float?
+  data        Json?
+  scopeId     String?
+
+  snapshot ReportSnapshot       @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  scope    ReportSnapshotScope? @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+
+  @@unique([snapshotId, widgetId])
+  @@index([widgetId, snapshotId])
+  @@index([scopeId])
+}
+
+/// A list of projects that figures were calculated from. Never changed; many tiles share one row.
+model ReportSnapshotScope {
+  id          String   @id @default(cuid())
+  workspaceId String
+  scopeKey    String
+  projectIds  String[]
+  createdAt   DateTime @default(now())
+
+  workspace Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tiles     ReportSnapshotTile[]
+
+  @@unique([workspaceId, scopeKey])
 }
 
 model ReportSchedule {
-  id        String    @id @default(cuid())
-  reportId  String    @unique
-  frequency String    @default("daily")
-  timezone  String    @default("UTC")
-  enabled   Boolean   @default(true)
-  nextRunAt DateTime
-  lastRunAt DateTime?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id           String    @id @default(cuid())
+  reportId     String    @unique
+  frequency    String    @default("daily")
+  timezone     String    @default("UTC")
+  enabled      Boolean   @default(true)
+  nextRunAt    DateTime
+  lastRunAt    DateTime?
+  /// The person whose access the figures are calculated with (feature 084).
+  runAsUserId  String?
+  /// person_left or no_right; empty while saving runs.
+  pausedReason String?
+  missedInRow  Int       @default(0)
+  missNoticeAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  runAs  User?  @relation("ReportScheduleRunAs", fields: [runAsUserId], references: [id], onDelete: SetNull)
 
   @@index([enabled, nextRunAt])
 }
@@ -4976,13 +5054,24 @@ model Subscription {
   // Feature 078: per-seat price in minor units, copied from the provider's
   // subscription item on every subscription event.
   unitAmount               Int?
+  // Spec 085: the running discount, copied from the provider on every
+  // subscription event. discountEndsAt null together with a discount = no end.
+  discountPercentBp        Int?
+  discountAmount           Int?
+  discountEndsAt           DateTime?
+  discountCouponId         String?
+  // Set while a seat change has put another discount on the subscription for a
+  // moment; restoreCouponIds is what has to be put back (research R13).
+  seatChangeStartedAt      DateTime?
+  restoreCouponIds         String[]           @default([])
   endedAt                  DateTime?
   lastSyncedAt             DateTime           @default(now())
   createdAt                DateTime           @default(now())
   updatedAt                DateTime           @updatedAt
 
-  company Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  plan    BillingPlan @relation(fields: [planKey], references: [key])
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan             BillingPlan       @relation(fields: [planKey], references: [key])
+  offerRedemptions OfferRedemption[]
 }
 
 model PlanGrant {
@@ -5034,6 +5123,155 @@ model BillingAuditLog {
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId, createdAt])
+}
+
+// ─── Offers and promo codes (spec 085) ──────────────────────────
+// Money in minor units, percentages in basis points (12.5% = 1250). Cloud
+// only: these tables stay empty in the community edition.
+
+model Offer {
+  id          String            @id @default(cuid())
+  name        String
+  labelEn     String
+  labelAr     String
+  kind        OfferKind
+  percentBp   Int?
+  amountUsd   Int?
+  amountSar   Int?
+  duration    OfferDuration
+  months      Int?
+  planKeys    String[]
+  intervals   BillingInterval[]
+  audience    OfferAudience
+  automatic   Boolean           @default(false)
+  startsAt    DateTime
+  endsAt      DateTime?
+  publishedAt DateTime?
+  stoppedAt   DateTime?
+  createdById String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  createdBy   User?             @relation("OffersCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  coupons     OfferCoupon[]
+  codes       PromoCode[]
+  redemptions OfferRedemption[]
+
+  @@index([automatic, publishedAt])
+}
+
+/// A coupon created at the payment provider for an offer, when first needed.
+model OfferCoupon {
+  id             String           @id @default(cuid())
+  offerId        String
+  key            String
+  // The billing cycle it was made for; null = both (an offer without an end).
+  interval       BillingInterval?
+  stripeCouponId String           @unique
+  createdAt      DateTime         @default(now())
+
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@unique([offerId, key])
+}
+
+/// Never deleted, so a word is never used twice.
+model PromoCode {
+  id          String    @id @default(cuid())
+  offerId     String
+  code        String    @unique
+  endsAt      DateTime?
+  maxUses     Int?
+  // Only this company. No relation on purpose: when the company is purged the
+  // value stays, and the code then fits nobody. Null means every company.
+  companyId   String?
+  batchId     String?
+  stoppedAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  offer       Offer             @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  createdBy   User?             @relation("PromoCodesCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  redemptions OfferRedemption[]
+
+  @@index([offerId, createdAt])
+  @@index([batchId])
+}
+
+/// One use of an offer by a company. RELEASED uses do not count.
+model OfferRedemption {
+  id                String           @id @default(cuid())
+  offerId           String
+  promoCodeId       String?
+  companyId         String?
+  userId            String?
+  status            RedemptionStatus @default(RESERVED)
+  planKey           String
+  interval          BillingInterval
+  currency          BillingCurrency
+  checkoutSessionId String?          @unique
+  reservedUntil     DateTime?
+  subscriptionId    String?
+  activatedAt       DateTime?
+  endedAt           DateTime?
+  endReason         String?
+  // First renewal at full price; null = never.
+  fullPriceFrom     DateTime?
+  endNoticeSentAt   DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  offer        Offer          @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  promoCode    PromoCode?     @relation(fields: [promoCodeId], references: [id], onDelete: Restrict)
+  company      Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user         User?          @relation("OfferRedemptions", fields: [userId], references: [id], onDelete: SetNull)
+  subscription Subscription?  @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     OfferPayment[]
+
+  @@index([offerId, status])
+  @@index([promoCodeId, status])
+  @@index([companyId, status])
+  @@index([userId, status])
+  @@index([subscriptionId])
+  @@index([status, fullPriceFrom])
+}
+
+model OfferPayment {
+  stripeInvoiceId String          @id
+  redemptionId    String
+  currency        BillingCurrency
+  discountAmount  Int
+  // Without tax.
+  paidAmount      Int
+  paidAt          DateTime
+
+  redemption OfferRedemption @relation(fields: [redemptionId], references: [id], onDelete: Cascade)
+
+  @@index([redemptionId])
+}
+
+enum OfferKind {
+  PERCENT
+  AMOUNT
+}
+
+enum OfferDuration {
+  FIRST_PAYMENT
+  MONTHS
+  FOREVER
+}
+
+enum OfferAudience {
+  NEW
+  EXISTING
+  BOTH
+}
+
+enum RedemptionStatus {
+  RESERVED
+  ACTIVE
+  ENDED
+  RELEASED
 }
 
 enum BillingInterval {

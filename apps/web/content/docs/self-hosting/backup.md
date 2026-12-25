@@ -59,6 +59,8 @@ It asks you to type `replace` to continue (or pass `--yes` as the second argumen
 
 Restore stops TellZM, recreates the database from the dump, replaces files in the volumes, flushes Redis, writes the backup's `.env` (keeping a copy of the previous `.env` as `.env.before-restore-…`), and starts everything again.
 
+A restore also removes the jobs that were waiting, such as queued mails, webhook deliveries and delayed workflow steps; regular jobs come back when TellZM starts. In a release before 1.1.0 the Google Sheets syncs do not come back after a restore, so pause and then resume each sync once.
+
 On success:
 
 `Done. TellZM <version> runs again with the data of <folder>. Everybody has to sign in again.`

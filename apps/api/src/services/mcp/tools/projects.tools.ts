@@ -1,9 +1,11 @@
 import * as projectService from "../../project.service.js";
+import { addProjectMember, removeProjectMember } from "../../project-member.service.js";
 import * as sectionService from "../../section.service.js";
 import * as customFieldService from "../../custom-field.service.js";
-import { DEFAULT_PMO_SECTIONS, type ProjectDocumentSection } from "@axon/shared-types";
+import * as projectDocumentService from "../../project-document.service.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg } from "./types.js";
+import { answerOrOverview, CONFIRM_ACCESS_LOSS, confirmationArg } from "./access-loss.js";
 import {
   assertProjectFieldInWorkspace,
   assertProjectInWorkspace,
@@ -25,6 +27,22 @@ async function assertCanManageProjectMembers(ctx: ToolContext, projectId: string
   if (!allowed) {
     throw new Error("Only a project owner or admin, or a workspace admin, can manage this project's members");
   }
+}
+
+async function membersOf(ctx: ToolContext, projectId: string) {
+  const members = await projectService.listProjectMembers(ctx.prisma, projectId, ctx.connection.userId);
+  if ("error" in members) throw new Error(members.message);
+  return members.data.map(({ id, userId, role, user }) => ({ id, userId, role, name: user.name, email: user.email || null }));
+}
+
+/** A day or a time as the assistant wrote it. Null and an empty text clear the field. */
+function dateArg(args: Record<string, unknown>, key: string): string | null | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) throw new Error(`${key} must be an ISO 8601 date`);
+  return date.toISOString();
 }
 
 export function getProjectsTools(): ToolDefinition[] {
@@ -90,39 +108,8 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!project) {
           throw new Error("Project not found or you do not have access");
         }
-        // Also fetch sections for a richer view
-        const sections = await ctx.prisma.section.findMany({
-          where: { projectId, deletedAt: null },
-          orderBy: { sortOrder: "asc" },
-          select: {
-            id: true,
-            name: true,
-            color: true,
-            parentSectionId: true,
-            isMilestone: true,
-            sortOrder: true,
-            teamId: true,
-          },
-        });
-        // Fetch project members
-        const memberRows = await ctx.prisma.projectMember.findMany({
-          where: { projectId },
-        });
-        const memberUserIds = memberRows.map((m) => m.userId);
-        const users = memberUserIds.length > 0
-          ? await ctx.prisma.user.findMany({
-              where: { id: { in: memberUserIds } },
-              select: { id: true, name: true, email: true },
-            })
-          : [];
-        const userMap = new Map(users.map((u) => [u.id, u]));
-        const members = memberRows.map((m) => ({
-          id: m.id,
-          userId: m.userId,
-          role: m.role,
-          name: userMap.get(m.userId)?.name ?? null,
-          email: userMap.get(m.userId)?.email ?? null,
-        }));
+        const sections = await sectionService.listSections(ctx.prisma, projectId, ctx.connection.userId);
+        if ("error" in sections) throw new Error(sections.message);
         return {
           id: project.id,
           name: project.name,
@@ -133,8 +120,10 @@ export function getProjectsTools(): ToolDefinition[] {
           teamId: (project as Record<string, unknown>)["teamId"] ?? null,
           sectionCount: project._count?.sections ?? 0,
           taskCount: project._count?.tasks ?? 0,
-          sections,
-          members,
+          sections: sections.data.map(({ id, name, color, parentSectionId, isMilestone, sortOrder, teamId }) => ({
+            id, name, color, parentSectionId, isMilestone, sortOrder, teamId,
+          })),
+          members: await membersOf(ctx, projectId),
           createdAt: project.createdAt.toISOString(),
           updatedAt: project.updatedAt.toISOString(),
         };
@@ -308,17 +297,22 @@ export function getProjectsTools(): ToolDefinition[] {
     {
       name: "update_section",
       description:
-        "Update a section or milestone. Pass `sectionId` plus any subset of: name, color, isCollapsed, parentSectionId, isMilestone, teamId, sortOrder.",
+        "Update a section or milestone. Pass `sectionId` plus any subset of: name, description, color, isCollapsed, parentSectionId, isMilestone, assigneeId, startDate, dueDate, estimateMinutes, teamId, sortOrder.",
       requiredScope: "projects.write",
       inputSchema: {
         type: "object",
         properties: {
           sectionId: { type: "string" },
           name: { type: "string" },
+          description: { type: ["string", "null"] },
           color: { type: ["string", "null"] },
           isCollapsed: { type: "boolean" },
           parentSectionId: { type: ["string", "null"] },
           isMilestone: { type: "boolean" },
+          assigneeId: { type: ["string", "null"], description: "User id of a member of the workspace, or null to unassign" },
+          startDate: { type: ["string", "null"], description: "ISO 8601 date or null" },
+          dueDate: { type: ["string", "null"], description: "ISO 8601 date or null" },
+          estimateMinutes: { type: ["number", "null"] },
           teamId: { type: ["string", "null"], description: "Assign to a team, or null to unassign" },
           sortOrder: { type: "number" },
         },
@@ -329,8 +323,14 @@ export function getProjectsTools(): ToolDefinition[] {
         const sectionId = stringArg(args, "sectionId");
         if (!sectionId) throw new Error("sectionId is required");
         await assertSectionInWorkspace(ctx, sectionId);
-        const patch: Record<string, unknown> = {};
-        for (const key of ["name", "color", "isCollapsed", "parentSectionId", "isMilestone", "teamId", "sortOrder"]) {
+        const assigneeId = stringArg(args, "assigneeId");
+        if (assigneeId) await assertWorkspaceMemberUser(ctx, assigneeId);
+        const teamId = stringArg(args, "teamId");
+        if (teamId) await assertTeamInWorkspace(ctx, teamId);
+        const patch: Record<string, unknown> = { startDate: dateArg(args, "startDate"), dueDate: dateArg(args, "dueDate") };
+        for (const key of [
+          "name", "description", "color", "isCollapsed", "parentSectionId", "isMilestone", "assigneeId", "estimateMinutes", "teamId", "sortOrder",
+        ]) {
           if (args[key] !== undefined) patch[key] = args[key];
         }
         const result = await sectionService.updateSection(
@@ -387,26 +387,7 @@ export function getProjectsTools(): ToolDefinition[] {
         const projectId = stringArg(args, "projectId");
         if (!projectId) throw new Error("projectId is required");
         await assertProjectInWorkspace(ctx, projectId);
-        const memberRows = await ctx.prisma.projectMember.findMany({
-          where: { projectId },
-        });
-        const userIds = memberRows.map((m) => m.userId);
-        const users = userIds.length > 0
-          ? await ctx.prisma.user.findMany({
-              where: { id: { in: userIds } },
-              select: { id: true, name: true, email: true },
-            })
-          : [];
-        const userMap = new Map(users.map((u) => [u.id, u]));
-        return {
-          items: memberRows.map((m) => ({
-            id: m.id,
-            userId: m.userId,
-            role: m.role,
-            name: userMap.get(m.userId)?.name ?? null,
-            email: userMap.get(m.userId)?.email ?? null,
-          })),
-        };
+        return { items: await membersOf(ctx, projectId) };
       },
     },
 
@@ -437,27 +418,23 @@ export function getProjectsTools(): ToolDefinition[] {
         await assertCanManageProjectMembers(ctx, projectId);
         await assertWorkspaceMemberUser(ctx, userId);
         const role = stringArg(args, "role") as "OWNER" | "ADMIN" | "MEMBER" | "GUEST" | undefined;
-        const member = await ctx.prisma.projectMember.create({
-          data: {
-            projectId,
-            userId,
-            role: role ?? "MEMBER",
-          },
-        });
-        return { id: member.id, projectId, userId, role: member.role };
+        const member = await addProjectMember(ctx.prisma, projectId, { userId, role }, ctx.connection.userId);
+        if ("error" in member) throw new Error(member.message);
+        return { id: member.data.id, projectId, userId, role: member.data.role };
       },
     },
 
     {
       name: "remove_project_member",
       description:
-        "Remove a member from a project. Pass the membership id (from list_project_members).",
+        "Remove a member from a project. Pass the membership id (from list_project_members). Asks for a confirmation first when the project would close to somebody.",
       requiredScope: "projects.write",
       inputSchema: {
         type: "object",
         properties: {
           projectId: { type: "string", description: "The project id" },
           memberId: { type: "string", description: "The project member id to remove" },
+          confirm_access_loss: CONFIRM_ACCESS_LOSS,
         },
         required: ["projectId", "memberId"],
         additionalProperties: false,
@@ -468,13 +445,8 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!projectId || !memberId) throw new Error("projectId and memberId are required");
         await assertProjectInWorkspace(ctx, projectId);
         await assertCanManageProjectMembers(ctx, projectId);
-        // Verify the member belongs to this project
-        const member = await ctx.prisma.projectMember.findUnique({ where: { id: memberId } });
-        if (!member || member.projectId !== projectId) {
-          throw new Error("Project member not found");
-        }
-        await ctx.prisma.projectMember.delete({ where: { id: memberId } });
-        return { ok: true };
+        const removed = await removeProjectMember(ctx.prisma, projectId, memberId, ctx.connection.userId, confirmationArg(args));
+        return answerOrOverview(removed, () => ({ ok: true }));
       },
     },
 
@@ -646,7 +618,7 @@ export function getProjectsTools(): ToolDefinition[] {
         "Read the PMO project document for a project — array of { key, title, content } sections " +
         "(Executive Summary, Goals & Objectives, Scope, Stakeholders, Deliverables, Timeline & Milestones, " +
         "Budget & Resources, Success Criteria, Risks & Assumptions, Communication Plan, Approvals + any custom sections). " +
-        "If the project has never had its document edited, the default PMO template is seeded and returned. " +
+        "If the project has never had its document edited, the default PMO template is returned. " +
         "Pair with set_project_document_section to fill or update individual sections.",
       requiredScope: "projects.read",
       inputSchema: {
@@ -660,26 +632,10 @@ export function getProjectsTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const projectId = stringArg(args, "projectId");
         if (!projectId) throw new Error("projectId is required");
-
-        const project = await ctx.prisma.project.findFirst({
-          where: { id: projectId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-          select: { id: true, name: true, documentSections: true },
-        });
-        if (!project) throw new Error("Project not found in this workspace");
-
-        let sections = project.documentSections as ProjectDocumentSection[] | null;
-        if (!sections || !Array.isArray(sections) || sections.length === 0) {
-          sections = DEFAULT_PMO_SECTIONS;
-          await ctx.prisma.project.update({
-            where: { id: project.id },
-            data: { documentSections: sections as unknown as object },
-          });
-        }
-        return {
-          projectId: project.id,
-          projectName: project.name,
-          sections,
-        };
+        await assertProjectInWorkspace(ctx, projectId);
+        const result = await projectDocumentService.getProjectDocument(ctx.prisma, projectId, ctx.connection.userId);
+        if ("error" in result) throw new Error(result.message);
+        return result.data;
       },
     },
 
@@ -716,27 +672,10 @@ export function getProjectsTools(): ToolDefinition[] {
         const content = typeof args["content"] === "string" ? (args["content"] as string) : "";
         if (!projectId || !key) throw new Error("projectId and key are required");
         if (content.length > 50000) throw new Error("content exceeds 50,000 characters");
-
-        const project = await ctx.prisma.project.findFirst({
-          where: { id: projectId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-          select: { id: true, documentSections: true },
-        });
-        if (!project) throw new Error("Project not found in this workspace");
-
-        const current = (project.documentSections as ProjectDocumentSection[] | null) ?? DEFAULT_PMO_SECTIONS;
-        const next = [...current];
-        const idx = next.findIndex((s) => s.key === key);
-        if (idx >= 0) {
-          next[idx] = { ...next[idx]!, content, ...(title ? { title } : {}) };
-        } else {
-          next.push({ key, title: title ?? key, content });
-        }
-
-        await ctx.prisma.project.update({
-          where: { id: project.id },
-          data: { documentSections: next as unknown as object },
-        });
-        return { projectId, sections: next, updatedKey: key, created: idx < 0 };
+        await assertProjectInWorkspace(ctx, projectId);
+        const result = await projectDocumentService.setProjectDocumentSection(ctx.prisma, projectId, ctx.connection.userId, { key, content, title });
+        if ("error" in result) throw new Error(result.message);
+        return { projectId, sections: result.data.sections, updatedKey: key, created: result.data.created };
       },
     },
 
@@ -785,17 +724,9 @@ export function getProjectsTools(): ToolDefinition[] {
           if (c.length > 50000) throw new Error(`sections[${i}].content exceeds 50,000 characters`);
           return { key: k, title: t, content: c };
         });
-
-        const project = await ctx.prisma.project.findFirst({
-          where: { id: projectId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-          select: { id: true },
-        });
-        if (!project) throw new Error("Project not found in this workspace");
-
-        await ctx.prisma.project.update({
-          where: { id: project.id },
-          data: { documentSections: sections as unknown as object },
-        });
+        await assertProjectInWorkspace(ctx, projectId);
+        const result = await projectDocumentService.replaceProjectDocument(ctx.prisma, projectId, ctx.connection.userId, sections);
+        if ("error" in result) throw new Error(result.message);
         return { projectId, sections, sectionCount: sections.length };
       },
     },

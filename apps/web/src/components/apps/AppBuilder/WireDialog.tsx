@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { AppComponent, AppWire, CreateWireInput } from "@axon/shared-types";
 import { useCreateWire, useUpdateWire } from "../../../hooks/useAppBuilder";
+import { componentText } from "../../../lib/closed-app-parts";
 import { isWorkflowPartShown } from "../../../lib/hidden-features";
 
 const TRIGGERS: Array<{ value: string; label: string; group: string }> = [
@@ -157,7 +158,7 @@ export function WireDialog({
             >
               <option value="">Any component</option>
               {components.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
+                <option key={c.id} value={c.id} disabled={c.closed}>{componentText(c)}</option>
               ))}
             </select>
 
@@ -184,7 +185,7 @@ export function WireDialog({
             >
               <option value="">No target component</option>
               {components.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
+                <option key={c.id} value={c.id} disabled={c.closed}>{componentText(c)}</option>
               ))}
             </select>
 

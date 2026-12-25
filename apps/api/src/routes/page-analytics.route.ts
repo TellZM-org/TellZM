@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
+import { pageInUrlOpens } from "../services/page/page-permission.service.js";
 import { workspaceGuard, resolvePage } from "../lib/workspace-guard.js";
 import * as analyticsService from "../services/page/page-analytics.service.js";
 import * as pinService from "../services/page/page-pin.service.js";
@@ -28,6 +29,7 @@ export default async function pageAnalyticsRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { pageId: resolvePage },
+      opens: pageInUrlOpens(),
       except: [
         "GET /users/me/page-pins",
         "GET /users/me/recently-visited",
@@ -100,7 +102,7 @@ export default async function pageAnalyticsRoute(fastify: FastifyInstance) {
       const dateRange = q["from"] && q["to"]
         ? { from: new Date(q["from"]), to: new Date(q["to"]) }
         : undefined;
-      const result = await analyticsService.getWorkspaceStats(fastify.prisma, request.params.workspaceId, dateRange);
+      const result = await analyticsService.getWorkspaceStats(fastify.prisma, request.params.workspaceId, request.user.id, dateRange);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -188,7 +190,8 @@ export default async function pageAnalyticsRoute(fastify: FastifyInstance) {
       const result = await advancedSearchService.advancedSearch(
         fastify.prisma,
         request.params.workspaceId,
-        request.body as Parameters<typeof advancedSearchService.advancedSearch>[2],
+        request.user.id,
+        request.body as Parameters<typeof advancedSearchService.advancedSearch>[3],
       );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));

@@ -17,13 +17,9 @@
  * accepted between the read and the delete (expiry cleared) survives.
  */
 import { prisma } from "@axon/db";
-import { fireAndForget } from "../lib/fire-and-forget.js";
-import { inviteExpiryQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { removeOrphanedPlaceholderUser } from "../services/invite.service.js";
 import { scheduleSeatSync } from "../edition/entitlements.js";
-
-const REPEAT_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export type InviteExpiryResult = {
   workspaceInvites: number;
@@ -98,19 +94,6 @@ export async function runInviteExpirySweep(): Promise<InviteExpiryResult> {
 const worker = createWorker("invite-expiry", async () => runInviteExpirySweep());
 
 // Failure reporting (job name, id, attempt) lives in the worker factory (T101).
-
-fireAndForget(
-  inviteExpiryQueue.add(
-    "invite-expiry-daily",
-    { kind: "sweep" },
-    {
-      jobId: "invite-expiry-daily",
-      repeat: { every: REPEAT_EVERY_MS },
-      removeOnComplete: 100,
-      removeOnFail: 100,
-    },
-  ),
-  "invite-expiry:boot-schedule",
-);
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

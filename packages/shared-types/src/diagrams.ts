@@ -344,11 +344,11 @@ export type WhiteboardSocketEvent =
   | { type: "whiteboard:restored"; payload: { whiteboardId: WhiteboardId } }
   | {
       type: "whiteboard:promoted_to_library";
-      payload: { whiteboardId: WhiteboardId; removedHomeBlockId: string };
+      payload: { whiteboardId: WhiteboardId };
     }
   | {
       type: "whiteboard:moved_to_page";
-      payload: { whiteboardId: WhiteboardId; newHomePageId: string; newHomeBlockId: string };
+      payload: { whiteboardId: WhiteboardId };
     }
   | { type: "whiteboard:permissions_changed"; payload: { whiteboardId: WhiteboardId } }
   | {

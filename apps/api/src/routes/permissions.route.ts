@@ -1,9 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import type { PermissionResourceType } from "@axon/shared-types";
-import { GrantPermissionSchema } from "@axon/shared-types";
+import { ConfirmAccessLossSchema, GrantPermissionSchema } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
+import { isAccessLoss } from "../services/project-access/index.js";
 import * as permissionService from "../services/permission.service.js";
 
 export default async function permissionsRoute(fastify: FastifyInstance) {
@@ -39,7 +40,9 @@ export default async function permissionsRoute(fastify: FastifyInstance) {
       const data = validate(GrantPermissionSchema, request.body);
       const result = await permissionService.grantPermission(
         fastify.prisma, request.params.workspaceId, request.user.id, data,
+        validate(ConfirmAccessLossSchema, request.body).confirmAccessLoss,
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         // NOT_FOUND: the subject/resource ids in the body named a row outside
         // this workspace (review R3 F1) — the same 404 a missing id gets.
@@ -59,7 +62,9 @@ export default async function permissionsRoute(fastify: FastifyInstance) {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await permissionService.revokePermission(
         fastify.prisma, request.params.workspaceId, request.params.permissionId, request.user.id,
+        validate(ConfirmAccessLossSchema, request.query).confirmAccessLoss,
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         const status = result.error === "NOT_FOUND" ? 404 : 403;
         return reply.status(status).send(error(result.error, result.message));

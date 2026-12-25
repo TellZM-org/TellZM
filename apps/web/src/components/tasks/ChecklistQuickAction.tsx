@@ -5,6 +5,7 @@ import { CheckSquare, Loader2, Plus, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../lib/api-client";
 import { useToggleChecklistItem } from "../../hooks/useChecklist";
+import { useViewOnly } from "../access/ViewOnly";
 
 type ChecklistItem = {
   id: string;
@@ -41,6 +42,7 @@ export function ChecklistQuickAction({
   inlineItems,
   compact = true,
 }: Props) {
+  const isViewOnly = useViewOnly();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -166,7 +168,7 @@ export function ChecklistQuickAction({
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        title={total > 0 ? `${completed} / ${total} done` : "Add checklist items"}
+        title={total > 0 ? `${completed} / ${total} done` : isViewOnly ? "No checklist items" : "Add checklist items"}
         className={`inline-flex items-center gap-1 rounded border border-border ${sizeCls} ${
           showBadge ? "text-text" : "text-text-muted opacity-60 hover:opacity-100"
         } hover:bg-surface-2 transition-colors`}
@@ -235,6 +237,8 @@ export function ChecklistQuickAction({
                     type="checkbox"
                     checked={item.isCompleted}
                     onChange={() => handleToggle(item)}
+                    disabled={isViewOnly}
+                    aria-label={item.title}
                     className="rounded border-border accent-accent"
                   />
                   <span
@@ -252,22 +256,24 @@ export function ChecklistQuickAction({
                       MAND
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(item.id)}
-                    className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-                    aria-label="Delete item"
-                  >
-                    <X size={11} />
-                  </button>
+                  {!isViewOnly && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(item.id)}
+                      className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+                      aria-label="Delete item"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
                 </div>
               ))
             )}
           </div>
 
           {/* Add row */}
-          <div className="px-2 pb-2 pt-1 border-t border-border">
-            {adding ? (
+          <div className={isViewOnly ? "hidden" : "px-2 pb-2 pt-1 border-t border-border"}>
+            {isViewOnly ? null : adding ? (
               <div className="flex items-center gap-1">
                 <input
                   value={newTitle}

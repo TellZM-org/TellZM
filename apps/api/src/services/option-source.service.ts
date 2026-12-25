@@ -1,6 +1,8 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
+import { getProjectAccess, projectWhere } from "./project-access/index.js";
+import { getVisiblePeople, seesPerson, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
 
 type OptionItem = {
   value: string;
@@ -216,11 +218,15 @@ export async function deleteOptionSource(
 // ─── Resolve Options (the critical function) ─────────────────
 // Returns the actual options a dropdown should show, resolved from
 // the source type (static list, base table query, or entity list).
+// Projects and sections are those the person who fills in the form can
+// open. `viewerId` is null in a public form: nobody is signed in, and
+// these two lists are empty (spec 086).
 
 export async function resolveOptions(
   prisma: PrismaClient,
   sourceId: string,
   workspaceId: string,
+  viewerId: string | null,
   filters?: Record<string, unknown>, // For cascade: { filterColumn: filterValue }
 ): Promise<ServiceResult<OptionItem[]>> {
   const source = await prisma.optionSource.findUnique({
@@ -296,7 +302,7 @@ export async function resolveOptions(
     }
 
     case "entity_list": {
-      const items = await resolveEntityList(prisma, workspaceId, source.entityType as string);
+      const items = await resolveEntityList(prisma, workspaceId, viewerId, source.entityType as string);
       return { data: items };
     }
 
@@ -308,6 +314,7 @@ export async function resolveOptions(
 async function resolveEntityList(
   prisma: PrismaClient,
   workspaceId: string,
+  viewerId: string | null,
   entityType: string,
 ): Promise<OptionItem[]> {
   switch (entityType) {
@@ -316,19 +323,20 @@ async function resolveEntityList(
         where: { workspaceId, isActive: true },
         include: { user: { select: { id: true, name: true, email: true } } },
       });
-      return members.map((m: any) => ({
-        value: m.user.id,
-        label: m.user.name ?? m.user.email,
-        active: true,
-      }));
+      const visible: VisiblePeople = viewerId === null ? { all: true } : await getVisiblePeople(prisma, viewerId, workspaceId);
+      return members
+        .filter((m) => seesPerson(visible, m.userId))
+        .map((m) => withoutAddress(visible, m.user))
+        .map((user) => ({ value: user.id, label: user.name ?? user.email, active: true }));
     }
     case "projects": {
+      if (viewerId === null) return [];
       const projects = await prisma.project.findMany({
-        where: { workspaceId, deletedAt: null },
+        where: projectWhere(await getProjectAccess(prisma, viewerId, workspaceId)),
         select: { id: true, name: true },
         orderBy: { name: "asc" },
       });
-      return projects.map((p: any) => ({ value: p.id, label: p.name, active: true }));
+      return projects.map((p) => ({ value: p.id, label: p.name, active: true }));
     }
     case "tags": {
       const tags = await prisma.tag.findMany({
@@ -339,13 +347,14 @@ async function resolveEntityList(
       return tags.map((t: any) => ({ value: t.id, label: t.name, active: true }));
     }
     case "sections": {
+      if (viewerId === null) return [];
       const sections = await prisma.section.findMany({
-        where: { project: { workspaceId }, deletedAt: null },
+        where: { project: projectWhere(await getProjectAccess(prisma, viewerId, workspaceId)), deletedAt: null },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
         take: 500,
       });
-      return sections.map((s: any) => ({ value: s.id, label: s.name, active: true }));
+      return sections.map((s) => ({ value: s.id, label: s.name, active: true }));
     }
     default:
       return [];

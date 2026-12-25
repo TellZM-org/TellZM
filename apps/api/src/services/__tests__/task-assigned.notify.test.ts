@@ -55,7 +55,7 @@ describe("task_assigned notifications (081 T086)", () => {
     });
     const data = (args?.[1] as { data?: { taskId?: string; url?: string } }).data;
     expect(data?.taskId).toBe(result.data!.id);
-    expect(data?.url).toContain(`taskId=${result.data!.id}`);
+    expect(data?.url).toMatch(new RegExp(`/tasks/${result.data!.id}$`));
   });
 
   it("does not notify when someone assigns a task to themselves", async () => {

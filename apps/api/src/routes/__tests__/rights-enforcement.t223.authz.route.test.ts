@@ -25,6 +25,7 @@ import {
   buildAuthzApp,
   setActingUser,
   expectForbidden,
+  expectRefused,
   expectNoLeak,
   teardownAuthzHarness,
 } from "./authz-harness.js";
@@ -275,7 +276,7 @@ describe("T223 — GET /projects/:projectId/members (view_members)", () => {
         workspaceId: world.a.workspace.id,
         name: `P-${sfx()}`,
         slug: `p-${sfx()}`,
-        members: { create: { userId: world.a.owner.id, role: "OWNER" } },
+        members: { create: [{ userId: world.a.owner.id, role: "OWNER" }, { userId: world.a.guest.id, role: "GUEST" }] },
       },
     });
 
@@ -299,7 +300,7 @@ describe("T223 — GET /projects/:projectId/members (view_members)", () => {
 });
 
 describe("T223 — data-table record writes refuse GUEST (owner decision 2026-12-13)", () => {
-  it("refuses GUEST on all 7 base-record write routes, allows GUEST reads, and allows MEMBER writes", async () => {
+  it("closes the table to GUEST on all 7 base-record write routes and the reads, and allows MEMBER writes", async () => {
     const world = await seedTwoWorkspaces();
     const wsId = world.a.workspace.id;
 
@@ -324,43 +325,43 @@ describe("T223 — data-table record writes refuse GUEST (owner decision 2026-12
 
     const app = await buildAuthzApp([baseRecordsRoute]);
     try {
-      // Guest reads MUST stay allowed
+      // A table is closed to guests (services/base/table-access.ts)
       setActingUser(world.a.guest);
-      expect((await app.inject({ method: "GET", url: `/base-tables/${table.id}/records` })).statusCode).toBe(200);
-      expect((await app.inject({ method: "GET", url: `/base-records/${rec1.id}` })).statusCode).toBe(200);
+      expectRefused(await app.inject({ method: "GET", url: `/base-tables/${table.id}/records` }));
+      expectRefused(await app.inject({ method: "GET", url: `/base-records/${rec1.id}` }));
 
-      // Guest writes MUST be refused with 403
-      expectForbidden(
+      // And so are its writes
+      expectRefused(
         await app.inject({
           method: "POST",
           url: `/base-tables/${table.id}/records`,
           payload: { values: {} },
         }),
       );
-      expectForbidden(
+      expectRefused(
         await app.inject({
           method: "PATCH",
           url: `/base-records/${rec1.id}`,
           payload: { values: {} },
         }),
       );
-      expectForbidden(await app.inject({ method: "DELETE", url: `/base-records/${rec1.id}` }));
-      expectForbidden(await app.inject({ method: "POST", url: `/base-records/${deletedRec.id}/restore` }));
-      expectForbidden(
+      expectRefused(await app.inject({ method: "DELETE", url: `/base-records/${rec1.id}` }));
+      expectRefused(await app.inject({ method: "POST", url: `/base-records/${deletedRec.id}/restore` }));
+      expectRefused(
         await app.inject({
           method: "POST",
           url: "/base-records/bulk",
           payload: { sourceKind: "custom", sourceId: table.id, operations: [{ op: "create", values: {} }] },
         }),
       );
-      expectForbidden(
+      expectRefused(
         await app.inject({
           method: "POST",
           url: `/base-records/${rec1.id}/links`,
           payload: { fieldId: field.id, targetRecordId: rec2.id },
         }),
       );
-      expectForbidden(
+      expectRefused(
         await app.inject({
           method: "DELETE",
           url: `/base-records/${rec1.id}/links/${link.id}`,

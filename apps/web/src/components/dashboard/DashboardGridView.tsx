@@ -20,10 +20,12 @@ import {
 import { useAllWork } from "../../hooks/useAllWork";
 import { useBuckets } from "../../hooks/useBuckets";
 import { useGtd } from "../../hooks/useGtd";
-import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { useIsGuest, useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { api } from "../../lib/api-client";
 import type { TaskNode, ProjectNode } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { useNoProjectsText } from "../access/NoProjects";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -329,6 +331,7 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
     // Projects as items — only show if user has tasks in them (when user filter active)
     if (dataSource === "all" || dataSource === "projects") {
       for (const p of allWorkTree.projects) {
+        if (p.slug === "") continue; // Closed: it is only the heading of assigned tasks.
         if (userProjectIds && !userProjectIds.has(p.id)) continue;
         if (teamFilter && p.teamId !== teamFilter) continue;
         if (projectFilter && p.id !== projectFilter) continue;
@@ -478,6 +481,8 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
 
   // Mark item as done
   const qc = useQueryClient();
+  const isGuest = useIsGuest(workspaceId);
+  const noProjects = useNoProjectsText(workspaceId);
   const handleMarkDone = useCallback(async (item: FlatItem) => {
     try {
       if (item.source === "task") {
@@ -585,7 +590,9 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
       {/* Grid */}
       <div className="flex-1 overflow-y-auto p-4">
         {panels.length === 0 ? (
-          <div className="flex items-center justify-center h-40 text-sm text-text-muted">No items to display</div>
+          <div className="flex items-center justify-center h-40 text-center text-sm text-text-muted">
+            {noProjects ? `${noProjects.title}. ${noProjects.text}` : "No items to display"}
+          </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {panels.map((panel) => {
@@ -607,9 +614,13 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
                         const isOverdue = item.dueDate && new Date(item.dueDate) < new Date();
                         const SrcIcon = SOURCE_ICON[item.source] ?? CheckSquare;
                         const isDone = DONE.has(item.status);
-                        const href = item.source === "gtd"
-                          ? `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/gtd`
-                          : `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${item.projectSlug}/board?task=${item.id}`;
+                        const prefix = `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}`;
+                        const href =
+                          item.source === "gtd"
+                            ? `${prefix}/gtd`
+                            : item.source === "task"
+                              ? taskPath(workspaceSlug, item.id, companySlug)
+                              : `${prefix}/projects/${item.projectSlug}/board`;
                         return (
                           <div key={item.id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-surface-2/50 transition-colors group">
                             {/* Done checkbox */}
@@ -617,14 +628,15 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleMarkDone(item);
+                                void handleMarkDone(item);
                               }}
                               className={`flex-shrink-0 w-4 h-4 rounded border transition-colors ${
                                 isDone
                                   ? "bg-success border-success text-bg"
                                   : "border-border hover:border-accent"
                               } flex items-center justify-center`}
-                              title={isDone ? "Completed" : "Mark as done"}
+                              title={isDone ? "Completed" : isGuest ? "Not done" : "Mark as done"}
+                              disabled={isGuest && item.source === "task"}
                             >
                               {isDone && (
                                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">

@@ -571,7 +571,7 @@ describe("projection: after commit", () => {
     vi.mocked(backlinks.recomputeBacklinks).mockRejectedValueOnce(new Error("backlinks down"));
     vi.mocked(snapshots.recordSnapshot).mockRejectedValueOnce(new Error("snapshots down"));
     const kit = await open(page.id, {
-      emitToWorkspace: () => {
+      pageUpdated: () => {
         throw new Error("socket down");
       },
     });

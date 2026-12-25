@@ -2,12 +2,14 @@ import type { PrismaClient } from "@prisma/client";
 import type { Command, CommandResult } from "./command.js";
 import { migrateCommand } from "./commands/migrate.js";
 import { ownerRecoverCommand } from "./commands/owner-recover.js";
+import { schedulesCommand } from "./commands/schedules.js";
 import { setupCodeCommand } from "./commands/setup-code.js";
 import { versionCommand } from "./commands/version.js";
 
 const COMMANDS: Record<string, Command> = {
   migrate: migrateCommand,
   "owner-recover": ownerRecoverCommand,
+  schedules: schedulesCommand,
   "setup-code": setupCodeCommand,
   version: versionCommand,
 };

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import type { ClonerModule } from "../types.js";
 import { cloners } from "../run.js";
+import { createProjectWithOwner } from "../../project-create.js";
 
 // Project + Section. With "with_content" also clones Task + ChecklistItem.
 // Cross-entity links (CrossEntityLink) deferred to cross_links.cloner
@@ -18,19 +19,17 @@ const mod: ClonerModule = {
       // Generate a fresh slug to avoid collisions with the source workspace
       // (Project.slug is globally @unique).
       const newSlug = `${p.slug}-${Math.random().toString(36).slice(2, 8)}`;
-      const created = await t.project.create({
-        data: {
-          workspaceId: newWorkspaceId,
-          name: p.name,
-          slug: newSlug,
-          description: p.description,
-          color: p.color,
-          icon: p.icon,
-          status: p.status,
-          defaultView: p.defaultView,
-          startDate: p.startDate,
-          endDate: p.endDate,
-        },
+      const created = await createProjectWithOwner(t, req.actorId, {
+        workspaceId: newWorkspaceId,
+        name: p.name,
+        slug: newSlug,
+        description: p.description,
+        color: p.color,
+        icon: p.icon,
+        status: p.status,
+        defaultView: p.defaultView,
+        startDate: p.startDate,
+        endDate: p.endDate,
       });
       registry.set(p.id, created.id);
 

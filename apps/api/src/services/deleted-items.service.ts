@@ -1,11 +1,26 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { DeletedItemDTO } from "@axon/shared-types";
 import { isServiceError } from "../lib/service-result.js";
 import { daysUntilPurge, readPurgeCutOver } from "../lib/soft-delete-retention.js";
+import { checkPageAccess } from "./page/page-permission.service.js";
 import { restorePage } from "./page/page.service.js";
+import { getPageAccess, getProjectAccess, pageWhere, projectWhere, taskWhere } from "./project-access/index.js";
 
 /** A page deleted with the page above it comes back with that one: on its own it would stand nowhere. */
 const WITHOUT_ITS_PARENT = { OR: [{ parentPageId: null }, { parentPage: { deletedAt: null } }] };
+
+/** What the bin may show of a workspace: open projects, also those that lie in the bin themselves (spec 086). */
+async function openInBin(prisma: PrismaClient, userId: string, workspaceId: string) {
+  const [projects, pages] = await Promise.all([
+    getProjectAccess(prisma, userId, workspaceId, { withDeleted: true }),
+    getPageAccess(prisma, userId, workspaceId),
+  ]);
+  return {
+    tasks: (own: Prisma.TaskWhereInput) => taskWhere(projects, { assigned: false }, { deletedAt: { not: null } }, own),
+    projects: (own: Prisma.ProjectWhereInput) => projectWhere(projects, { deletedAt: { not: null } }, own),
+    pages: (own: Prisma.PageWhereInput) => pageWhere(pages, { deletedAt: { not: null } }, WITHOUT_ITS_PARENT, own),
+  };
+}
 
 type Filters = {
   type?: string;
@@ -33,6 +48,7 @@ export async function listMyDeletedItems(
     select: { workspaceId: true },
   });
   const workspaceIds = memberships.map((m) => m.workspaceId);
+  const open = await Promise.all(workspaceIds.map((workspaceId) => openInBin(prisma, userId, workspaceId)));
 
   // Query each entity type for items deleted by this user
   const typeFilter = filters.type;
@@ -40,10 +56,12 @@ export async function listMyDeletedItems(
   if (!typeFilter || typeFilter === "task") {
     const tasks = await prisma.task.findMany({
       where: {
-        deletedById: userId,
-        deletedAt: { not: null },
-        workspaceId: { in: workspaceIds },
-        ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
+        OR: open.map((bin) =>
+          bin.tasks({
+            deletedById: userId,
+            ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
+          }),
+        ),
       },
       select: {
         id: true, title: true, deletedAt: true, workspaceId: true,
@@ -65,10 +83,12 @@ export async function listMyDeletedItems(
   if (!typeFilter || typeFilter === "project") {
     const projects = await prisma.project.findMany({
       where: {
-        deletedById: userId,
-        deletedAt: { not: null },
-        workspaceId: { in: workspaceIds },
-        ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+        OR: open.map((bin) =>
+          bin.projects({
+            deletedById: userId,
+            ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+          }),
+        ),
       },
       select: {
         id: true, name: true, deletedAt: true, workspaceId: true,
@@ -113,11 +133,12 @@ export async function listMyDeletedItems(
   if (!typeFilter || typeFilter === "page") {
     const pages = await prisma.page.findMany({
       where: {
-        ...WITHOUT_ITS_PARENT,
-        deletedById: userId,
-        deletedAt: { not: null },
-        workspaceId: { in: workspaceIds },
-        ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
+        OR: open.map((bin) =>
+          bin.pages({
+            deletedById: userId,
+            ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
+          }),
+        ),
       },
       select: {
         id: true, title: true, deletedAt: true, workspaceId: true,
@@ -180,6 +201,7 @@ export async function listWorkspaceDeletedItems(
   if (member.role !== "OWNER" && member.role !== "ADMIN") {
     return { error: "FORBIDDEN", message: "Only workspace admins can view all deleted items" };
   }
+  const open = await openInBin(prisma, userId, workspaceId);
 
   const items: DeletedItemDTO[] = [];
   const cutOver = await readPurgeCutOver(prisma);
@@ -189,11 +211,9 @@ export async function listWorkspaceDeletedItems(
 
   if (!typeFilter || typeFilter === "task") {
     const tasks = await prisma.task.findMany({
-      where: {
-        workspaceId,
-        deletedAt: { not: null },
+      where: open.tasks({
         ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
-      },
+      }),
       select: {
         id: true, title: true, deletedAt: true, workspaceId: true,
         deletedBy: { select: { id: true, name: true, email: true } },
@@ -216,11 +236,9 @@ export async function listWorkspaceDeletedItems(
 
   if (!typeFilter || typeFilter === "project") {
     const projects = await prisma.project.findMany({
-      where: {
-        workspaceId,
-        deletedAt: { not: null },
+      where: open.projects({
         ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
-      },
+      }),
       select: {
         id: true, name: true, deletedAt: true, workspaceId: true,
         deletedBy: { select: { id: true, name: true, email: true } },
@@ -291,12 +309,9 @@ export async function listWorkspaceDeletedItems(
 
   if (!typeFilter || typeFilter === "page") {
     const pages = await prisma.page.findMany({
-      where: {
-        ...WITHOUT_ITS_PARENT,
-        workspaceId,
-        deletedAt: { not: null },
+      where: open.pages({
         ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
-      },
+      }),
       select: {
         id: true, title: true, deletedAt: true, workspaceId: true,
         deletedBy: { select: { id: true, name: true, email: true } },
@@ -343,14 +358,17 @@ export async function restoreDeletedPage(
       user: { deletedAt: null },
     },
   });
-  if (!member) return { error: "NOT_FOUND", message: "Item not found or not deleted" };
+  if (!member || !(await checkPageAccess(prisma, pageId, userId, "view", { allowDeleted: true }))) {
+    return { error: "NOT_FOUND", message: "Item not found or not deleted" };
+  }
+  if (member.role === "GUEST") return { error: "FORBIDDEN", message: "Insufficient permissions" };
 
   const isAdmin = member.role === "OWNER" || member.role === "ADMIN";
   if (!isAdmin && page.deletedById !== userId) {
     return { error: "FORBIDDEN", message: "Only the person who deleted this item or a workspace admin can restore it" };
   }
 
-  const restored = await restorePage(prisma, pageId);
+  const restored = await restorePage(prisma, pageId, userId);
   if (isServiceError(restored)) {
     return { error: restored.error, message: restored.message };
   }

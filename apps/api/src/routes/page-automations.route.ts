@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { success, error } from "../lib/response.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
 import type { CreatePageAutomationInput } from "@axon/shared-types";
+import { pageInUrlOpens } from "../services/page/page-permission.service.js";
 import { workspaceGuard, resolvePageAutomation, resolvePage } from "../lib/workspace-guard.js";
 import * as automationService from "../services/page/page-automation.service.js";
 
@@ -26,6 +27,7 @@ export default async function pageAutomationsRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { automationId: resolvePageAutomation, pageId: resolvePage },
+      opens: pageInUrlOpens(),
       rights: {
         "POST /pages/:pageId/automations": { minRole: "MEMBER" },
         "PATCH /pages/:pageId/automations/:automationId": { minRole: "MEMBER" },
@@ -68,7 +70,7 @@ export default async function pageAutomationsRoute(fastify: FastifyInstance) {
     "/pages/:pageId/automations/:automationId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await automationService.updateAutomation(fastify.prisma, request.params.automationId, request.body as Record<string, unknown>);
+      const result = await automationService.updateAutomation(fastify.prisma, request.params.automationId, request.user.id, request.body as Record<string, unknown>);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { X, Plus } from "lucide-react";
 import { useVersionsStore } from "../../stores/versions.store";
 import { useVersionsList, useCreateCheckpoint } from "../../hooks/useVersions";
+import { isClosedAnswer } from "../../lib/closed-answer";
 import { VersionListItem } from "./VersionListItem";
 import { VersionPreviewModal } from "./VersionPreviewModal";
 
@@ -24,6 +25,7 @@ export function VersionHistoryPanel() {
   if (!openFor) return null;
 
   const items = list.data?.items ?? [];
+  const closed = isClosedAnswer(list.error);
   const handleCreate = () => {
     const label = labelInput.trim() || "Checkpoint";
     checkpoint.mutate(
@@ -52,7 +54,7 @@ export function VersionHistoryPanel() {
         </button>
       </header>
 
-      <div className="p-3 border-b border-border">
+      <div className={closed ? "hidden" : "p-3 border-b border-border"}>
         {!showLabelEntry ? (
           <button
             type="button"
@@ -95,6 +97,10 @@ export function VersionHistoryPanel() {
       <div className="flex-1 overflow-y-auto">
         {list.isLoading ? (
           <div className="p-4 text-text-muted text-sm">Loading…</div>
+        ) : closed ? (
+          <div role="alert" className="p-4 text-text-muted text-sm">
+            This history is not available. The content was deleted, or you do not have access to it.
+          </div>
         ) : items.length === 0 ? (
           <div className="p-4 text-text-muted text-sm">
             No history yet. Versions are saved automatically as you edit.

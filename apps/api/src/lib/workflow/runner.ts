@@ -20,6 +20,7 @@ import {
   runnableDefinition,
   type WorkflowRef,
 } from "../../services/workflow/approval.service.js";
+import { canOpenItem } from "../../services/workflow/item-access.js";
 import { recordRunStart, type RunStartDecision } from "../../services/workflow/usage.service.js";
 import {
   DEFINITION_UNREADABLE,
@@ -28,6 +29,7 @@ import {
   MISSING_ITEM,
   OTHER_PROJECT,
   OTHER_WORKSPACE,
+  OWNER_CANNOT_OPEN,
   OWNER_INACTIVE,
   RULE_DELETED,
   RULE_NOT_CONVERTED,
@@ -61,7 +63,7 @@ import {
 //   4. take the run lease. Busy returns `{ busy: true }` and the worker reschedules the job.
 //   5. re-read the run under the lease. If it has ended meanwhile, return that result.
 //      Otherwise resume from this fresh read's recorded steps.
-//   6. build the context; a missing item fails the run
+//   6. build the context; a missing item fails the run, one the owner cannot open skips it
 //   7. evaluate the conditions (once: a resumed run keeps the first result); not matched
 //      ends the run as NOT_MATCHED
 //   8. run the steps in order: a branch takes the arm it decided (recorded once), a
@@ -663,7 +665,10 @@ async function executeAction(step: workflowV2.ActionStep, env: RunEnv): Promise<
       config,
     });
     if (check.kind === "refused") {
-      env.refusals.push({ ruleId: env.source.ruleId, stepId: step.id, actionType: step.type, reason: check.reason });
+      // Only a missing right can be approved; a request for anything else would change nothing.
+      if (check.refusal === "capability") {
+        env.refusals.push({ ruleId: env.source.ruleId, stepId: step.id, actionType: step.type, reason: check.reason });
+      }
       return failed(check.reason);
     }
     return await module.run(approvedCtx(ctx, check));
@@ -1232,6 +1237,8 @@ export async function runRule(
       if (context.itemMissing) {
         return isResume ? await end("CANCELLED", ITEM_DELETED) : await end("FAILED", MISSING_ITEM);
       }
+      // Asked before the conditions, so that nothing of the item is read into the run, and again after a wait.
+      if (!(await canOpenItem(prisma, owner, job.event))) return await end("SKIPPED", OWNER_CANNOT_OPEN);
 
       // Conditions are evaluated once per run. A resumed run keeps the first result, which
       // can only have passed (a run that did not match is terminal).

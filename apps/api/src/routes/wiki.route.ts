@@ -45,6 +45,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
         if (!pageId || !params["wikiId"]) return true;
         return wikiService.wikiPageChildBelongsToWiki(prisma, params["wikiId"], scope.workspaceId, pageId);
       },
+      opens: wikiService.wikiPageInUrlOpens,
       except: ["GET /export-jobs/:jobId"],
     }),
   );
@@ -63,7 +64,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
         request.body as Parameters<typeof wikiService.createWiki>[3],
       );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "wiki:created", { wiki: result.data });
+      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "wiki:created", { wikiId: result.data.id });
       return reply.status(201).send(success(result.data));
     },
   );
@@ -73,7 +74,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/wikis",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.listWikis(fastify.prisma, request.params.workspaceId);
+      const result = await wikiService.listWikis(fastify.prisma, request.params.workspaceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -84,7 +85,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.getWiki(fastify.prisma, request.params.wikiId);
+      const result = await wikiService.getWiki(fastify.prisma, request.params.wikiId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -95,9 +96,9 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.updateWiki(fastify.prisma, request.params.wikiId, request.body as Parameters<typeof wikiService.updateWiki>[2]);
+      const result = await wikiService.updateWiki(fastify.prisma, request.params.wikiId, request.user.id, request.body as Parameters<typeof wikiService.updateWiki>[3]);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-      fastify.socketService?.emitToWorkspace("", "wiki:updated", { wikiId: request.params.wikiId });
+      fastify.socketService?.emitToWorkspace(result.data.workspaceId, "wiki:updated", { wikiId: request.params.wikiId });
       return reply.send(success(result.data));
     },
   );
@@ -120,8 +121,8 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId/pages",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const body = request.body as Parameters<typeof wikiService.addPage>[2];
-      const result = await wikiService.addPage(fastify.prisma, request.params.wikiId, body);
+      const body = request.body as Parameters<typeof wikiService.addPage>[3];
+      const result = await wikiService.addPage(fastify.prisma, request.params.wikiId, request.user.id, body);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(201).send(success(result.data));
     },
@@ -157,7 +158,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId/staleness",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.getStaleness(fastify.prisma, request.params.wikiId);
+      const result = await wikiService.getStaleness(fastify.prisma, request.params.wikiId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

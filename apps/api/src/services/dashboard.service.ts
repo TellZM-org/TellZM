@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type {
   DashboardSummaryDTO,
   DashboardTaskDTO,
@@ -7,7 +7,8 @@ import type {
   TaskListFilters,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
-import { getAccessibleProjectIds } from "./permission-check.js";
+import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "./project-access/index.js";
+import { nameOfRun, RUN_NAME_TEMPLATE } from "./form-process/run-projects.js";
 
 // SLA tier the dashboard widget paints rows by. Mirrors the status-page banner
 // thresholds — 80% approaching, 100% overdue, 150%+ breached.
@@ -28,18 +29,18 @@ function elapsedToUrgency(elapsedPct: number): "approaching" | "overdue" | "brea
  */
 export async function listAtRiskProcesses(
   prisma: PrismaClient,
-  workspaceIds: string[],
+  accesses: readonly ProjectAccess[],
   limit = 25,
 ): Promise<AtRiskProcessDTO[]> {
-  if (workspaceIds.length === 0) return [];
+  if (accesses.length === 0) return [];
   const candidates = await prisma.formProcessInstance.findMany({
     where: {
-      workspaceId: { in: workspaceIds },
+      workspaceId: { in: accesses.map((access) => access.workspaceId) },
       status: { in: ["ACTIVE", "SLA_BREACHED"] },
       slaDeadline: { not: null },
     },
     include: {
-      template: { select: { name: true } },
+      template: { select: RUN_NAME_TEMPLATE },
       workspace: { select: { slug: true } },
       masterRecord: { select: { sourceEntityName: true } },
     },
@@ -77,7 +78,7 @@ export async function listAtRiskProcesses(
       instanceId: inst.id,
       templateId: inst.templateId,
       templateName: inst.template.name,
-      instanceName: inst.masterRecord?.sourceEntityName ?? inst.template.name,
+      instanceName: nameOfRun(accesses, inst, inst.template.name),
       workspaceSlug: inst.workspace.slug ?? "app",
       status: inst.status,
       triggeredAt: inst.triggeredAt.toISOString(),
@@ -126,7 +127,8 @@ type TaskWithRelations = {
   project: { name: string; color: string | null; workspace: { name: string; slug: string } };
 };
 
-function toTaskDTO(task: TaskWithRelations): DashboardTaskDTO {
+function toTaskDTO(accesses: ProjectAccess[], task: TaskWithRelations): DashboardTaskDTO {
+  const open = accesses.some((access) => access.workspaceId === task.workspaceId && canOpen(access, { projectId: task.projectId }));
   return {
     id: task.id,
     title: task.title,
@@ -135,11 +137,26 @@ function toTaskDTO(task: TaskWithRelations): DashboardTaskDTO {
     dueDate: task.dueDate?.toISOString() ?? "",
     projectId: task.projectId,
     projectName: task.project.name,
-    projectColor: task.project.color,
+    // A closed project has a name beside an assigned task, and nothing else.
+    projectColor: open ? task.project.color : null,
     workspaceId: task.workspaceId,
     workspaceName: task.project.workspace.name,
     workspaceSlug: task.project.workspace.slug,
   };
+}
+
+/** What the person sees in each workspace. */
+async function accessOf(prisma: PrismaClient, userId: string, workspaceIds: string[]): Promise<ProjectAccess[]> {
+  return Promise.all(workspaceIds.map((workspaceId) => getProjectAccess(prisma, userId, workspaceId)));
+}
+
+/** The person's own tasks, also those assigned to them in a closed project (spec 086). */
+function ownTasks(accesses: ProjectAccess[], userId: string, ...and: Prisma.TaskWhereInput[]): Prisma.TaskWhereInput {
+  return { OR: accesses.map((access) => taskWhere(access, { assigned: true }, { assigneeId: userId, deletedAt: null }, ...and)) };
+}
+
+function projectsIn(accesses: ProjectAccess[], ...and: Prisma.ProjectWhereInput[]): Prisma.ProjectWhereInput {
+  return { OR: accesses.map((access) => projectWhere(access, ...and)) };
 }
 
 // ─── getDashboardSummary ──────────────────────────────────────
@@ -175,11 +192,7 @@ export async function getDashboardSummary(
     };
   }
 
-  // Get accessible project IDs across all workspaces for permission filtering
-  const accessibleProjectIdSets = await Promise.all(
-    workspaceIds.map((wsId) => getAccessibleProjectIds(prisma, userId, wsId)),
-  );
-  const accessibleProjectIds = accessibleProjectIdSets.flat();
+  const accesses = await accessOf(prisma, userId, workspaceIds);
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -200,14 +213,11 @@ export async function getDashboardSummary(
     },
   } as const;
 
-  const excludedStatuses = ["done", "cancelled"];
-  const baseWhere = {
-    assigneeId: userId,
-    workspaceId: { in: workspaceIds },
-    projectId: { in: accessibleProjectIds },
-    status: { notIn: excludedStatuses },
-    dueDate: { not: null },
-  };
+  const mine = (...and: Prisma.TaskWhereInput[]) => ownTasks(accesses, userId, ...and);
+  const due = (dueDate: Prisma.DateTimeNullableFilter) => mine({ status: { notIn: ["done", "cancelled"] }, dueDate });
+  const overdue = due({ lt: todayStart });
+  const dueToday = due({ gte: todayStart, lte: todayEnd });
+  const upcoming = due({ gt: todayEnd, lte: weekFromNow });
 
   // Parallel queries
   const [
@@ -225,67 +235,46 @@ export async function getDashboardSummary(
   ] = await Promise.all([
     // Overdue tasks (dueDate < today start)
     prisma.task.findMany({
-      where: { deletedAt: null, ...baseWhere, dueDate: { lt: todayStart } },
+      where: overdue,
       include: taskInclude,
       orderBy: [{ priority: "asc" }, { dueDate: "asc" }],
       take: 20,
     }),
     // Due today
     prisma.task.findMany({
-      where: { deletedAt: null, ...baseWhere, dueDate: { gte: todayStart, lte: todayEnd } },
+      where: dueToday,
       include: taskInclude,
       orderBy: [{ priority: "asc" }, { dueDate: "asc" }],
       take: 10,
     }),
     // Upcoming (tomorrow to 7 days)
     prisma.task.findMany({
-      where: { deletedAt: null, ...baseWhere, dueDate: { gt: todayEnd, lte: weekFromNow } },
+      where: upcoming,
       include: taskInclude,
       orderBy: [{ dueDate: "asc" }, { priority: "asc" }],
       take: 15,
     }),
     // Counts (for "View all" links)
-    prisma.task.count({ where: { ...baseWhere, dueDate: { lt: todayStart } } }),
-    prisma.task.count({ where: { deletedAt: null, ...baseWhere, dueDate: { gte: todayStart, lte: todayEnd } } }),
-    prisma.task.count({ where: { ...baseWhere, dueDate: { gt: todayEnd, lte: weekFromNow } } }),
+    prisma.task.count({ where: overdue }),
+    prisma.task.count({ where: dueToday }),
+    prisma.task.count({ where: upcoming }),
     // Insights: completed this week
-    prisma.task.count({
-      where: { deletedAt: null,
-        assigneeId: userId,
-        workspaceId: { in: workspaceIds },
-        projectId: { in: accessibleProjectIds },
-        completedAt: { gte: thisWeekStart },
-      },
-    }),
+    prisma.task.count({ where: mine({ completedAt: { gte: thisWeekStart } }) }),
     // Insights: completed last week
-    prisma.task.count({
-      where: { deletedAt: null,
-        assigneeId: userId,
-        workspaceId: { in: workspaceIds },
-        projectId: { in: accessibleProjectIds },
-        completedAt: { gte: lastWeekStart, lt: thisWeekStart },
-      },
-    }),
+    prisma.task.count({ where: mine({ completedAt: { gte: lastWeekStart, lt: thisWeekStart } }) }),
     // Insights: created this week
-    prisma.task.count({
-      where: { deletedAt: null,
-        assigneeId: userId,
-        workspaceId: { in: workspaceIds },
-        projectId: { in: accessibleProjectIds },
-        createdAt: { gte: thisWeekStart },
-      },
-    }),
+    prisma.task.count({ where: mine({ createdAt: { gte: thisWeekStart } }) }),
     // Workspaces with projects (mirrors listProjects: archived + soft-deleted hidden)
     prisma.workspace.findMany({
       where: { id: { in: workspaceIds } },
       include: {
         company: { select: { effectivePlanKey: true } },
         projects: {
-          where: { archivedAt: null, deletedAt: null },
+          where: projectsIn(accesses, { archivedAt: null }),
           select: { id: true, slug: true, name: true, color: true },
           orderBy: { name: "asc" },
         },
-        _count: { select: { members: true, projects: { where: { archivedAt: null, deletedAt: null } } } },
+        _count: { select: { members: true } },
       },
     }),
     // Active routines user participates in
@@ -326,42 +315,38 @@ export async function getDashboardSummary(
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
   const projectsWithStats = await prisma.project.findMany({
-    where: {
-      id: { in: accessibleProjectIds },
-      archivedAt: null,
-      deletedAt: null,
-      status: { not: "ARCHIVED" },
-    },
+    where: projectsIn(accesses, { archivedAt: null, status: { not: "ARCHIVED" } }),
     select: { id: true, slug: true, name: true, color: true, workspaceId: true },
   });
 
-  const projIds = projectsWithStats.map((p) => p.id);
+  // Their projects are open: the list above asked.
+  const inThem = { projectId: { in: projectsWithStats.map((p) => p.id) }, deletedAt: null };
 
   // Batch: status counts per project (1 query)
   const statusCountsBatch = await prisma.task.groupBy({
     by: ["projectId", "status"],
-    where: { projectId: { in: projIds }, status: { notIn: ["cancelled"] } },
+    where: { ...inThem, status: { notIn: ["cancelled"] } },
     _count: true,
   });
 
   // Batch: overdue counts per project (1 query)
   const overdueCountsBatch = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { projectId: { in: projIds }, dueDate: { lt: now }, status: { notIn: ["done", "cancelled"] } },
+    where: { ...inThem, dueDate: { lt: now }, status: { notIn: ["done", "cancelled"] } },
     _count: true,
   });
 
   // Batch: last activity per project (1 query — get max updatedAt)
   const lastActivityBatch = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { projectId: { in: projIds } },
+    where: inThem,
     _max: { updatedAt: true },
   });
 
   // Batch: unassigned counts per project (1 query)
   const unassignedCountsBatch = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { projectId: { in: projIds }, assigneeId: null, status: { notIn: ["cancelled"] } },
+    where: { ...inThem, assigneeId: null, status: { notIn: ["cancelled"] } },
     _count: true,
   });
 
@@ -430,9 +415,9 @@ export async function getDashboardSummary(
 
   const summary: DashboardSummaryDTO = {
     tasks: {
-      overdue: overdueTasks.map(toTaskDTO),
-      dueToday: todayTasks.map(toTaskDTO),
-      upcoming: upcomingTasks.map(toTaskDTO),
+      overdue: overdueTasks.map((task) => toTaskDTO(accesses, task)),
+      dueToday: todayTasks.map((task) => toTaskDTO(accesses, task)),
+      upcoming: upcomingTasks.map((task) => toTaskDTO(accesses, task)),
       counts: { overdue: overdueCount, dueToday: todayCount, upcoming: upcomingCount },
     },
     insights: {
@@ -442,18 +427,15 @@ export async function getDashboardSummary(
       activeRoutinesCount: routinesData.length,
       routineCompletionRate,
     },
-    workspaces: workspacesData.map((w) => {
-      const filteredProjects = w.projects.filter((p) => accessibleProjectIds.includes(p.id));
-      return {
-        id: w.id,
-        name: w.name,
-        slug: w.slug,
-        plan: w.company.effectivePlanKey,
-        projectCount: filteredProjects.length,
-        memberCount: w._count.members,
-        projects: filteredProjects.map((p) => ({ id: p.id, slug: p.slug, name: p.name, color: p.color })),
-      };
-    }),
+    workspaces: workspacesData.map((w) => ({
+      id: w.id,
+      name: w.name,
+      slug: w.slug,
+      plan: w.company.effectivePlanKey,
+      projectCount: w.projects.length,
+      memberCount: w._count.members,
+      projects: w.projects,
+    })),
     routines: routinesData.map((r) => ({
       id: r.id,
       name: r.name,
@@ -462,7 +444,7 @@ export async function getDashboardSummary(
       hasActiveRun: r.runs.length > 0,
     })),
     projectInsights: limitedInsights,
-    atRiskProcesses: await listAtRiskProcesses(prisma, workspaceIds),
+    atRiskProcesses: await listAtRiskProcesses(prisma, accesses),
   };
 
   return { data: summary };
@@ -487,27 +469,23 @@ export async function getTaskList(
   const weekFromNow = new Date(now);
   weekFromNow.setDate(weekFromNow.getDate() + 7);
 
-  type DateFilter = { lt?: Date; gte?: Date; lte?: Date; gt?: Date; not?: null };
-  let dateFilter: DateFilter = { not: null };
+  let dateFilter: Prisma.DateTimeNullableFilter = { not: null };
   if (filters.group === "overdue") dateFilter = { lt: todayStart };
   else if (filters.group === "today") dateFilter = { gte: todayStart, lte: todayEnd };
   else if (filters.group === "upcoming") dateFilter = { gt: todayEnd, lte: weekFromNow };
 
-  const where = {
-    assigneeId: userId,
-    // A workspaceId from the QUERY is honoured only while it names one of the
-    // caller's ACTIVE workspaces (spec 078 R5) — a deactivated membership or a
-    // foreign id falls back to the active list instead of overriding it.
-    workspaceId:
-      filters.workspaceId && workspaceIds.includes(filters.workspaceId)
-        ? filters.workspaceId
-        : { in: workspaceIds },
+  // A workspaceId from the QUERY is honoured only while it names one of the
+  // caller's ACTIVE workspaces (spec 078 R5) — a deactivated membership or a
+  // foreign id falls back to the active list instead of overriding it.
+  const scoped = filters.workspaceId && workspaceIds.includes(filters.workspaceId) ? [filters.workspaceId] : workspaceIds;
+  const accesses = await accessOf(prisma, userId, scoped);
+  const where = ownTasks(accesses, userId, {
     status: { notIn: ["done", "cancelled"] },
     dueDate: dateFilter,
     ...(filters.projectId && { projectId: filters.projectId }),
     ...(filters.priority && { priority: filters.priority }),
     ...(filters.search && { title: { contains: filters.search, mode: "insensitive" as const } }),
-  };
+  });
 
   const [tasks, total] = await Promise.all([
     prisma.task.findMany({
@@ -530,7 +508,7 @@ export async function getTaskList(
 
   return {
     data: {
-      tasks: tasks.map(toTaskDTO),
+      tasks: tasks.map((task) => toTaskDTO(accesses, task)),
       meta: { page: filters.page, limit: filters.limit, total },
     },
   };

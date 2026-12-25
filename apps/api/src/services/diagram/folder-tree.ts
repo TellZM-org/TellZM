@@ -73,12 +73,13 @@ export async function collectDescendants(
     rootFolderId,
   );
 
-  // Boards live under the root itself as well as under every descendant folder.
+  // Boards live under the root itself as well as under every descendant folder. A board on a page belongs to that page:
+  // one that was put there before spec 086 still names the folder it came from.
   const folderScope = [rootFolderId, ...folderRows.map((f) => f.id)];
   const boardRows = await tx.$queryRawUnsafe<Array<{ id: string; ownerId: string }>>(
     `
     SELECT "id", "ownerId" FROM "Whiteboard"
-    WHERE "${cfg.boardParentColumn}" = ANY($1::text[]) AND "deletedAt" IS NULL
+    WHERE "${cfg.boardParentColumn}" = ANY($1::text[]) AND "homePageId" IS NULL AND "deletedAt" IS NULL
     `,
     folderScope,
   );

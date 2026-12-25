@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { FastifyInstance } from "fastify";
 import type { ManifestEntry } from "../lib/access-manifest.js";
+import { CORE_SCHEDULES, type ScheduleDefinition } from "../lib/schedules.js";
 import type { EditionModule, EditionModuleName, PublicPath } from "./ports.js";
 import { markEditionReady, setEditionPorts } from "./registry.js";
 
@@ -11,6 +12,7 @@ export type LoadedEditionModule = {
   ports: EditionModule["ports"];
   manifest: Record<string, ManifestEntry>;
   publicPaths: PublicPath[];
+  schedules: ScheduleDefinition[];
   registerPlugins?: EditionModule["registerPlugins"];
   registerRoutes?: EditionModule["registerRoutes"];
   startWorkers?: EditionModule["startWorkers"];
@@ -20,6 +22,8 @@ export type LoadedEdition = {
   modules: LoadedEditionModule[];
   manifestEntries: Record<string, ManifestEntry>;
   publicPaths: PublicPath[];
+  /** The core schedules and those of every loaded module: one list, registered before any worker starts. */
+  schedules: ScheduleDefinition[];
   startWorkers: () => Promise<void>;
 };
 
@@ -90,18 +94,36 @@ function mergeManifest(
   return merged;
 }
 
+function mergeSchedules(
+  base: ScheduleDefinition[],
+  addition: readonly ScheduleDefinition[],
+  source: string,
+): ScheduleDefinition[] {
+  const merged = [...base];
+  for (const schedule of addition) {
+    if (merged.some((known) => known.queue === schedule.queue && known.key === schedule.key)) {
+      throw new Error(`Duplicate schedule "${schedule.key}" on queue "${schedule.queue}" from edition module "${source}"`);
+    }
+    merged.push(schedule);
+  }
+  return merged;
+}
+
 function buildLoaded(modules: LoadedEditionModule[]): LoadedEdition {
   let manifestEntries: Record<string, ManifestEntry> = {};
   const publicPaths: PublicPath[] = [];
+  let schedules: ScheduleDefinition[] = [...CORE_SCHEDULES];
   for (const mod of modules) {
     manifestEntries = mergeManifest(manifestEntries, mod.manifest, mod.name);
     publicPaths.push(...mod.publicPaths);
+    schedules = mergeSchedules(schedules, mod.schedules, mod.name);
   }
 
   return {
     modules,
     manifestEntries,
     publicPaths,
+    schedules,
     async startWorkers() {
       if (process.env["VITEST"] === "true" || process.env["VITEST"] === "1") return;
       for (const mod of modules) {
@@ -122,6 +144,7 @@ function toLoadedModule(mod: EditionModule): LoadedEditionModule {
     ports: mod.ports,
     manifest: mod.manifest ?? {},
     publicPaths: mod.publicPaths ?? [],
+    schedules: [...(mod.schedules ?? [])],
     registerPlugins: mod.registerPlugins,
     registerRoutes: mod.registerRoutes,
     startWorkers: mod.startWorkers,

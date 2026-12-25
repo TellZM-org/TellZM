@@ -1,11 +1,14 @@
 import type { PrismaClient } from "@prisma/client";
+import { whoMayBeTold } from "../../../services/notification-about.js";
+import { aboutItem } from "../../../services/workflow/item-access.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
 import type { ActionRunContext } from "./registry.js";
 import type { Recipient } from "./config-schemas.js";
 
 // Recipients of a notify or email step (spec 080, catalogue "Other actions"). A recipient kind is
 // turned into a user id from the item task and the triggering person, and only active members of
-// the rule's workspace may receive anything. Each person left out is named with a reason.
+// the rule's workspace who can open the item of the run may receive a message about it (spec 086).
+// Each person left out is named with a reason.
 
 export type SkippedRecipient = { kind: string; userId?: string; reason: string };
 
@@ -52,4 +55,31 @@ export async function membersOf(
     else skipped.push({ kind: "user", userId, reason: "Not a member of this workspace" });
   }
   return { members, skipped };
+}
+
+/** Who gets a message of this run: members who can open the item it is about. */
+export async function toldOf(ctx: ActionRunContext, ids: readonly string[]): Promise<{ told: string[]; skipped: SkippedRecipient[] }> {
+  const { members, skipped } = await membersOf(ctx.prisma, ctx.workspaceId, ids);
+  const open = await whoMayBeTold(ctx.prisma, members, aboutItem(ctx.event));
+  const closedTo = members.filter((userId) => !open.has(userId));
+  return {
+    told: members.filter((userId) => open.has(userId)),
+    skipped: [...skipped, ...closedTo.map((userId) => ({ kind: "user", userId, reason: CANNOT_OPEN }))],
+  };
+}
+
+const CANNOT_OPEN = "Cannot open what this run is about";
+
+/** For a step that told some and left out others because they cannot open the item. */
+export function leftOutReason(skipped: readonly SkippedRecipient[]): { plainReason?: string } {
+  const count = skipped.filter(({ reason }) => reason === CANNOT_OPEN).length;
+  if (count === 0) return {};
+  return { plainReason: `${count === 1 ? "1 person was" : `${count} people were`} left out, because they cannot open what this run is about` };
+}
+
+/** Why nobody was left to tell. */
+export function nobodyReason(skipped: readonly SkippedRecipient[]): string {
+  return skipped.some(({ reason }) => reason === CANNOT_OPEN)
+    ? "No recipient can open what this run is about"
+    : "No recipient is a member of this workspace";
 }

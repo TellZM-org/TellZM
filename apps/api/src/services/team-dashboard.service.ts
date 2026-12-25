@@ -1,10 +1,12 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type {
   TeamDashboardDTO,
   TeamAnalyticsDTO,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
+import { getProjectAccess, openTask, taskWhere, type ProjectAccess } from "./project-access/index.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -22,7 +24,12 @@ async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: st
     },
   });
   if (!member) return null;
-  return { team, member };
+  return { team, member, projects: await getProjectAccess(prisma, userId, team.workspaceId) };
+}
+
+/** A team's figures hold the projects open to the reader (spec 086), the same ones in every number. */
+function tasksIn(projects: ProjectAccess, ...and: Prisma.TaskWhereInput[]): Prisma.TaskWhereInput {
+  return taskWhere(projects, { assigned: false }, { deletedAt: null }, ...and);
 }
 
 // ─── getTeamDashboard ─────────────────────────────────────────
@@ -51,28 +58,32 @@ export async function getTeamDashboard(
   if (!team) return { error: "NOT_FOUND", message: "Team not found" };
 
   const memberUserIds = team.members.map((m) => m.user.id);
+  const visible = await getVisiblePeople(prisma, userId, access.team.workspaceId);
+
+  const ofTeam = (...and: Prisma.TaskWhereInput[]) => tasksIn(access.projects, { assigneeId: { in: memberUserIds } }, ...and);
+  const notCancelled = ofTeam({ status: { notIn: ["cancelled"] } });
+  const overdue = ofTeam({ status: { notIn: ["done", "cancelled"] }, dueDate: { lt: now } });
 
   // Per-member workload (batched — 4 queries total instead of 4×N)
-  const wsId = access.team.workspaceId;
 
   // Batch: status counts per assignee (1 query)
   const memberStatusCounts = await prisma.task.groupBy({
     by: ["assigneeId", "status"],
-    where: { assigneeId: { in: memberUserIds }, workspaceId: wsId, status: { notIn: ["cancelled"] } },
+    where: notCancelled,
     _count: true,
   });
 
   // Batch: overdue per assignee (1 query)
   const memberOverdueCounts = await prisma.task.groupBy({
     by: ["assigneeId"],
-    where: { assigneeId: { in: memberUserIds }, workspaceId: wsId, status: { notIn: ["done", "cancelled"] }, dueDate: { lt: now } },
+    where: overdue,
     _count: true,
   });
 
   // Batch: current focus per member — get most recent in_progress task per assignee
   // Prisma doesn't support DISTINCT ON, so fetch recent in_progress tasks and pick first per assignee
   const focusTasks = await prisma.task.findMany({
-    where: { deletedAt: null, assigneeId: { in: memberUserIds }, workspaceId: wsId, status: "in_progress" },
+    where: ofTeam({ status: "in_progress" }),
     orderBy: { updatedAt: "desc" },
     select: { id: true, title: true, status: true, updatedAt: true, assigneeId: true, project: { select: { name: true } } },
     take: memberUserIds.length * 2, // fetch enough to cover all members
@@ -106,10 +117,7 @@ export async function getTeamDashboard(
   const members = team.members.map((m) => {
     const focus = focusMap.get(m.user.id);
     return {
-      id: m.user.id,
-      name: m.user.name,
-      email: m.user.email,
-      avatarUrl: m.user.avatarUrl,
+      ...withoutAddress(visible, m.user),
       openTasks: openMap.get(m.user.id) ?? 0,
       overdueTasks: overdueMap.get(m.user.id) ?? 0,
       inProgressTasks: inProgressMap.get(m.user.id) ?? 0,
@@ -129,17 +137,17 @@ export async function getTeamDashboard(
 
   // Task summary
   const [totalTasks, openTasks, inProgressTasks, doneTasks, overdueTasks] = await Promise.all([
-    prisma.task.count({ where: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: { notIn: ["cancelled"] } } }),
-    prisma.task.count({ where: { deletedAt: null, assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: "todo" } }),
-    prisma.task.count({ where: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: { in: ["in_progress", "in_review"] } } }),
-    prisma.task.count({ where: { deletedAt: null, assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: "done" } }),
-    prisma.task.count({ where: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: { notIn: ["done", "cancelled"] }, dueDate: { lt: now } } }),
+    prisma.task.count({ where: notCancelled }),
+    prisma.task.count({ where: ofTeam({ status: "todo" }) }),
+    prisma.task.count({ where: ofTeam({ status: { in: ["in_progress", "in_review"] } }) }),
+    prisma.task.count({ where: ofTeam({ status: "done" }) }),
+    prisma.task.count({ where: overdue }),
   ]);
 
   // Project breakdown
   const projectGroups = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, status: { notIn: ["cancelled"] } },
+    where: notCancelled,
     _count: true,
   });
 
@@ -153,7 +161,7 @@ export async function getTeamDashboard(
   // Batch: done counts per project (1 query instead of N)
   const projDoneCounts = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { projectId: { in: projectIds }, assigneeId: { in: memberUserIds }, status: "done" },
+    where: ofTeam({ status: "done" }),
     _count: true,
   });
   const projDoneMap = new Map(projDoneCounts.map((d) => [d.projectId, d._count]));
@@ -161,7 +169,7 @@ export async function getTeamDashboard(
   // Batch: overdue counts per project (1 query instead of N)
   const projOverdueCounts = await prisma.task.groupBy({
     by: ["projectId"],
-    where: { projectId: { in: projectIds }, assigneeId: { in: memberUserIds }, status: { notIn: ["done", "cancelled"] }, dueDate: { lt: now } },
+    where: overdue,
     _count: true,
   });
   const projOverdueMap = new Map(projOverdueCounts.map((o) => [o.projectId, o._count]));
@@ -181,7 +189,7 @@ export async function getTeamDashboard(
   // Activity feed (last 20)
   const activityLogs = await prisma.activityLog.findMany({
     where: {
-      task: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId },
+      task: taskWhere(access.projects, { assigned: false }, { assigneeId: { in: memberUserIds } }),
     },
     orderBy: { createdAt: "desc" },
     take: 20,
@@ -206,6 +214,8 @@ export async function getTeamDashboard(
 
   const activity = activityLogs.map((a) => {
     const actor = a.actorId ? actorMap.get(a.actorId) : null;
+    // From which project to which: one of them can be closed to the reader.
+    const values = a.type === "moved_project" ? null : a;
     return {
       id: a.id,
       type: a.type,
@@ -213,15 +223,15 @@ export async function getTeamDashboard(
       taskTitle: a.task.title,
       actorName: actor?.name ?? null,
       actorAvatarUrl: actor?.avatarUrl ?? null,
-      before: typeof a.before === "string" ? a.before : undefined,
-      after: typeof a.after === "string" ? a.after : undefined,
+      before: typeof values?.before === "string" ? values.before : undefined,
+      after: typeof values?.after === "string" ? values.after : undefined,
       createdAt: a.createdAt.toISOString(),
     };
   });
 
   // Pinned tasks
   const pins = await prisma.teamPinnedTask.findMany({
-    where: { teamId },
+    where: { teamId, task: tasksIn(access.projects) },
     include: {
       task: { select: { id: true, title: true, status: true, priority: true, project: { select: { name: true } } } },
       pinner: { select: { name: true } },
@@ -242,11 +252,7 @@ export async function getTeamDashboard(
 
   // Blockers (tasks with status "blocked")
   const blockedTasks = await prisma.task.findMany({
-    where: { deletedAt: null,
-      assigneeId: { in: memberUserIds },
-      workspaceId: access.team.workspaceId,
-      status: "blocked",
-    },
+    where: ofTeam({ status: "blocked" }),
     select: {
       id: true,
       title: true,
@@ -267,8 +273,14 @@ export async function getTeamDashboard(
 
   return {
     data: {
-      team: { id: team.id, name: team.name, description: team.description, color: team.color, leadId: team.leadId },
-      members: members.sort((a, b) => b.openTasks - a.openTasks),
+      team: {
+        id: team.id,
+        name: team.name,
+        description: team.description,
+        color: team.color,
+        leadId: team.leadId !== null && seesPerson(visible, team.leadId) ? team.leadId : null,
+      },
+      members: members.filter(({ id }) => seesPerson(visible, id)).sort((a, b) => b.openTasks - a.openTasks),
       summary: { totalTasks, openTasks, inProgressTasks, doneTasks, overdueTasks },
       projectBreakdown: projectBreakdown.sort((a, b) => b.taskCount - a.taskCount),
       activity,
@@ -306,12 +318,9 @@ export async function getTeamAnalytics(
   startDate.setDate(startDate.getDate() - weeks * 7);
 
   // Weekly completed counts
+  const completed = tasksIn(access.projects, { assigneeId: { in: memberUserIds }, completedAt: { gte: startDate } });
   const completedTasks = await prisma.task.findMany({
-    where: { deletedAt: null,
-      assigneeId: { in: memberUserIds },
-      workspaceId: access.team.workspaceId,
-      completedAt: { gte: startDate },
-    },
+    where: completed,
     select: { completedAt: true },
   });
 
@@ -348,8 +357,9 @@ export async function getTeamAnalytics(
   });
 
   // Member contributions
+  const visible = await getVisiblePeople(prisma, userId, access.team.workspaceId);
   const memberUsers = await prisma.user.findMany({
-    where: { id: { in: memberUserIds } },
+    where: { id: { in: memberUserIds.filter((id) => seesPerson(visible, id)) } },
     select: { id: true, name: true, avatarUrl: true },
   });
 
@@ -357,17 +367,17 @@ export async function getTeamAnalytics(
   const [completedByMember, createdByMember, commentsByMember] = await Promise.all([
     prisma.task.groupBy({
       by: ["assigneeId"],
-      where: { assigneeId: { in: memberUserIds }, workspaceId: access.team.workspaceId, completedAt: { gte: startDate } },
+      where: completed,
       _count: true,
     }),
     prisma.task.groupBy({
       by: ["creatorId"],
-      where: { creatorId: { in: memberUserIds }, workspaceId: access.team.workspaceId, createdAt: { gte: startDate } },
+      where: tasksIn(access.projects, { creatorId: { in: memberUserIds }, createdAt: { gte: startDate } }),
       _count: true,
     }),
     prisma.comment.groupBy({
       by: ["authorId"],
-      where: { authorId: { in: memberUserIds }, task: { workspaceId: access.team.workspaceId }, createdAt: { gte: startDate } },
+      where: { authorId: { in: memberUserIds }, task: tasksIn(access.projects), createdAt: { gte: startDate } },
       _count: true,
     }),
   ]);
@@ -387,12 +397,7 @@ export async function getTeamAnalytics(
 
   // Average completion time
   const doneTasks = await prisma.task.findMany({
-    where: { deletedAt: null,
-      assigneeId: { in: memberUserIds },
-      workspaceId: access.team.workspaceId,
-      completedAt: { gte: startDate },
-      status: "done",
-    },
+    where: { AND: [completed, { status: "done" }] },
     select: { createdAt: true, completedAt: true },
   });
 
@@ -428,12 +433,10 @@ export async function pinTask(
 
   // The taskId arrives in the request BODY, which the URL guard cannot see
   // (spec 078 §2 item 5): the pinned task must belong to the team's own
-  // workspace, and a foreign or missing task answers the same NOT_FOUND.
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { workspaceId: true, deletedAt: true },
-  });
-  if (!task || task.deletedAt !== null || task.workspaceId !== access.team.workspaceId) {
+  // workspace. Closed, foreign and missing are one answer.
+  const task = await openTask(prisma, taskId, userId, "change");
+  if ("error" in task) return task;
+  if (task.task.workspaceId !== access.team.workspaceId) {
     return { error: "NOT_FOUND", message: "Task not found" };
   }
 
@@ -447,8 +450,11 @@ export async function pinTask(
     }
   }
 
+  // A pin shows the task to the whole team. Being assigned to it is not enough for that (spec 086).
+  if (task.via !== "project") return { error: "FORBIDDEN", message: "Only tasks of projects you can open can be pinned" };
+
   // Check max pins
-  const pinCount = await prisma.teamPinnedTask.count({ where: { teamId } });
+  const pinCount = await prisma.teamPinnedTask.count({ where: { teamId, task: tasksIn(access.projects) } });
   if (pinCount >= 10) return { error: "VALIDATION", message: "Maximum 10 pinned tasks per team" };
 
   // Check duplicate
@@ -483,7 +489,7 @@ export async function unpinTask(
   }
 
   const existing = await prisma.teamPinnedTask.findUnique({
-    where: { teamId_taskId: { teamId, taskId } },
+    where: { teamId_taskId: { teamId, taskId }, task: tasksIn(access.projects) },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Pin not found" };
 

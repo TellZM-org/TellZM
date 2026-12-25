@@ -23,7 +23,8 @@ import * as instantiateService from "../../page/page-instantiate.service.js";
 import * as galleryService from "../../page/page-gallery.service.js";
 import * as fingerprintService from "../../page/page-fingerprint.service.js";
 import { listBacklinks } from "../../page/page-backlink.service.js";
-import { assertProjectInWorkspace } from "./tenancy.js";
+import { actionProjectRefusal } from "../../page/page-place.js";
+import { assertPageOpens, assertProjectInWorkspace } from "./tenancy.js";
 import type { ToolDefinition, ToolContext } from "./types.js";
 import { stringArg, numberArg, boolArg, stringArrayArg } from "./types.js";
 import { McpServiceError, throwMcpIfPlanError } from "../errors.js";
@@ -143,31 +144,25 @@ function readableContent(row: ReadableRow, format: ReadFormat): { content: unkno
 // guard never discloses that an id exists in another workspace. classify() in
 // mcp-server.ts maps an Error whose message contains "not found" to NOT_FOUND.
 
+// Within the workspace the person must be able to read the page: a page of a closed project is "not found" too
+// (spec 086). Archived pages pass, because tools list and restore them.
+
 async function assertPageInWorkspace(ctx: ToolContext, pageId: string | undefined): Promise<void> {
-  if (!pageId) throw new Error("Page not found");
-  const found = await ctx.prisma.page.findFirst({
-    where: { id: pageId, workspaceId: ctx.connection.workspaceId },
-    select: { id: true },
-  });
-  if (!found) throw new Error("Page not found");
+  await assertPageOpens(ctx, pageId, "Page not found", { allowDeleted: true });
 }
 
 async function assertBlockInWorkspace(ctx: ToolContext, blockId: string | undefined): Promise<void> {
-  if (!blockId) throw new Error("Block not found");
-  const found = await ctx.prisma.pageBlock.findFirst({
-    where: { id: blockId, page: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
-  });
-  if (!found) throw new Error("Block not found");
+  const found = blockId
+    ? await ctx.prisma.pageBlock.findUnique({ where: { id: blockId }, select: { pageId: true } })
+    : null;
+  await assertPageOpens(ctx, found?.pageId, "Block not found", { allowDeleted: true });
 }
 
 async function assertCommentInWorkspace(ctx: ToolContext, commentId: string | undefined): Promise<void> {
-  if (!commentId) throw new Error("Comment not found");
-  const found = await ctx.prisma.pageComment.findFirst({
-    where: { id: commentId, page: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
-  });
-  if (!found) throw new Error("Comment not found");
+  const found = commentId
+    ? await ctx.prisma.pageComment.findUnique({ where: { id: commentId }, select: { pageId: true } })
+    : null;
+  await assertPageOpens(ctx, found?.pageId, "Comment not found", { allowDeleted: true });
 }
 
 // A template is visible to this connection iff it belongs to the caller's
@@ -249,7 +244,7 @@ export function getPageTools(): ToolDefinition[] {
         if (!pageId) throw new Error("pageId is required");
         const format = formatArg(args);
         await assertPageInWorkspace(ctx, pageId);
-        const page = svcUnwrap(await pageService.getPage(ctx.prisma, pageId));
+        const page = svcUnwrap(await pageService.getPage(ctx.prisma, pageId, ctx.connection.userId));
         if (page.blocks === undefined) return page;
         return { ...page, blocks: page.blocks.map((b) => ({ ...b, ...readableContent(b, format) })) };
       },
@@ -364,8 +359,8 @@ export function getPageTools(): ToolDefinition[] {
         const pageId = stringArg(args, "pageId");
         if (!pageId) throw new Error("pageId is required");
         await assertPageInWorkspace(ctx, pageId);
-        // One reader, one filter: only sources in the page's workspace that are not deleted.
-        const listed = await listBacklinks(ctx.prisma, pageId);
+        // One reader, one filter: only sources in the page's workspace that are not deleted and open to the person.
+        const listed = await listBacklinks(ctx.prisma, pageId, ctx.connection.userId);
         if ("error" in listed) throw new Error(listed.message);
         // The source pages' icon and status, for exactly the sources the service listed.
         const sources = await ctx.prisma.page.findMany({
@@ -514,7 +509,10 @@ export function getPageTools(): ToolDefinition[] {
               properties: { path: ["__idempotencyKey"], equals: idempotencyKey },
             },
           });
-          if (existing) return { deduplicated: true, page: existing };
+          if (existing) {
+            await assertPageOpens(ctx, existing.id, "Idempotency key already used", { allowDeleted: true });
+            return { deduplicated: true, page: existing };
+          }
         }
 
         const properties: Record<string, unknown> = args["properties"] as Record<string, unknown> ?? {};
@@ -526,6 +524,8 @@ export function getPageTools(): ToolDefinition[] {
         if (blocks?.length) {
           const rejected = blockService.firstRejectedBlock(blocks);
           if (rejected) svcUnwrap(rejected);
+          const closed = await actionProjectRefusal(ctx.prisma, ctx.connection, blocks.flatMap((block) => block.props?.["actions"] ?? []));
+          if (closed) svcUnwrap(closed);
         }
 
         const result = await pageService.createPage(ctx.prisma, {
@@ -934,15 +934,10 @@ export function getPageTools(): ToolDefinition[] {
         const pageId = stringArg(args, "pageId");
         if (!pageId) throw new Error("pageId is required");
         await assertPageInWorkspace(ctx, pageId);
-        const parentPageId = stringArg(args, "parentPageId");
-        const projectId = stringArg(args, "projectId");
-        // The destination must live in this workspace — a foreign parent or
-        // project id would plant the page inside another workspace's tree.
-        if (parentPageId) await assertPageInWorkspace(ctx, parentPageId);
-        if (projectId) await assertProjectInWorkspace(ctx, projectId);
+        // The service asks the destination: of this workspace and open to the person.
         return svcUnwrap(await pageService.movePage(ctx.prisma, pageId, {
-          parentPageId: parentPageId ?? null,
-          projectId,
+          parentPageId: stringArg(args, "parentPageId") ?? null,
+          projectId: stringArg(args, "projectId"),
         }, ctx.connection.userId));
       },
     },
@@ -1013,7 +1008,7 @@ export function getPageTools(): ToolDefinition[] {
         const pageId = stringArg(args, "pageId");
         if (!pageId) throw new Error("pageId is required");
         await assertPageInWorkspace(ctx, pageId);
-        return svcUnwrap(await pageService.restorePage(ctx.prisma, pageId));
+        return svcUnwrap(await pageService.restorePage(ctx.prisma, pageId, ctx.connection.userId));
       },
     },
 
@@ -1256,6 +1251,7 @@ export function getPageTools(): ToolDefinition[] {
         const projectId = stringArg(args, "projectId");
         if (!pageId || !projectId) throw new Error("pageId and projectId are required");
         await assertPageInWorkspace(ctx, pageId);
+        await assertProjectInWorkspace(ctx, projectId);
 
         // Right after the anchor, resolved under the page lock or in the page's live document (R-D9).
         const afterBlockId = stringArg(args, "afterBlockId");

@@ -3,7 +3,8 @@
 import { useState, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDashboard } from "../../hooks/useDashboard";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
 import { qk } from "../../lib/queryKeys";
 import { TaskSection } from "./TaskSection";
 import { QuickActions } from "./QuickActions";
@@ -18,6 +19,8 @@ import { AtRiskProcessesWidget } from "./AtRiskProcessesWidget";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useIsGuest } from "../../hooks/useWorkspace";
+import { NoProjects } from "../access/NoProjects";
 
 type DashboardPageProps = {
   workspaceId?: string;
@@ -27,18 +30,24 @@ type DashboardPageProps = {
 
 export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: DashboardPageProps = {}) {
   const companySlug = useCompanySlug();
-  const { hasCapability } = useMyCapabilities(workspaceId);
+  const { mayCreateProjects, hasOpenProjects } = useMyCapabilities(workspaceId);
+  const isViewOnly = useIsGuest(workspaceId);
   const { data, isLoading, error } = useDashboard(workspaceId);
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
 
   const handleCompleteTask = useCallback(
     async (taskId: string) => {
-      await api.patch(`/tasks/${taskId}`, { status: "done" });
+      try {
+        await api.patch(`/tasks/${taskId}`, { status: "done" });
+      } catch (err) {
+        toast("error", errorText(err, "The task could not be completed."));
+      }
       void queryClient.invalidateQueries({ queryKey: qk.dashboard() });
     },
-    [queryClient],
+    [queryClient, toast],
   );
 
   if (isLoading) {
@@ -91,7 +100,8 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
         <QuickActions
           onNewTask={() => setTaskDialogOpen(true)}
           onNewProject={() => setProjectDialogOpen(true)}
-          showNewProject={hasCapability("create_projects")}
+          showNewTask={!isViewOnly && hasOpenProjects !== false}
+          showNewProject={mayCreateProjects}
         />
 
         {/* Insights */}
@@ -102,12 +112,14 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
         <AtRiskProcessesWidget processes={data.atRiskProcesses ?? []} />
 
         {/* Project Insights */}
-        {data.projectInsights.length === 0 &&
+        {hasOpenProjects === false ? (
+          <NoProjects workspaceId={workspaceId} onCreate={() => setProjectDialogOpen(true)} />
+        ) : data.projectInsights.length === 0 &&
         data.workspaces.every((w) => w.projectCount === 0) ? (
           <EmptyProjectState
             onCreateProject={() => setProjectDialogOpen(true)}
             workspaceName={workspaceName}
-            showCreate={hasCapability("create_projects")}
+            showCreate={mayCreateProjects}
           />
         ) : data.projectInsights.length > 0 ? (
           <ProjectInsights projects={data.projectInsights} />
@@ -132,7 +144,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
                 variant="danger"
                 groupParam="overdue"
                 workspaceId={workspaceId}
-                onCompleteTask={(id) => void handleCompleteTask(id)}
+                onCompleteTask={isViewOnly ? undefined : (id) => void handleCompleteTask(id)}
               />
             )}
             {data.tasks.dueToday.length > 0 && (
@@ -143,7 +155,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
                 variant="warning"
                 groupParam="today"
                 workspaceId={workspaceId}
-                onCompleteTask={(id) => void handleCompleteTask(id)}
+                onCompleteTask={isViewOnly ? undefined : (id) => void handleCompleteTask(id)}
               />
             )}
             {data.tasks.upcoming.length > 0 && (
@@ -154,7 +166,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
                 variant="default"
                 groupParam="upcoming"
                 workspaceId={workspaceId}
-                onCompleteTask={(id) => void handleCompleteTask(id)}
+                onCompleteTask={isViewOnly ? undefined : (id) => void handleCompleteTask(id)}
               />
             )}
           </div>

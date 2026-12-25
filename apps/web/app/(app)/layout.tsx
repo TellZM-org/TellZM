@@ -6,6 +6,7 @@ import { Sidebar } from "../../src/components/layout/Sidebar";
 import { TopBar } from "../../src/components/layout/TopBar";
 import { ShellBannerOuter, ShellBannerInner } from "@edition/shell";
 import { SocketBridge } from "../../src/lib/socket-bridge";
+import { GuideHost } from "../../src/components/guide/GuideHost";
 import { CommandPalette } from "../../src/components/layout/CommandPalette";
 import { LastWorkspaceTracker } from "../../src/components/layout/LastWorkspaceTracker";
 import { VersionHistoryPanel } from "../../src/components/versions/VersionHistoryPanel";
@@ -41,6 +42,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <VersionHistoryPanel />
+        <GuideHost />
       </div>
     </Providers>
   );

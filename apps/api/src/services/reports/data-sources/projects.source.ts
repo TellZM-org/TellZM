@@ -7,9 +7,22 @@ import type {
   BurndownData,
   LeaderboardData,
   BarChartData,
+  ChartSeries,
   NumberTileData,
 } from "@axon/shared-types";
-import { getAccessibleProjectIds } from "../../permission-check.js";
+import { getProjectAccess, openProjectIds } from "../../project-access/index.js";
+
+export type MetricOptions = {
+  /** Called with every project the figure is calculated from, also more than once. */
+  onProjects?: (projectIds: string[]) => void;
+  /** Called when the labels of the figure are text that people typed: names, addresses, anything. */
+  onTypedLabels?: () => void;
+  /** Leaves out the small line of a number tile, which costs up to 30 queries. */
+  withoutTrendLine?: boolean;
+};
+
+/** Fields whose values are chosen from a list or calculated with, not typed freely. */
+const FIXED_LABEL_FIELDS = new Set(["SELECT", "MULTI_SELECT", "CHECKBOX", "NUMBER", "DATE"]);
 
 const TERMINAL = new Set(["done", "completed"]);
 
@@ -73,8 +86,7 @@ function drillDownWhere(config: WidgetConfig): Record<string, unknown> {
 // ─── Sparkline / comparison helper ───────────────────────────
 
 async function withSparkline(
-  _prisma: PrismaClient,
-  _projectIds: string[],
+  options: MetricOptions,
   config: WidgetConfig,
   countFn: (dateFilter: { createdAt?: { gte: Date; lte: Date } }) => Promise<number>,
   baseResult: { value: number; label: string },
@@ -83,7 +95,7 @@ async function withSparkline(
 
   // Build sparkline — max 30 points
   const sparkline: number[] = [];
-  if (current) {
+  if (current && !options.withoutTrendLine) {
     const step = Math.max(1, Math.ceil(days / 30));
     let cursor = new Date(current.gte);
     while (cursor <= current.lte && sparkline.length < 30) {
@@ -127,6 +139,29 @@ async function withSparkline(
   };
 }
 
+/** The projects a figure is calculated from: those the person may see, narrowed by the tile and the drill-down. */
+async function projectsOfFigure(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  config: WidgetConfig,
+): Promise<string[]> {
+  let projectIds = await openProjectIds(prisma, await getProjectAccess(prisma, userId, workspaceId));
+  if (config.sourceIds?.length) {
+    const allowed = new Set(projectIds);
+    projectIds = config.sourceIds.filter((id) => allowed.has(id));
+  }
+  // A projectId drill-down may only NARROW the allowed set: a value outside it
+  // leaves nothing to query (an empty result, not an error). Letting the
+  // drill-down fragment overwrite `projectId: { in: projectIds }` downstream
+  // would scope the queries to a foreign project instead.
+  const drillDown = config.drillDown;
+  if (drillDown?.field === "projectId") {
+    projectIds = projectIds.filter((id) => id === drillDown.value);
+  }
+  return projectIds;
+}
+
 // ─── Main query entry-point ───────────────────────────────────
 
 export async function queryProjectMetric(
@@ -134,29 +169,11 @@ export async function queryProjectMetric(
   workspaceId: string,
   userId: string,
   config: WidgetConfig,
+  options: MetricOptions = {},
 ): Promise<unknown> {
-  const projectIds = await getAccessibleProjectIds(prisma, userId, workspaceId);
-  if (config.sourceIds?.length) {
-    const allowed = new Set(projectIds);
-    const filtered = config.sourceIds.filter((id) => allowed.has(id));
-    if (filtered.length === 0) return { series: [] };
-    projectIds.length = 0;
-    projectIds.push(...filtered);
-  }
+  const projectIds = await projectsOfFigure(prisma, workspaceId, userId, config);
+  options.onProjects?.([...projectIds]);
   if (projectIds.length === 0) return { series: [] };
-
-  // A projectId drill-down may only NARROW the allowed set. Intersect it with
-  // the accessible projects here — a value outside the set leaves nothing to
-  // query (an empty result, not an error). Letting the drill-down fragment
-  // overwrite `projectId: { in: projectIds }` downstream would scope the
-  // queries to a foreign project instead.
-  if (config.drillDown?.field === "projectId") {
-    const narrowed = projectIds.includes(config.drillDown.value) ? [config.drillDown.value] : [];
-    projectIds.length = 0;
-    projectIds.push(...narrowed);
-    if (projectIds.length === 0) return { series: [] };
-  }
-
   const dateRange = getDateRange(config);
   const dateFilter = dateRange.gte ? { createdAt: dateRange } : {};
   const ddWhere = drillDownWhere(config);
@@ -175,8 +192,7 @@ export async function queryProjectMetric(
         },
       });
       return withSparkline(
-        prisma,
-        projectIds,
+        options,
         config,
         (df) =>
           prisma.task.count({
@@ -197,8 +213,7 @@ export async function queryProjectMetric(
         where: { projectId: { in: projectIds }, deletedAt: null, ...dateFilter, ...ddWhere },
       });
       return withSparkline(
-        prisma,
-        projectIds,
+        options,
         config,
         (df) =>
           prisma.task.count({
@@ -212,6 +227,7 @@ export async function queryProjectMetric(
       const current = await prisma.task.count({
         where: {
           projectId: { in: projectIds },
+          deletedAt: null,
           dueDate: { lt: new Date() },
           status: { notIn: ["done", "completed"] },
           ...ddWhere,
@@ -220,13 +236,13 @@ export async function queryProjectMetric(
       // Overdue is a point-in-time metric; we can't meaningfully slice by createdAt,
       // so we compute previous as tasks that were overdue at the end of the previous period.
       return withSparkline(
-        prisma,
-        projectIds,
+        options,
         config,
         (df) =>
           prisma.task.count({
             where: {
               projectId: { in: projectIds },
+              deletedAt: null,
               dueDate: df.createdAt ? { lt: df.createdAt.lte } : { lt: new Date() },
               status: { notIn: ["done", "completed"] },
               ...ddWhere,
@@ -252,8 +268,7 @@ export async function queryProjectMetric(
       const currentValue = total > 0 ? Math.round((done / total) * 100) : 0;
 
       return withSparkline(
-        prisma,
-        projectIds,
+        options,
         config,
         async (df) => {
           const t = await prisma.task.count({
@@ -304,7 +319,7 @@ export async function queryProjectMetric(
         },
         select: { assigneeId: true, assignee: { select: { name: true, email: true } } },
       });
-      const map = new Map<string, { label: string; value: number }>();
+      const map = new Map<string, ChartSeries>();
       for (const t of tasks) {
         const key = t.assigneeId ?? "__unassigned__";
         const label = t.assigneeId
@@ -312,7 +327,7 @@ export async function queryProjectMetric(
           : "Unassigned";
         const existing = map.get(key);
         if (existing) existing.value++;
-        else map.set(key, { label, value: 1 });
+        else map.set(key, { label, value: 1, ...(t.assigneeId ? { userId: t.assigneeId } : {}) });
       }
       return { series: Array.from(map.values()).sort((a, b) => b.value - a.value) };
     }
@@ -629,11 +644,12 @@ export async function queryProjectMetric(
       // Group by assignee
       const assigneeMap = new Map<
         string,
-        { label: string; total: number; met: number }
+        { userId: string; label: string; total: number; met: number }
       >();
       for (const t of tasks) {
         const key = t.assigneeId!;
         const entry = assigneeMap.get(key) ?? {
+          userId: key,
           label: t.assignee?.name ?? t.assignee?.email ?? key,
           total: 0,
           met: 0,
@@ -647,7 +663,7 @@ export async function queryProjectMetric(
 
       const series = Array.from(assigneeMap.values())
         .filter((e) => e.total > 0)
-        .map((e) => ({ label: e.label, value: Math.round((e.met / e.total) * 100) }))
+        .map((e) => ({ label: e.label, value: Math.round((e.met / e.total) * 100), userId: e.userId }))
         .sort((a, b) => b.value - a.value);
 
       return { series } satisfies BarChartData;
@@ -709,7 +725,7 @@ export async function queryProjectMetric(
       if (!fieldName) return { value: 0, label: config.metric };
 
       const field = await prisma.customField.findFirst({
-        where: { name: fieldName, project: { workspaceId } },
+        where: { name: fieldName, projectId: { in: projectIds } },
         select: { id: true },
       });
       if (!field) return { value: 0, label: fieldName };
@@ -758,16 +774,17 @@ export async function queryProjectMetric(
 
       const [valueField, groupField] = await Promise.all([
         prisma.customField.findFirst({
-          where: { name: fieldName, project: { workspaceId } },
+          where: { name: fieldName, projectId: { in: projectIds } },
           select: { id: true },
         }),
         prisma.customField.findFirst({
-          where: { name: groupFieldName, project: { workspaceId } },
-          select: { id: true },
+          where: { name: groupFieldName, projectId: { in: projectIds } },
+          select: { id: true, type: true },
         }),
       ]);
 
       if (!valueField || !groupField) return { series: [] };
+      if (!FIXED_LABEL_FIELDS.has(groupField.type)) options.onTypedLabels?.();
 
       // Fetch all relevant tasks and their field values
       const taskIds = (

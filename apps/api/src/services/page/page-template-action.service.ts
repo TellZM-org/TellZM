@@ -1,4 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
+import { hasCapability } from "../permission-resolver.service.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
 import { BLOCK_LOAD_ORDER } from "./block-order.js";
@@ -7,6 +9,9 @@ import { assertCanCreate } from "../../edition/entitlements.js";
 import { countSeatCapAdds, scheduleSeatSync } from "../../edition/entitlements.js";
 import { updateBlockRaw } from "./page-block.service.js";
 import { publishMemberJoined, type MemberJoin } from "../workflow/member-events.js";
+import { createProjectWithOwner } from "../project-create.js";
+import { openPlace, scheduledPlace } from "./page-place.js";
+import { isActiveWorkspaceMember } from "../workspace-membership.service.js";
 
 function resolveConfigPlaceholders(
   config: Record<string, unknown>,
@@ -54,23 +59,29 @@ async function createTaskRows(
 
 /**
  * Why a task target is refused, or null. The project id and the section ids come from the
- * action config after variable substitution, so they prove nothing about tenancy: the project
- * must be a live project of THIS page's workspace, and each section a section of that project.
+ * action config after variable substitution, so they prove nothing: the project must be a live
+ * project of THIS page's workspace in which the person may change something (spec 086; for a
+ * schedule, the person who made it, until they leave: like its page, its tasks go on after that),
+ * and each section a section of that project. A closed project answers like one of another workspace.
  */
 async function taskTargetRefusal(
   prisma: PrismaClient,
   workspaceId: string,
+  userId: string,
   projectId: string | undefined,
   sectionIds: (string | undefined)[],
+  scheduled: boolean,
 ): Promise<string | null> {
-  const project = projectId
-    ? await prisma.project.findFirst({ where: { id: projectId, workspaceId, deletedAt: null }, select: { id: true } })
-    : null;
-  if (!project) return "create_tasks: the project is not in this workspace";
+  if (!projectId) return "create_tasks: the project is not in this workspace";
+  const nobodyLeftToAsk = scheduled && !(await isActiveWorkspaceMember(prisma, workspaceId, userId));
+  const place = await (nobodyLeftToAsk
+    ? scheduledPlace(prisma, { workspaceId, projectId })
+    : openPlace(prisma, { workspaceId, userId, projectId }));
+  if ("error" in place) return "create_tasks: the project is not in this workspace";
   for (const sectionId of new Set(sectionIds)) {
     if (!sectionId) continue;
     const section = await prisma.section.findFirst({
-      where: { id: sectionId, projectId: project.id },
+      where: { id: sectionId, projectId },
       select: { id: true },
     });
     if (!section) return "create_tasks: a section is not in the project";
@@ -87,6 +98,7 @@ export async function executeTemplateActions(
   pageId?: string,
   /** The task changes this run makes; see createTaskRows. */
   taskChanges?: TaskChange[],
+  opts: { scheduled?: boolean } = {},
 ): Promise<ActionResult[]> {
   const sorted = [...actions].sort((a, b) => a.order - b.order);
   const results: ActionResult[] = [];
@@ -115,9 +127,7 @@ export async function executeTemplateActions(
 
           const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Date.now().toString(36);
 
-          const project = await prisma.project.create({
-            data: { workspaceId, name, slug, creatorId: userId },
-          });
+          const project = await createProjectWithOwner(prisma, userId, { workspaceId, name, slug });
 
           if (sections.length > 0) {
             await prisma.section.createMany({ data: sections.map((s: string, i: number) => ({ projectId: project.id, name: s, sortOrder: i })) });
@@ -263,7 +273,7 @@ export async function executeTemplateActions(
         case "create_tasks": {
           const projectId = config.projectId as string;
           const tasks = (config.tasks ?? []) as { title: string; description?: string; priority?: string; sectionId?: string }[];
-          const refusal = await taskTargetRefusal(prisma, workspaceId, projectId, tasks.map((t) => t.sectionId));
+          const refusal = await taskTargetRefusal(prisma, workspaceId, userId, projectId, tasks.map((t) => t.sectionId), opts.scheduled === true);
           if (refusal) {
             results.push({ type: action.type, status: "error", error: refusal });
             break;
@@ -345,6 +355,14 @@ export async function executeTemplateActions(
               toAdd.push(uid);
             }
           }
+          if (
+            toAdd.length > 0 &&
+            !(await hasCapability(prisma, userId, workspaceId, "invite_members")) &&
+            !(await hasCapability(prisma, userId, workspaceId, "manage_members"))
+          ) {
+            results.push({ type: action.type, status: "error", error: "You may not add people to this workspace", outputKey: action.outputKey });
+            break;
+          }
           // Demo accounts stay in their own sandbox, and a sandbox takes no one
           // else: the expired-demo cleanup must only ever find demo workspaces.
           if (toAdd.length > 0) {
@@ -379,8 +397,12 @@ export async function executeTemplateActions(
           }
           let addedCount = 0;
           const joins: MemberJoin[] = [];
+          const memberRole = await prisma.workspaceRole.findFirst({
+            where: { workspaceId, isBuiltIn: true, name: BUILT_IN_ROLE_DEFAULTS.MEMBER.name },
+            select: { id: true },
+          });
           for (const uid of toAdd) {
-            const member = await prisma.workspaceMember.create({ data: { workspaceId, userId: uid } });
+            const member = await prisma.workspaceMember.create({ data: { workspaceId, userId: uid, roleId: memberRole?.id } });
             joins.push({ memberId: member.id, workspaceId, userId: uid, actorId: userId });
             addedCount++;
           }

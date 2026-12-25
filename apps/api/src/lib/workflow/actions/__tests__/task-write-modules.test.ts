@@ -59,10 +59,17 @@ describe("task.add_comment", () => {
     expect(await prisma.comment.count({ where: { taskId: seed.taskId } })).toBe(0);
   });
 
-  it("an owner with no role in the workspace is refused at authority, with the capability named", async () => {
-    const decision = await taskAddComment.authority({ prisma, ownerId: guestOfA(), workspaceId: seed.workspaceId }, { text: "x" });
+  it("an owner who cannot open the task writes nothing, and one with View Projects 'Own only' comments on tasks of others", async () => {
+    const as = async (ownerId: string) => ({ ...(await contextFor(seed, { text: "Hello" })), ownerId });
+    expect(await taskAddComment.run(await as(guestOfA()))).toMatchObject({ status: "failed", plainReason: "The workflow's owner cannot comment on this task" });
+    expect(await prisma.comment.count({ where: { taskId: seed.taskId } })).toBe(0);
 
-    expect(decision).toMatchObject({ allowed: false, kind: "capability" });
+    const role = await prisma.workspaceRole.create({ data: { workspaceId: seed.workspaceId, name: `Own ${sfx()}`, capabilities: { view_projects: "own" } } });
+    const user = await prisma.user.create({ data: { clerkId: `c-${sfx()}`, email: `own-${sfx()}@example.com`, name: "Own only" } });
+    await prisma.workspaceMember.create({ data: { workspaceId: seed.workspaceId, userId: user.id, role: "MEMBER", roleId: role.id, isActive: true } });
+    expect(await taskAddComment.run(await as(user.id))).toMatchObject({ status: "failed" });
+    await prisma.projectMember.create({ data: { projectId: seed.projectId, userId: user.id, role: "MEMBER" } });
+    expect(await taskAddComment.run(await as(user.id))).toMatchObject({ status: "succeeded" });
   });
 
   it("a retried step makes the comment once", async () => {

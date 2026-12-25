@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { Plus, Loader2, Boxes } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useSpaces, useCreateSpace, useSpaceTemplates } from "../../../../src/hooks/useSpaces";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 import { AllSpacesEntriesView } from "../../../../src/components/spaces/AllSpacesEntriesView";
@@ -23,6 +23,7 @@ export default function SpacesPage() {
   const workspaceSlug = params?.workspaceSlug ?? "";
   const { data: workspace } = useWorkspaceBySlug(workspaceSlug || undefined);
   const workspaceId = workspace?.id ?? "";
+  const isGuest = useIsGuest(workspace?.id);
 
   const { data: spaces, isLoading } = useSpaces(workspaceId || undefined);
   const { data: templates } = useSpaceTemplates(workspaceId || undefined);
@@ -67,13 +68,15 @@ export default function SpacesPage() {
             Collaborative spaces for notes, discussions, and structured knowledge.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setCreating(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent hover:bg-accent-hover text-white rounded-md transition-colors"
-        >
-          <Plus size={14} /> Create Space
-        </button>
+        {!isGuest && (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent hover:bg-accent-hover text-white rounded-md transition-colors"
+          >
+            <Plus size={14} /> Create Space
+          </button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -163,15 +166,19 @@ export default function SpacesPage() {
           <Boxes size={48} className="mx-auto text-text-muted/30 mb-4" />
           <h2 className="text-lg font-medium text-text mb-1">No spaces yet</h2>
           <p className="text-sm text-text-muted mb-4 max-w-sm mx-auto">
-            Create a space to organize notes, discussions, and structured data with your team.
+            {isGuest
+              ? "Spaces hold the notes, discussions and structured data of the team. Members of the workspace make them."
+              : "Create a space to organize notes, discussions, and structured data with your team."}
           </p>
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-accent hover:bg-accent-hover text-white rounded-md transition-colors"
-          >
-            <Plus size={14} /> Create your first space
-          </button>
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={() => setCreating(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-accent hover:bg-accent-hover text-white rounded-md transition-colors"
+            >
+              <Plus size={14} /> Create your first space
+            </button>
+          )}
         </div>
       ) : tab === "entries" ? (
         <AllSpacesEntriesView spaces={spaces} workspaceSlug={workspaceSlug} companySlug={companySlug} />

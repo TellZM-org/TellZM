@@ -28,6 +28,9 @@ import {
 import { refreshIndexColumnsSafe } from "./search-index.js";
 import * as reviewDocService from "./review-document.service.js";
 import { isProcessFinished } from "./instance-completion.js";
+import { addStageHolders } from "./stage-holders.js";
+import { hideClosedProjects, RUN_NAME_TEMPLATE, runName, runNameIsClosed, runSearch } from "./run-projects.js";
+import { canOpen, getProjectAccess, projectWhere } from "../project-access/index.js";
 
 // Review-document hook helper. Runs the given operation and swallows any failure
 // so the engine's primary state advance is never blocked by a doc-update failure.
@@ -487,6 +490,8 @@ export async function triggerInstance(
       data: { nodeStates: nodeStates as unknown as Prisma.InputJsonValue },
     });
   }
+
+  await addStageHolders(prisma, template.workspaceId, nodeStates);
 
   // Notifications (preference-aware: in-app + email)
   if (blocked) {
@@ -1056,6 +1061,8 @@ export async function submitStep(
     },
   });
 
+  await addStageHolders(prisma, template.workspaceId, nodeStates);
+
   await publishNodeTransitions(
     prisma,
     { workspaceId: template.workspaceId, templateId: instance.templateId, instanceId, actorId: userId },
@@ -1336,6 +1343,8 @@ export async function rejectStep(
     },
   });
 
+  await addStageHolders(prisma, instance.workspaceId, nodeStates);
+
   await publishNodeTransitions(
     prisma,
     { workspaceId: instance.workspaceId, templateId: instance.templateId, instanceId, actorId: userId },
@@ -1408,18 +1417,17 @@ export async function cancelInstance(
 export async function getInstance(
   prisma: PrismaClient,
   instanceId: string,
-  viewerUserId?: string,
+  viewerId: string,
 ): Promise<ServiceResult<unknown>> {
-  // Feature 054: clear isNew flags for nodes whose current assignee is the
-  // viewer. The flag is set on Request/Review/Resume activation; first read
-  // by the receiving owner clears it visually.
-  if (viewerUserId) {
-    await clearIsNewIfViewerAssignee(prisma, instanceId, viewerUserId);
-  }
   const instance = await prisma.formProcessInstance.findUnique({
     where: { id: instanceId },
     include: {
-      template: { select: { name: true, nameAr: true, nodes: true, edges: true, actions: true, masterTableId: true } },
+      template: {
+        select: {
+          ...RUN_NAME_TEMPLATE, nameAr: true, nodes: true, edges: true, actions: true, masterTableId: true,
+          masterTable: { select: { primaryFieldId: true } },
+        },
+      },
       triggeredBy: { select: { id: true, name: true, email: true } },
       // Master record values feed the document renderer's "Master record" summary
       // section. Selecting `values` keeps the payload bounded — no need for the
@@ -1430,21 +1438,29 @@ export async function getInstance(
         orderBy: { createdAt: "asc" },
         include: { author: { select: { id: true, name: true } } },
       },
-      // Include every project spawned by this instance's on_complete actions
-      // so the status page can render the "Launched execution" header chip.
-      spawnedProjects: {
-        where: { deletedAt: null },
-        select: {
-          id: true, name: true, slug: true, color: true, icon: true,
-          workspace: { select: { slug: true } },
-          processTemplate: { select: { id: true, project: { select: { name: true } } } },
-          createdAt: true,
-        },
-        orderBy: { createdAt: "desc" },
-      },
     },
   });
   if (!instance) return { error: "NOT_FOUND", message: "Instance not found" };
+
+  // The open projects this run made, so the status page can render the "Launched execution" header chip.
+  const access = await getProjectAccess(prisma, viewerId, instance.workspaceId);
+  const spawnedProjects = await prisma.project.findMany({
+    where: projectWhere(access, { sourceFormProcessInstanceId: instanceId }),
+    select: {
+      id: true, name: true, slug: true, color: true, icon: true,
+      workspace: { select: { slug: true } },
+      processTemplate: { select: { id: true, project: { select: { id: true, name: true } } } },
+      createdAt: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  const shown = hideClosedProjects(access, instance);
+  // A rendered name is stored a second time, as the value of the primary field.
+  const masterRecordValues = { ...((instance.masterRecord?.values as Record<string, unknown> | null) ?? {}) };
+  const { primaryFieldId = null } = instance.template.masterTable ?? {};
+  if (runNameIsClosed(access, instance) && primaryFieldId && primaryFieldId in masterRecordValues) {
+    masterRecordValues[primaryFieldId] = instance.template.name;
+  }
 
   // ─── Document renderer payload (PR-O Phase A) ─────────────
   // Load the full per-node submission payloads referenced by nodeStates so the
@@ -1548,9 +1564,9 @@ export async function getInstance(
       slaDeadline: instance.slaDeadline?.toISOString() ?? null,
       status: instance.status,
       activeNodeRefs: instance.activeNodeRefs,
-      nodeStates: instance.nodeStates,
-      completedNodes: instance.completedNodes,
-      transitionLog: instance.transitionLog,
+      nodeStates: shown.nodeStates,
+      completedNodes: shown.completedNodes,
+      transitionLog: shown.transitionLog,
       nodes: instance.template.nodes,
       edges: instance.template.edges,
       // Feature 054: prefer the instance's frozen actionsSnapshot, fall back
@@ -1568,21 +1584,22 @@ export async function getInstance(
       // Cross-type chaining: projects spawned by on_complete actions. UI uses
       // the first one for the header "Launched execution:" link; any extras
       // render as follow-ups below.
-      spawnedProjects: (instance as any).spawnedProjects.map((p: any) => ({
+      spawnedProjects: spawnedProjects.map((p) => ({
         id: p.id,
         name: p.name,
         slug: p.slug,
         color: p.color,
         icon: p.icon,
         workspaceSlug: p.workspace?.slug ?? "app",
-        processTemplateName: p.processTemplate?.project?.name ?? null,
+        processTemplateName:
+          p.processTemplate && canOpen(access, { projectId: p.processTemplate.project.id }) ? p.processTemplate.project.name : null,
         createdAt: p.createdAt.toISOString(),
       })),
       completedAt: instance.completedAt?.toISOString() ?? null,
       cancelledAt: instance.cancelledAt?.toISOString() ?? null,
       // ─── Document renderer payload (PR-O Phase A) ─────────
-      masterRecordValues: ((instance as any).masterRecord?.values as Record<string, unknown> | null) ?? {},
-      masterRecordName: (instance as any).masterRecord?.sourceEntityName ?? null,
+      masterRecordValues,
+      masterRecordName: runName(access, instance, instance.masterRecord?.sourceEntityName ?? null),
       masterFields,
       submissionsById,
       formsById,
@@ -1595,6 +1612,7 @@ export async function getInstance(
 export async function listInstances(
   prisma: PrismaClient,
   workspaceId: string,
+  viewerId: string,
   filters?: {
     templateId?: string;
     status?: string;
@@ -1610,6 +1628,7 @@ export async function listInstances(
 ): Promise<ServiceResult<{ items: unknown[]; nextCursor: string | null; total: number }>> {
   const parsedLimit = Number(filters?.limit);
   const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50, 100);
+  const access = await getProjectAccess(prisma, viewerId, workspaceId);
   const where: Prisma.FormProcessInstanceWhereInput = { workspaceId };
   if (filters?.templateId) where.templateId = filters.templateId;
   if (filters?.status) where.status = filters.status;
@@ -1617,7 +1636,7 @@ export async function listInstances(
     where.status = { in: filters.statuses };
   }
   if (filters?.search && filters.search.trim()) {
-    where.searchBlob = { contains: filters.search.trim(), mode: "insensitive" };
+    where.AND = runSearch(access, filters.search.trim());
   }
   if (filters?.assigneeId) {
     where.activeAssigneeIds = { has: filters.assigneeId };
@@ -1642,7 +1661,7 @@ export async function listInstances(
       take: limit + 1,
       ...(filters?.cursor && { cursor: { id: filters.cursor }, skip: 1 }),
       include: {
-        template: { select: { name: true, nodes: true } },
+        template: { select: { ...RUN_NAME_TEMPLATE, nodes: true } },
         triggeredBy: { select: { name: true } },
         masterRecord: { select: { sourceEntityName: true } },
       },
@@ -1684,7 +1703,7 @@ export async function listInstances(
           slaBreachedAt: i.slaBreachedAt?.toISOString() ?? null,
           completedAt: i.completedAt?.toISOString() ?? null,
           cancelledAt: i.cancelledAt?.toISOString() ?? null,
-          masterName: i.masterRecord?.sourceEntityName ?? "Untitled",
+          masterName: runName(access, i, i.masterRecord?.sourceEntityName ?? "Untitled"),
           activeStageLabels,
           activeAssignees: i.activeAssigneeIds.map((userId) => ({
             userId,
@@ -2754,16 +2773,19 @@ export async function resumeRejected(
     },
   });
 
+  await addStageHolders(prisma, inst.workspaceId, nodeStates);
+
   return {
     data: { instanceId, status: "ACTIVE", activeNodeRefs: activeRefs, resumedAt },
   };
 }
 
 /**
- * Clear `isNew` on every node where the viewer is the current assignee.
- * Cheap no-op when nothing has the flag.
+ * Clear `isNew` on every node where the viewer is the current assignee: the first
+ * look of the person who got the step takes the mark away. Cheap no-op when
+ * nothing has the flag.
  */
-async function clearIsNewIfViewerAssignee(
+export async function clearIsNewIfViewerAssignee(
   prisma: PrismaClient,
   instanceId: string,
   viewerUserId: string,
@@ -2993,6 +3015,8 @@ export async function onProjectStepCompleted(
     },
   });
 
+  await addStageHolders(prisma, instance.workspaceId, nodeStates);
+
   await publishNodeTransitions(
     prisma,
     { workspaceId: instance.workspaceId, templateId: instance.templateId, instanceId, actorId },
@@ -3184,6 +3208,8 @@ export async function onChecklistRunCompleted(
       ...(instanceStatus === "COMPLETED" ? { completedAt: new Date() } : {}),
     },
   });
+
+  await addStageHolders(prisma, instance.workspaceId, nodeStates);
 
   await publishNodeTransitions(
     prisma,

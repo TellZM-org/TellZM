@@ -87,7 +87,7 @@ function bucketsFor(
   }
   if (t === "user" && typeof v === "object" && "userId" in v) {
     const id = String(v.userId);
-    return [{ key: id, label: memberNames[id] ?? id }];
+    return [{ key: id, label: memberNames[id] ?? "Somebody" }];
   }
   if (t === "checkbox") {
     return [{ key: v ? "true" : "false", label: v ? "Checked" : "Unchecked" }];

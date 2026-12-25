@@ -1,7 +1,8 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ProcessGuidance } from "@axon/shared-types";
-import { verifyTaskAccess } from "../task-access.js";
+import { openTask } from "../project-access/index.js";
 import { validateGuidanceTiptapFields } from "./tiptap-validator.js";
+import { createNotification } from "../notification.service.js";
 
 function diffFields(prev: ProcessGuidance | null, next: ProcessGuidance | null): string[] {
   const keys: Array<keyof ProcessGuidance> = ["recipe", "quickNotes", "templateLinks", "decisionTree"];
@@ -26,8 +27,8 @@ function summarizeDiff(fields: string[]): string {
 }
 
 export async function getTaskGuidance(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -44,9 +45,8 @@ export async function updateTaskGuidance(
   userId: string,
   guidance: ProcessGuidance | null,
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   // Reject malformed Tiptap docs (e.g. raw HTML strings) before they hit the DB
   const tiptapCheck = validateGuidanceTiptapFields(guidance);
@@ -135,21 +135,20 @@ export async function updateTaskGuidance(
       }
 
       if (userIdsToNotify.size > 0) {
-        await prisma.notification.createMany({
-          data: Array.from(userIdsToNotify).map((uid) => ({
-            userId: uid,
-            type: "process_template_updated",
-            title: `Process improved: ${prevTask.project.name}`,
-            body: `${summarizeDiff(changedFields)} on "${prevTask.title}"`,
-            data: {
-              processTemplateId: templateId,
-              taskId,
-              changelogId,
-              fieldsChanged: changedFields,
-              // NotificationCenter follows `data.url` on click — point straight at the process detail
-              url: `/${prevTask.project.workspace.slug}/processes/${templateId}`,
-            },
-          })),
+        await createNotification(prisma, {
+          userIds: [...userIdsToNotify],
+          type: "process_template_updated",
+          title: `Process improved: ${prevTask.project.name}`,
+          body: `${summarizeDiff(changedFields)} on "${prevTask.title}"`,
+          data: {
+            processTemplateId: templateId,
+            taskId,
+            changelogId,
+            fieldsChanged: changedFields,
+            // NotificationCenter follows `data.url` on click — point straight at the process detail
+            url: `/${prevTask.project.workspace.slug}/processes/${templateId}`,
+          },
+          about: { workspaceId: updated.workspaceId, projectId: prevTask.project.id },
         });
       }
     }

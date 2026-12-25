@@ -96,7 +96,7 @@ describe("T221(a) — project creator becomes OWNER project member", () => {
 
     const dup = await projectService.duplicateProject(prisma, orig.id, world.a.owner.id);
     expect("data" in dup).toBe(true);
-    if (!("data" in dup)) return;
+    if (!("data" in dup) || !dup.data) return;
 
     const membership = await prisma.projectMember.findUnique({
       where: { projectId_userId: { projectId: dup.data.id, userId: world.a.owner.id } },

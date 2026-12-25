@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { createNotification } from "../notification.service.js";
 
 export async function submitForm(
   prisma: PrismaClient,
@@ -73,14 +74,13 @@ export async function submitForm(
   if (props.notifyOwner) {
     const page = await prisma.page.findUnique({ where: { id: pageId }, select: { ownerId: true, title: true } });
     if (page) {
-      await prisma.notification.create({
-        data: {
-          userId: page.ownerId,
-          type: "form_submission",
-          title: `New form submission on "${page.title}"`,
-          body: `Submitted by a user`,
-          data: { pageId, blockId, submissionId: submission.id },
-        },
+      await createNotification(prisma, {
+        userIds: [page.ownerId],
+        type: "form_submission",
+        title: `New form submission on "${page.title}"`,
+        body: `Submitted by a user`,
+        data: { blockId, submissionId: submission.id },
+        about: { pageId },
       });
     }
   }

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
 import { checkPermission } from "../services/permission-check.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { openProject } from "../services/project-access/index.js";
 import { error } from "../lib/response.js";
 
 type PermissionResourceType = "WORKSPACE" | "PROJECT" | "TEAM" | "ROUTINE" | "TEMPLATE" | "WORKFLOW" | "INTEGRATION";
@@ -28,6 +29,20 @@ async function permissionPlugin(fastify: FastifyInstance) {
       return async (request: FastifyRequest, reply: FastifyReply) => {
         if (!request.user) {
           return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
+        }
+
+        const resourceId = getResourceId?.(request);
+
+        // Spec 086: whether the project is open comes before the question what the person may do with it. A closed
+        // project answers like a missing one; 403 is only for people who can open it.
+        if (resourceType === "PROJECT" && resourceId !== undefined) {
+          const opened = await openProject(fastify.prisma, resourceId, request.user.id, "read");
+          if ("error" in opened) return reply.status(404).send(error("NOT_FOUND", "Not found"));
+          const { workspaceId } = opened.project;
+          if (!(await checkPermission(fastify.prisma, request.user.id, workspaceId, resourceType, level, resourceId))) {
+            return reply.status(403).send(error("FORBIDDEN", "Insufficient permissions"));
+          }
+          return;
         }
 
         // Extract workspaceId from params or body
@@ -94,8 +109,6 @@ async function permissionPlugin(fastify: FastifyInstance) {
         if (!isMember) {
           return reply.status(404).send(error("NOT_FOUND", "Not found"));
         }
-
-        const resourceId = getResourceId?.(request);
 
         const allowed = await checkPermission(
           fastify.prisma,

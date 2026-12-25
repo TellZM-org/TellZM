@@ -1279,3 +1279,60 @@ describe("soft-delete purge worker — kept originals of page blocks (spec 079 T
 afterAll(async () => {
   await rm(TEST_UPLOAD_DIR, { recursive: true, force: true });
 });
+
+describe("soft-delete purge worker — saved figures of reports (spec 084)", () => {
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const yearsAgo = (years: number, days: number) => {
+    const day = new Date(today);
+    day.setUTCFullYear(day.getUTCFullYear() - years);
+    day.setUTCDate(day.getUTCDate() - days);
+    return day;
+  };
+
+  async function savedReport() {
+    const base = await seedBase();
+    await setCutOver(new Date(Date.now() - 200 * DAY_MS));
+    const report = await prisma.report.create({ data: { workspaceId: base.workspaceId, name: "R", createdById: base.userId } });
+    await prisma.reportSchedule.create({ data: { reportId: report.id, nextRunAt: new Date() } });
+    const old = new Date(Date.now() - 2 * DAY_MS);
+    const [used, unused, fresh] = await Promise.all(
+      [["a", old], ["b", old], ["c", new Date()]].map(([scopeKey, createdAt]) =>
+        prisma.reportSnapshotScope.create({ data: { workspaceId: base.workspaceId, scopeKey: scopeKey as string, projectIds: [], createdAt } }),
+      ),
+    );
+    for (const [snapshotDate, scopeId] of [[yearsAgo(2, 1), unused!.id], [yearsAgo(2, 0), used!.id]] as const) {
+      await prisma.reportSnapshot.create({
+        data: {
+          reportId: report.id, snapshotDate,
+          tiles: { create: { widgetId: "w", title: "T", widgetType: "NUMBER_TILE", config: {}, gridX: 0, gridY: 0, gridW: 1, gridH: 1, settingsKey: "k", status: "ok", scopeId } },
+        },
+      });
+    }
+    return { report, scopes: [used!.id, fresh!.id].sort() };
+  }
+
+  it("deletes days more than two years ago and lists of projects that nothing uses", async () => {
+    const { scopes } = await savedReport();
+    expect((await runSoftDeletePurgeNow()).counts).toMatchObject({ ReportSnapshot: 1 });
+    expect((await prisma.reportSnapshot.findMany()).map((s) => s.snapshotDate)).toEqual([yearsAgo(2, 0)]);
+    expect((await prisma.reportSnapshotScope.findMany()).map((s) => s.id).sort()).toEqual(scopes);
+  });
+
+  it("SOFT_DELETE_PURGE_MODE=report counts them and deletes nothing", async () => {
+    await savedReport();
+    process.env["SOFT_DELETE_PURGE_MODE"] = "report";
+    try {
+      expect((await runSoftDeletePurgeNow()).counts).toMatchObject({ ReportSnapshot: 1 });
+    } finally {
+      delete process.env["SOFT_DELETE_PURGE_MODE"];
+    }
+    expect([await prisma.reportSnapshot.count(), await prisma.reportSnapshotScope.count()]).toEqual([2, 3]);
+  });
+
+  it("a report deleted for good takes its schedule and everything saved with it", async () => {
+    const { report } = await savedReport();
+    await prisma.report.update({ where: { id: report.id }, data: { deletedAt: new Date(Date.now() - 40 * DAY_MS) } });
+    await runSoftDeletePurgeNow();
+    expect([await prisma.report.count({ where: { id: report.id } }), await prisma.reportSchedule.count(), await prisma.reportSnapshot.count(), await prisma.reportSnapshotTile.count()]).toEqual([0, 0, 0, 0]);
+  });
+});

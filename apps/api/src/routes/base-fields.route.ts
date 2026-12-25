@@ -11,6 +11,7 @@ import {
 } from "../lib/workspace-guard.js";
 import { spaceStructureGuard } from "../lib/space-structure-guard.js";
 import * as fieldService from "../services/base/base-field.service.js";
+import { tableInUrlOpens } from "../services/base/table-access.js";
 import type { FieldType, FieldTypeConfig } from "@axon/shared-types";
 
 const FieldTypeEnum = z.enum([
@@ -82,6 +83,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { tableId: resolveBaseTable, fieldId: resolveBaseField },
+      opens: tableInUrlOpens,
       rights: {
         "POST /base-tables/:tableId/fields": { minRole: "MEMBER" },
         "PATCH /base-fields/:fieldId": { minRole: "MEMBER" },
@@ -114,7 +116,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:field_updated", {
           workspaceId: table.workspaceId,
           tableId: request.params.tableId,
-          field: result.data,
+          fieldId: result.data.id,
         });
       }
       return reply.status(201).send(success(result.data));
@@ -144,7 +146,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:field_updated", {
           workspaceId: table.workspaceId,
           tableId: field.tableId,
-          field,
+          fieldId: field.id,
         });
       }
     }
@@ -170,7 +172,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
       if (table) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:table_updated", {
           workspaceId: table.workspaceId,
-          table,
+          tableId: table.id,
         });
       }
       return reply.send(success(result.data));
@@ -208,6 +210,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
       preHandler: [
         workspaceGuard({
           resolvers: { fieldId: resolveBaseFieldAnyState },
+          opens: tableInUrlOpens,
           rights: { "POST /base-fields/:fieldId/restore": { minRole: "MEMBER" } },
         }),
         spaceStructureGuard,
@@ -226,7 +229,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:field_updated", {
           workspaceId: table.workspaceId,
           tableId: result.data.tableId,
-          field: result.data,
+          fieldId: result.data.id,
         });
       }
       return reply.send(success(result.data));

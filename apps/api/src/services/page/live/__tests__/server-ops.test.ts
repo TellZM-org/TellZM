@@ -348,7 +348,7 @@ describe("lock order and lost writes", () => {
     const { page, user, blockIds } = await seedPage(TEXTS);
     let live: LiveDoc | undefined;
     // The pass's broadcast runs inside the drop's projection: a socket joins right then.
-    const kit = await open(page.id, { emitToWorkspace: () => live?.sockets.add("socket-late") });
+    const kit = await open(page.id, { pageUpdated: () => void live?.sockets.add("socket-late") });
     live = kit.live;
     await applyClientUpdate(kit.deps, kit.live, kit.client.type(blockIds[0]!, "?"), user.id);
     kit.live.sockets.delete("socket-1");
@@ -786,7 +786,7 @@ describe("indexes count every top-level node (fix round 1, m3)", () => {
     let inserted = false;
     // The projection before the move broadcasts page:updated; an editor's id-less node arrives right then.
     const kit = await open(page.id, {
-      emitToWorkspace: () => {
+      pageUpdated: () => {
         if (!inserted && live) {
           inserted = true;
           insertLooseParagraph(live);

@@ -7,7 +7,7 @@ import type { TriggerType } from "./triggers/keys.js";
 // These are the API's answers. Dates are ISO strings, because they cross the
 // wire as JSON. The statuses are the database's enum values.
 
-/** A run's status, as stored on `WorkflowRun`. `SKIPPED` is kept for old rows and is not listed. */
+/** A run's status, as stored on `WorkflowRun`. `SKIPPED`: the workflow's owner cannot open the item, so nothing ran. */
 export const RUN_STATUSES = [
   "SUCCESS",
   "PARTIAL",
@@ -16,6 +16,7 @@ export const RUN_STATUSES = [
   "WAITING",
   "CANCELLED",
   "PAUSED_PLAN",
+  "SKIPPED",
 ] as const;
 
 export type RunStatus = (typeof RUN_STATUSES)[number];
@@ -30,6 +31,8 @@ export type TestStepStatus = "would_succeed" | "would_fail" | "would_wait";
 
 export type RunItemRef = {
   kind: WorkflowItemKind;
+  /** The reader cannot open the item (spec 086): the run stays in the list without names and values. */
+  closed?: true;
   id: string | null;
   /** A task's title. Null when the item is not a task or no longer exists (a deleted task). */
   title: string | null;

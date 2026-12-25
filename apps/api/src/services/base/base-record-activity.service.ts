@@ -2,6 +2,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { RecordActivityEntry } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { tableOpens } from "./table-access.js";
 
 const MAX_DIFF_ENTRIES = 50;
 
@@ -74,6 +75,7 @@ export async function listActivity(
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
+  if (!(await tableOpens(prisma, userId, record.tableId))) return { error: "NOT_FOUND", message: "Record not found" };
 
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const rows = await prisma.baseRecordActivity.findMany({

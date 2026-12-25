@@ -4,7 +4,7 @@ import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Database, Plus, Loader2, CheckSquare, FolderKanban, RefreshCw, Share2 } from "lucide-react";
-import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { useBaseTables, useCreateBaseTable } from "../../../../src/hooks/useBaseTables";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
@@ -15,6 +15,7 @@ export default function DataHomePage(props: { params: Promise<{ workspaceSlug: s
   const { data: workspaces } = useWorkspaces();
   const workspace = workspaces?.find((w: { slug: string }) => w.slug === params.workspaceSlug);
   const workspaceId = workspace?.id as string | undefined;
+  const isGuest = useIsGuest(workspaceId);
 
   const { data: tables, isLoading } = useBaseTables(workspaceId);
   const createTable = useCreateBaseTable(workspaceId ?? "");
@@ -42,19 +43,23 @@ export default function DataHomePage(props: { params: Promise<{ workspaceSlug: s
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/apis`}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-border text-text-muted hover:text-text hover:bg-surface-2 rounded-md no-underline transition-colors"
-          >
-            <Share2 size={14} /> Manage APIs
-          </Link>
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent hover:bg-accent-hover text-white rounded-md"
-          >
-            <Plus size={14} /> New table
-          </button>
+          {!isGuest && (
+            <>
+              <Link
+                href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/apis`}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-border text-text-muted hover:text-text hover:bg-surface-2 rounded-md no-underline transition-colors"
+              >
+                <Share2 size={14} /> Manage APIs
+              </Link>
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent hover:bg-accent-hover text-white rounded-md"
+              >
+                <Plus size={14} /> New table
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -166,7 +171,7 @@ export default function DataHomePage(props: { params: Promise<{ workspaceSlug: s
         <div className="border border-dashed border-border rounded-xl p-12 text-center">
           <Database size={32} className="mx-auto text-text-muted mb-3" />
           <p className="text-sm text-text-muted">
-            No custom tables yet. Click <strong>New table</strong> to create your first one.
+            {isGuest ? "Guests see no data tables." : <>No custom tables yet. Click <strong>New table</strong> to create your first one.</>}
           </p>
         </div>
       ) : (

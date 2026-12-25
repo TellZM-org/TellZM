@@ -464,20 +464,20 @@ describe("setProjectSpace validates the SPACE against the workspace", () => {
   });
 
   it("refuses a space from another workspace and leaves the project unlinked", async () => {
-    const r = await setProjectSpace(prisma, a.projectId, a.workspaceId, b.spaceId);
+    const r = await setProjectSpace(prisma, a.projectId, a.workspaceId, b.spaceId, a.userId);
     expect(r).toMatchObject({ error: "NOT_FOUND" });
     expect((await prisma.project.findUniqueOrThrow({ where: { id: a.projectId } })).spaceId).toBeNull();
   });
 
   it("refuses a soft-deleted space", async () => {
     await prisma.space.update({ where: { id: a.spaceId }, data: { deletedAt: new Date() } });
-    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, a.spaceId)).toMatchObject({ error: "NOT_FOUND" });
+    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, a.spaceId, a.userId)).toMatchObject({ error: "NOT_FOUND" });
   });
 
   it("links the workspace's own space, and null still unlinks", async () => {
-    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, a.spaceId)).toHaveProperty("data");
+    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, a.spaceId, a.userId)).toHaveProperty("data");
     expect((await prisma.project.findUniqueOrThrow({ where: { id: a.projectId } })).spaceId).toBe(a.spaceId);
-    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, null)).toHaveProperty("data");
+    expect(await setProjectSpace(prisma, a.projectId, a.workspaceId, null, a.userId)).toHaveProperty("data");
     expect((await prisma.project.findUniqueOrThrow({ where: { id: a.projectId } })).spaceId).toBeNull();
   });
 });

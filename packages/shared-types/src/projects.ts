@@ -63,6 +63,10 @@ export const UpdateProjectSchema = updateOf(CreateProjectSchema).extend({
 
 export type UpdateProjectInput = z.infer<typeof UpdateProjectSchema>;
 
+const ProjectMemberRoleSchema = z.enum(["OWNER", "ADMIN", "MEMBER", "GUEST"]);
+export const AddProjectMemberSchema = z.object({ userId: z.string().min(1), role: ProjectMemberRoleSchema.optional() });
+export const UpdateProjectMemberSchema = z.object({ role: ProjectMemberRoleSchema });
+
 export const MoveProjectSchema = z.object({
   sortOrder: z.number(),
 });

@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import { watchTask } from "../../../services/task-watcher.service.js";
-import { getAccessibleProjectIds } from "../../../services/permission-check.js";
+import { whoCanOpen } from "../../../services/project-access/index.js";
 import { RecipientsSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { recipientIds, membersOf } from "./recipients.js";
-import { dryRunOutcome, failed, itemTaskFor, ownerHolds, ownerSeesProject, serviceFailure, CANNOT_EDIT } from "./task-common.js";
+import { dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure, CANNOT_EDIT } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.add_watcher (catalogue "Task watchers", research R17 D1; orchestrator ruling, round 37a).
@@ -52,7 +52,6 @@ async function addWatchers(ctx: ActionRunContext, dry: boolean): Promise<StepOut
   const found = await itemTaskFor(ctx, "edit_tasks");
   if (!found.ok) return found.outcome;
   const task = found.value;
-  if (!(await ownerSeesProject(ctx, task.projectId))) return failed(CANNOT_SEE);
 
   const notes: string[] = [];
   const named = recipientIds(ctx, config.users);
@@ -67,9 +66,10 @@ async function addWatchers(ctx: ActionRunContext, dry: boolean): Promise<StepOut
 
   // An active member who cannot see the task: skipped, with a note naming them.
   const eligible: string[] = [];
+  const seeing = await whoCanOpen(ctx.prisma, ctx.workspaceId, [ctx.ownerId, ...members.members], { taskId: task.id });
+  if (!seeing.has(ctx.ownerId)) return failed(CANNOT_SEE);
   for (const userId of members.members) {
-    const visible = (await getAccessibleProjectIds(ctx.prisma, userId, ctx.workspaceId)).includes(task.projectId);
-    if (visible) eligible.push(userId);
+    if (seeing.has(userId)) eligible.push(userId);
     else notes.push(`${await nameOf(ctx.prisma, userId)} ${CANNOT_SEE_TASK}`);
   }
 
@@ -79,7 +79,7 @@ async function addWatchers(ctx: ActionRunContext, dry: boolean): Promise<StepOut
   for (const userId of eligible) {
     const result = await watchTask(ctx.prisma, task.id, ctx.ownerId, userId);
     if ("error" in result) {
-      if (result.error !== "INVALID_WATCHER") return serviceFailure(result.error);
+      if (result.error !== "CANNOT_SEE_TASK") return serviceFailure(result.error);
       notes.push(`${await nameOf(ctx.prisma, userId)} ${CANNOT_SEE_TASK}`);
       continue;
     }

@@ -1,6 +1,7 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
+  ASSIGNEE_CANNOT_SEE, CANNOT_SEE_TASK,
   CreateTaskSchema, UpdateTaskSchema, MoveTaskSchema, BulkTaskSchema,
   CreateTaskLinkSchema, CreateChecklistItemSchema, UpdateChecklistItemSchema,
   ReorderChecklistSchema,
@@ -18,23 +19,42 @@ const ReorderProjectTasksSchema = z.object({
 });
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
-import { isServiceError } from "../lib/service-result.js";
+import { isServiceError, type DetailedError } from "../lib/service-result.js";
 import { socketIdFrom } from "../lib/socket-id.js";
 import * as taskService from "../services/task.service.js";
 import * as taskLinkService from "../services/task-link.service.js";
 import * as checklistService from "../services/checklist.service.js";
 import * as commentService from "../services/comment.service.js";
+import { emitAboutTask } from "../services/task-live.js";
 import * as taskWatcherService from "../services/task-watcher.service.js";
 import * as errorLogService from "../services/process/error-log.service.js";
 
 /** Body of POST /tasks/:taskId/watchers. Without a userId, the caller watches the task. */
 const WatchTaskBodySchema = z.object({ userId: z.string().min(1).max(64).optional() });
 
-/** The HTTP status of a watcher refusal (contracts/api.md "Task watchers"). */
-function watcherStatus(code: string): number {
-  if (code === "FORBIDDEN") return 403;
-  if (code === "INVALID_WATCHER") return 400;
-  return 404;
+/** Sends the refusal of a service. A task or project that is closed is answered like a missing one (spec 086). */
+function refuse(reply: FastifyReply, refusal: DetailedError): FastifyReply {
+  return reply.status(statusOf(refusal.error)).send(error(refusal.error, refusal.message, refusal.details));
+}
+
+function statusOf(code: string): number {
+  switch (code) {
+    case "BAD_REQUEST":
+    case "VALIDATION":
+    case "VALIDATION_ERROR":
+    // Mandatory-checklist guard (feature 031, FR-003); the details name the open items.
+    case "CHECKLIST_BLOCKED":
+      return 400;
+    case "FORBIDDEN":
+      return 403;
+    case "CONFLICT":
+      return 409;
+    case ASSIGNEE_CANNOT_SEE:
+    case CANNOT_SEE_TASK:
+      return 422;
+    default:
+      return 404;
+  }
 }
 
 const ReopenTaskBodySchema = z.object({
@@ -68,7 +88,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         request.user.id,
         filters,
       );
-      if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -90,7 +110,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         includeChecklists: q["includeChecklists"] === "true" || q["includeChecklists"] === "1",
       };
       const result = await taskService.listTasks(fastify.prisma, request.params.projectId, request.user.id, filters);
-      if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -103,7 +123,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.createTask(fastify.prisma, request.user.id, data, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -122,15 +142,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.updateTask(fastify.prisma, request.params.taskId, request.user.id, data, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) {
-      // Mandatory-checklist guard (feature 031, FR-003)
-      if (result.error === "CHECKLIST_BLOCKED") {
-        const details = (result as unknown as { details?: unknown }).details;
-        return reply.status(400).send(error(result.error, result.message, details));
-      }
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -140,10 +152,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.deleteTask(fastify.prisma, request.params.taskId, request.user.id, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -154,10 +163,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.moveTask(fastify.prisma, request.params.taskId, request.user.id, data, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -167,10 +173,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.duplicateTask(fastify.prisma, request.params.taskId, request.user.id, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -187,18 +190,10 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       body.reasonCategory,
       body.reasonNote,
     );
-    if (isServiceError(result)) {
-      const status =
-        result.error === "FORBIDDEN" ? 403 :
-        result.error === "VALIDATION_ERROR" ? 400 :
-        404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
-    fastify.socketService?.emitToWorkspace(
-      result.data.workspaceId,
-      "task:reopened",
-      { taskId: request.params.taskId, reopenedAt: result.data.reopenedAt, errorLogId: result.data.errorLogId },
-    );
+    if (isServiceError(result)) return refuse(reply, result);
+    const { reopenedAt, errorLogId } = result.data;
+    const { taskId } = request.params;
+    await emitAboutTask(fastify.prisma, taskId, "task:reopened", { taskId, reopenedAt, errorLogId });
     return reply.send(success(result.data));
   });
 
@@ -215,10 +210,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         data.items,
         { senderSocketId: socketIdFrom(request) },
       );
-      if (isServiceError(result)) {
-        const status = result.error === "FORBIDDEN" ? 403 : result.error === "VALIDATION" ? 400 : 404;
-        return reply.status(status).send(error(result.error, result.message));
-      }
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -230,7 +222,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     const result = await taskService.bulkAction(fastify.prisma, request.user.id, data.action, data.taskIds, data.payload, {
       senderSocketId: socketIdFrom(request),
     });
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -249,10 +241,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const data = validate(CreateTaskLinkSchema, request.body);
     const result = await taskLinkService.createLink(fastify.prisma, request.user.id, request.params.taskId, data);
-    if (isServiceError(result)) {
-      const status = result.error === "CONFLICT" ? 409 : result.error === "BAD_REQUEST" ? 400 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -265,9 +254,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       request.params.linkId,
       request.params.taskId,
     );
-    if (isServiceError(result)) {
-      return reply.status(404).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -286,10 +273,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const data = validate(CreateChecklistItemSchema, request.body);
     const result = await checklistService.createItem(fastify.prisma, request.params.taskId, request.user.id, data);
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -304,10 +288,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       data,
       request.params.taskId,
     );
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -320,9 +301,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       request.user.id,
       request.params.taskId,
     );
-    if (isServiceError(result)) {
-      return reply.status(404).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -339,9 +318,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         reason,
         request.params.taskId,
       );
-      if (isServiceError(result)) {
-        return reply.status(404).send(error(result.error, result.message));
-      }
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -357,9 +334,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         request.user.id,
         request.params.taskId,
       );
-      if (isServiceError(result)) {
-        return reply.status(404).send(error(result.error, result.message));
-      }
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -369,10 +344,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const data = validate(ReorderChecklistSchema, request.body);
     const result = await checklistService.reorderItems(fastify.prisma, request.params.taskId, request.user.id, data.items);
-    if (isServiceError(result)) {
-      const status = result.error === "VALIDATION_ERROR" ? 400 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -383,7 +355,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
   fastify.get<{ Params: { taskId: string } }>("/tasks/:taskId/watchers", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const result = await taskWatcherService.listWatchers(fastify.prisma, request.params.taskId, request.user.id);
-    if (isServiceError(result)) return reply.status(watcherStatus(result.error)).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -398,7 +370,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       body.userId ?? request.user.id,
       { senderSocketId: socketIdFrom(request) },
     );
-    if (isServiceError(result)) return reply.status(watcherStatus(result.error)).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -414,7 +386,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
         request.params.userId,
         { senderSocketId: socketIdFrom(request) },
       );
-      if (isServiceError(result)) return reply.status(watcherStatus(result.error)).send(error(result.error, result.message));
+      if (isServiceError(result)) return refuse(reply, result);
       return reply.send(success(result.data));
     },
   );
@@ -425,7 +397,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
   fastify.get<{ Params: { taskId: string } }>("/tasks/:taskId/comments", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const result = await commentService.listComments(fastify.prisma, request.params.taskId, request.user.id);
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -441,7 +413,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       body as object,
       { senderSocketId: socketIdFrom(request) },
     );
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.status(201).send(success(result.data));
   });
 
@@ -457,10 +429,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       body as object,
       { senderSocketId: socketIdFrom(request) },
     );
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 
@@ -473,10 +442,7 @@ export default async function tasksRoute(fastify: FastifyInstance) {
       request.user.id,
       { senderSocketId: socketIdFrom(request) },
     );
-    if (isServiceError(result)) {
-      const status = result.error === "FORBIDDEN" ? 403 : 404;
-      return reply.status(status).send(error(result.error, result.message));
-    }
+    if (isServiceError(result)) return refuse(reply, result);
     return reply.send(success(result.data));
   });
 }

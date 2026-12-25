@@ -6,8 +6,10 @@ import * as Popover from "@radix-ui/react-popover";
 import { formatDistanceToNow } from "date-fns";
 import { api } from "../../lib/api-client";
 import { useSocketEvent } from "../../lib/socket";
+import { useAccessMayHaveChanged } from "../../lib/useAccessMayHaveChanged";
 import { assignLocation } from "../../lib/navigate";
 import { safeLinkHref } from "../../lib/public-page";
+import { CLOSED_NOTIFICATION, isClosedEntry } from "../../lib/closed-entry";
 
 type Notification = {
   id: string;
@@ -17,6 +19,8 @@ type Notification = {
   data: { url?: string } | null;
   isRead: boolean;
   createdAt: string;
+  /** About something the person cannot open any more. */
+  closed?: boolean;
 };
 
 export function NotificationCenter() {
@@ -76,6 +80,13 @@ export function NotificationCenter() {
     void refreshUnreadCount();
   });
 
+  // Entries about a project that closed lose their text (spec 086): the ones on the screen are read again.
+  useAccessMayHaveChanged(() => {
+    setNotifications([]);
+    void refreshUnreadCount();
+    if (isOpen) void fetchNotifications(true);
+  });
+
   // Infinite scroll
   useEffect(() => {
     if (!observerRef.current || !hasMore) return;
@@ -106,6 +117,7 @@ export function NotificationCenter() {
 
   const handleClick = (notification: Notification) => {
     if (!notification.isRead) void markRead(notification.id);
+    if (isClosedEntry(notification)) return;
     // A notification's address is stored data: go only to a safe one.
     const url = safeLinkHref((notification.data as { url?: unknown } | null)?.url);
     if (url) assignLocation(url);
@@ -114,7 +126,7 @@ export function NotificationCenter() {
   return (
     <Popover.Root open={isOpen} onOpenChange={setIsOpen}>
       <Popover.Trigger asChild>
-        <button type="button" className="relative p-2 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
+        <button type="button" aria-label="Notifications" data-guide="notifications" className="relative p-2 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors">
           <Bell size={18} />
           {unreadCount > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--color-danger-fill)] text-[10px] font-bold text-white">
@@ -161,8 +173,8 @@ export function NotificationCenter() {
                   className={`w-full text-left px-4 py-3 border-b border-[var(--color-border)] hover:bg-[var(--color-surface-2)] transition-colors flex items-start gap-3 ${!n.isRead ? "bg-[var(--color-accent)]/5" : ""}`}
                 >
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm text-[var(--color-text)] truncate">{n.title}</p>
-                    {n.body && <p className="text-xs text-[var(--color-text-muted)] mt-0.5 truncate">{n.body}</p>}
+                    <p className="text-sm text-[var(--color-text)] truncate">{isClosedEntry(n) ? CLOSED_NOTIFICATION : n.title}</p>
+                    {n.body && !isClosedEntry(n) && <p className="text-xs text-[var(--color-text-muted)] mt-0.5 truncate">{n.body}</p>}
                     <p className="text-xs text-[var(--color-text-muted)] mt-1">{formatDistanceToNow(new Date(n.createdAt), { addSuffix: true })}</p>
                   </div>
                   {!n.isRead && <div className="mt-1.5 w-2 h-2 rounded-full bg-[var(--color-accent)] flex-shrink-0" />}

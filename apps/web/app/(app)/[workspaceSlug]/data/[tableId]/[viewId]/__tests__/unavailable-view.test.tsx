@@ -4,8 +4,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import TableViewPage from "../page";
+import { ApiError } from "../../../../../../../src/lib/api-client";
 import { routeParams } from "../../../../../../../src/__tests__/route-params";
 
+const tableState = { error: null as Error | null };
 const viewState = { isLoading: false, isError: true as boolean, data: undefined as undefined };
 
 vi.mock("next/navigation", () => ({
@@ -25,7 +27,8 @@ vi.mock("../../../../../../../src/hooks/useWorkspace", () => ({
 }));
 vi.mock("../../../../../../../src/hooks/useBaseTables", () => ({
   useBaseTable: () => ({
-    data: {
+    error: tableState.error,
+    data: tableState.error ? undefined : {
       id: "t1",
       name: "People",
       fields: [],
@@ -63,6 +66,7 @@ afterEach(() => {
   cleanup();
   viewState.isError = true;
   viewState.isLoading = false;
+  tableState.error = null;
 });
 
 describe("Table view page — private view", () => {
@@ -75,5 +79,12 @@ describe("Table view page — private view", () => {
       "href",
       "/main/data/t1",
     );
+  });
+
+  it("says that the table is not available when it is closed to the person", () => {
+    tableState.error = new ApiError("NOT_FOUND", "Not found", 404);
+    wrap(<TableViewPage params={routeParams({ workspaceSlug: "main", tableId: "t1", viewId: "v1" })} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("This table is not available");
+    expect(screen.queryByRole("link", { name: "Back to table" })).toBeNull();
   });
 });

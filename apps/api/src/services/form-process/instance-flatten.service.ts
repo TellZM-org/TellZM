@@ -40,6 +40,7 @@
  */
 
 import type { PrismaClient } from "@prisma/client";
+import { followsProject } from "../linked-entity.service.js";
 import type { ServiceResult } from "../../lib/service-result.js";
 import { csvCell, type FormProcessNodeDef, type NodeState, type CompletedNodeEntry, type TransitionLogEntry } from "@axon/shared-types";
 import { formatDistanceStrict } from "date-fns";
@@ -95,6 +96,8 @@ type TemplateShape = {
   name: string;
   masterTableId: string;
   nodes: FormProcessNodeDef[];
+  /** Holds the rendered name of a run. */
+  primaryFieldId: string | null;
 };
 
 type MasterField = {
@@ -110,6 +113,7 @@ type MasterField = {
 export async function flattenInstancesForTable(
   prisma: PrismaClient,
   workspaceId: string,
+  viewerId: string,
   filters: FlattenedFilters = {},
 ): Promise<ServiceResult<{ columns: FlattenedColumns; rows: FlattenedRow[]; total: number; truncated: boolean }>> {
   const limit = Math.min(filters.limit ?? 1000, 1000);
@@ -117,7 +121,7 @@ export async function flattenInstancesForTable(
   // Fetch the instances using the same path the list endpoint uses (so
   // search/status/assignee filters mean the same thing). We pull a wide
   // page to feed the table; the API caller decides whether to paginate.
-  const listResult = await engineService.listInstances(prisma, workspaceId, {
+  const listResult = await engineService.listInstances(prisma, workspaceId, viewerId, {
     templateId: filters.templateId,
     statuses: filters.statuses,
     search: filters.search,
@@ -156,7 +160,7 @@ export async function flattenInstancesForTable(
   const templateRows = distinctTemplateIds.length
     ? await prisma.formProcessTemplate.findMany({
         where: { id: { in: distinctTemplateIds } },
-        select: { id: true, name: true, masterTableId: true, nodes: true },
+        select: { id: true, name: true, masterTableId: true, nodes: true, masterTable: { select: { primaryFieldId: true } } },
       })
     : [];
 
@@ -167,6 +171,7 @@ export async function flattenInstancesForTable(
       name: t.name,
       masterTableId: t.masterTableId,
       nodes: (t.nodes as FormProcessNodeDef[]) ?? [],
+      primaryFieldId: t.masterTable.primaryFieldId,
     };
   }
 
@@ -352,7 +357,7 @@ export async function flattenInstancesForTable(
   const relationRows = relationCandidateIds.size
     ? await prisma.baseRecord.findMany({
         where: { id: { in: Array.from(relationCandidateIds) }, deletedAt: null },
-        select: { id: true, values: true, sourceEntityName: true, tableId: true, table: { select: { workspaceId: true } } },
+        select: { id: true, values: true, sourceType: true, sourceEntityName: true, tableId: true, table: { select: { workspaceId: true } } },
       })
     : [];
   const relationLabelsById: Record<string, string> = {};
@@ -375,7 +380,9 @@ export async function flattenInstancesForTable(
     const pid = primaryFieldByTable.get(r.tableId);
     const values = (r.values as Record<string, unknown> | null) ?? {};
     const primary = pid && values[pid] ? String(values[pid]) : null;
-    relationLabelsById[r.id] = primary ?? r.sourceEntityName ?? `<deleted: ${r.id}>`;
+    // The name of the project or page a form was opened from is no label (spec 086).
+    const source = followsProject(r.sourceType ?? "") ? null : r.sourceEntityName;
+    relationLabelsById[r.id] = primary ?? source ?? `<deleted: ${r.id}>`;
   }
   const isForeignRecord = (id: string): boolean => foreignRecordIds.has(id);
 
@@ -472,7 +479,7 @@ export async function flattenInstancesForTable(
     const cells: Record<string, unknown> = {};
 
     // Frozen
-    cells["_master_name"] = master?.sourceEntityName ?? item.masterName ?? "Untitled";
+    cells["_master_name"] = item.masterName;
     if (isWorkspaceWide) cells["_template_name"] = item.templateName;
     cells["_status"] = item.status;
     cells["_current_stages"] = formatCurrentStages(item.status, item.activeStageLabels);
@@ -480,13 +487,15 @@ export async function flattenInstancesForTable(
     cells["_time_to_complete"] = item.completedAt ? humanDuration(item.triggeredAt, item.completedAt) : "";
 
     // Master columns
+    // `listInstances` gives another name than the stored one when that contains a closed project.
+    const nameIsClosed = item.masterName !== (master?.sourceEntityName ?? "Untitled");
     for (const col of masterColumns) {
       const masterField = (masterFieldsByTable[tpl.masterTableId] ?? []).find((f) => f.id === col.fieldId);
       if (!masterField) {
         cells[col.key] = "";
         continue;
       }
-      const raw = master?.values[col.fieldId];
+      const raw = nameIsClosed && col.fieldId === tpl.primaryFieldId ? tpl.name : master?.values[col.fieldId];
       cells[col.key] = flattenCell(raw, masterField.type, masterField.config, relationLabelsById, isForeignRecord);
     }
 

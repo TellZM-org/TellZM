@@ -1,4 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
+import { asMissing, openProject, openTask, projectAccessChanged, type AccessRefusal } from "./project-access/index.js";
+import { publishProjectDeleted, publishProjectsCreated } from "./project-events.js";
+import { emitAboutTask } from "./task-live.js";
+import { getRealtimeSocketService } from "../lib/realtime-slot.js";
+import { reportError } from "../lib/instrument.js";
 
 type EntityType =
   | "Task"
@@ -47,6 +52,7 @@ async function getWorkspaceIdForEntity(
   }
 }
 
+/** For the callers, who have asked whether the entity is open to the person (spec 086). */
 export async function canDelete(
   prisma: PrismaClient,
   entityType: EntityType,
@@ -222,7 +228,116 @@ export async function cascadeSoftDelete(
     }
   });
 
+  if (entityType === "Project") {
+    const project = await prisma.project.findUnique({ where: { id: entityId }, select: { id: true, workspaceId: true } });
+    if (project) await publishProjectDeleted(project);
+  }
   return { data: { deleted: true } };
+}
+
+const NOT_IN_BIN = { error: "NOT_FOUND", message: "Item not found or not deleted" } as const;
+
+type BinEntry = {
+  deletedAt: Date | null;
+  deletedById: string | null;
+  /** What it belongs to: the nearest of these decides who may restore it. */
+  taskId?: string | null;
+  projectId?: string;
+  workspaceId?: string | null;
+};
+
+async function findBinEntry(prisma: PrismaClient, entityType: EntityType, id: string): Promise<BinEntry | null> {
+  const mark = { deletedAt: true, deletedById: true } as const;
+  switch (entityType) {
+    case "Task": {
+      const row = await prisma.task.findUnique({ where: { id }, select: mark });
+      return row && { ...row, taskId: id };
+    }
+    case "Project": {
+      const row = await prisma.project.findUnique({ where: { id }, select: mark });
+      return row && { ...row, projectId: id };
+    }
+    case "Section":
+      return prisma.section.findUnique({ where: { id }, select: { ...mark, projectId: true } });
+    case "Comment":
+      return prisma.comment.findUnique({ where: { id }, select: { ...mark, taskId: true } });
+    case "ChecklistItem":
+      return prisma.checklistItem.findUnique({ where: { id }, select: { ...mark, taskId: true } });
+    case "Attachment": {
+      const row = await prisma.attachment.findUnique({
+        where: { id },
+        select: { ...mark, taskId: true, workspaceId: true, comment: { select: { taskId: true } } },
+      });
+      return row && { ...row, taskId: row.taskId ?? row.comment?.taskId };
+    }
+    case "Routine":
+      return prisma.routine.findUnique({ where: { id }, select: { ...mark, workspaceId: true } });
+    case "Report":
+      return prisma.report.findUnique({ where: { id }, select: { ...mark, workspaceId: true } });
+    case "RoutineTask": {
+      const row = await prisma.routineTask.findUnique({ where: { id }, select: { ...mark, routine: { select: { workspaceId: true } } } });
+      return row && { ...row, workspaceId: row.routine.workspaceId };
+    }
+    case "ReportWidget": {
+      const row = await prisma.reportWidget.findUnique({ where: { id }, select: { ...mark, report: { select: { workspaceId: true } } } });
+      return row && { ...row, workspaceId: row.report.workspaceId };
+    }
+  }
+}
+
+/** The role of somebody who may change where the entry lies, or the refusal. */
+async function openBinEntry(prisma: PrismaClient, entry: BinEntry, userId: string): Promise<{ role: string } | AccessRefusal> {
+  if (entry.taskId != null) {
+    const opened = await openTask(prisma, entry.taskId, userId, "change", { withDeleted: true });
+    if ("error" in opened) return asMissing(opened, NOT_IN_BIN.message);
+    // The bin shows open projects only, so an assigned task of a closed one is not in it.
+    return opened.via === "project" ? opened.member : NOT_IN_BIN;
+  }
+  if (entry.projectId !== undefined) {
+    const opened = await openProject(prisma, entry.projectId, userId, "change", { withDeleted: true });
+    return "error" in opened ? asMissing(opened, NOT_IN_BIN.message) : opened.member;
+  }
+  if (entry.workspaceId == null) return NOT_IN_BIN;
+  const member = await prisma.workspaceMember.findUnique({
+    where: {
+      workspaceId_userId: { workspaceId: entry.workspaceId, userId },
+      isActive: true,
+      workspace: { deletedAt: null },
+      user: { deletedAt: null },
+    },
+    select: { role: true },
+  });
+  return member ?? NOT_IN_BIN;
+}
+
+/**
+ * What came back opens to the people who had it, a project and tasks to their assignees; then the people who can open
+ * it hear of it. The restore is done, so nothing here fails it.
+ */
+async function announceRestored(prisma: PrismaClient, entityType: EntityType, id: string, entry: BinEntry): Promise<void> {
+  try {
+    const { taskId, projectId } = entry;
+    const payload = { entityType, entityId: id };
+    if (taskId != null) {
+      const task = await prisma.task.findUnique({
+        where: { id: taskId },
+        select: { id: true, workspaceId: true, projectId: true, parentTaskId: true },
+      });
+      if (!task) return;
+      if (entityType === "Task") await projectAccessChanged({ workspaceId: task.workspaceId });
+      await emitAboutTask(prisma, task, "item:restored", payload);
+    } else if (projectId !== undefined) {
+      const project = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } });
+      if (!project) return;
+      if (entityType === "Project") await publishProjectsCreated(prisma, project.workspaceId, [projectId]);
+      else await projectAccessChanged({ workspaceId: project.workspaceId });
+      getRealtimeSocketService()?.emitToProject(project.workspaceId, { projectId }, "item:restored", payload);
+    } else if (entry.workspaceId != null) {
+      getRealtimeSocketService()?.emitToWorkspace(entry.workspaceId, "item:restored", payload);
+    }
+  } catch (err) {
+    reportError(err, { tags: { area: "restore", entityType } });
+  }
 }
 
 export async function restoreEntity(
@@ -231,60 +346,15 @@ export async function restoreEntity(
   entityId: string,
   userId: string,
 ): Promise<{ error: string; message: string } | { data: { restored: true; entityType: string; id: string } }> {
+  const entry = await findBinEntry(prisma, entityType, entityId);
+  if (entry === null || entry.deletedAt === null) return NOT_IN_BIN;
+  const { deletedAt } = entry;
+
   // Check permission: the user who deleted it OR a workspace admin
-  const workspaceId = await getWorkspaceIdForEntity(prisma, entityType, entityId);
-  if (!workspaceId) return { error: "NOT_FOUND", message: "Item not found or not deleted" };
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-  });
-  if (!member) return { error: "NOT_FOUND", message: "Item not found or not deleted" };
-
-  const isAdmin = member.role === "OWNER" || member.role === "ADMIN";
-
-  // Check the entity exists and is deleted
-  let deletedById: string | null = null;
-  let deletedAt: Date | null = null;
-
-  switch (entityType) {
-    case "Task": {
-      const t = await prisma.task.findUnique({ where: { id: entityId }, select: { deletedAt: true, deletedById: true } });
-      deletedAt = t?.deletedAt ?? null;
-      deletedById = t?.deletedById ?? null;
-      break;
-    }
-    case "Project": {
-      const p = await prisma.project.findUnique({ where: { id: entityId }, select: { deletedAt: true, deletedById: true } });
-      deletedAt = p?.deletedAt ?? null;
-      deletedById = p?.deletedById ?? null;
-      break;
-    }
-    case "Routine": {
-      const r = await prisma.routine.findUnique({ where: { id: entityId }, select: { deletedAt: true, deletedById: true } });
-      deletedAt = r?.deletedAt ?? null;
-      deletedById = r?.deletedById ?? null;
-      break;
-    }
-    case "Report": {
-      const rp = await prisma.report.findUnique({ where: { id: entityId }, select: { deletedAt: true, deletedById: true } });
-      deletedAt = rp?.deletedAt ?? null;
-      deletedById = rp?.deletedById ?? null;
-      break;
-    }
-    default: {
-      // For child entities, just check if they're deleted
-      deletedAt = new Date(); // placeholder — we'll handle generically
-      deletedById = userId;
-    }
-  }
-
-  if (!deletedAt) return { error: "NOT_FOUND", message: "Item not found or not deleted" };
-  if (!isAdmin && deletedById !== userId) {
+  const opened = await openBinEntry(prisma, entry, userId);
+  if ("error" in opened) return opened;
+  const isAdmin = opened.role === "OWNER" || opened.role === "ADMIN";
+  if (!isAdmin && entry.deletedById !== userId) {
     return { error: "FORBIDDEN", message: "Only the person who deleted this item or a workspace admin can restore it" };
   }
 
@@ -352,6 +422,7 @@ export async function restoreEntity(
     }
   });
 
+  await announceRestored(prisma, entityType, entityId, entry);
   return { data: { restored: true, entityType, id: entityId } };
 }
 

@@ -116,3 +116,15 @@ it("a rejected process says why, and only who started it can resume it", async (
   fireEvent.click(await screen.findByRole("button", { name: "Resume process" }));
   await waitFor(() => expect(sent[0]).toEqual(["/form-process-instances/i1/resume", undefined]));
 });
+
+it.each([
+  ["in a project the person cannot open", { projectClosed: true }, /in a project you cannot open/, /not yet spawned/],
+  ["whose project does not exist yet", {}, /not yet spawned/, /you cannot open/],
+])("a stage %s says so", async (_name, state, shown, absent) => {
+  open("olga", {
+    nodes: [{ ref: "check", label: "Check", nodeType: "project_step" }] as never,
+    nodeStates: [{ ref: "check", status: "active", assigneeId: "olga", currentRevision: 1, spawnedProjectId: null, ...state }] as never,
+  });
+  expect(await screen.findByText(shown)).toBeInTheDocument();
+  expect(screen.queryByText(absent)).toBeNull();
+});

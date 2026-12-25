@@ -191,7 +191,7 @@ describe("task.assign_round_robin", () => {
 
     expect(result).toMatchObject({
       status: "failed",
-      plainReason: "None of the members in turn is still a member of this workspace",
+      plainReason: "None of the members in turn can be given a task: they left the workspace, or their role shows no projects",
     });
     expect(await turn()).toBeNull();
     expect(await effectOf(seed.runId)).toBeNull();

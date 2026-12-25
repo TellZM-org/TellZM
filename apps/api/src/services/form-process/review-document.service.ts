@@ -29,6 +29,8 @@ import type {
   ReviewTransitionLogEntry,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { getProjectAccess } from "../project-access/index.js";
+import { hideInResults, RUN_NAME_TEMPLATE, runName } from "./run-projects.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -486,6 +488,7 @@ export async function freezeReviewDocument(
 export async function getReviewDocumentByInstance(
   prisma: PrismaClient,
   instanceId: string,
+  viewerId: string,
 ): Promise<ServiceResult<{
   id: string;
   status: string;
@@ -505,7 +508,19 @@ export async function getReviewDocumentByInstance(
       frozenAt: true,
       templateSnapshot: true,
       currentState: true,
+      instance: { select: { workspaceId: true, nodeStates: true, template: { select: RUN_NAME_TEMPLATE } } },
     },
   });
-  return { data: row };
+  if (!row?.instance) return { data: null };
+  const { instance, ...document } = row;
+  const access = await getProjectAccess(prisma, viewerId, instance.workspaceId);
+  const state = document.currentState as CurrentState | null;
+  if (access.all || !state?.instance) return { data: document };
+  // The document is stored for everybody. A closed project in it stays unnamed (spec 086).
+  const shown: CurrentState = {
+    ...state,
+    instance: { ...state.instance, masterRecordName: runName(access, instance, state.instance.masterRecordName) },
+    transitionLog: (state.transitionLog ?? []).map((entry) => (entry.note ? { ...entry, note: hideInResults(access, entry.note) } : entry)),
+  };
+  return { data: { ...document, currentState: shown as Prisma.JsonValue } };
 }

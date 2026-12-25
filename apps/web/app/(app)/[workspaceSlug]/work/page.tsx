@@ -19,8 +19,8 @@ import {
   Settings2,
   X,
 } from "lucide-react";
-import type { AllWorkPreference } from "@axon/shared-types";
-import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { taskPath, type AllWorkPreference } from "@axon/shared-types";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useAllWork, useInvalidateAllWork } from "../../../../src/hooks/useAllWork";
 import { useAllWorkStore } from "../../../../src/stores/all-work.store";
 import { useUserPreference, useSetUserPreference } from "../../../../src/hooks/useUserPreference";
@@ -38,6 +38,8 @@ import {
   BucketGridView,
   type BucketGridFiltersState,
 } from "../../../../src/components/my-work/BucketGridView";
+import { NoProjects } from "../../../../src/components/access/NoProjects";
+import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
 type Tab = "radar" | "items" | "activities" | "buckets" | "all";
@@ -180,6 +182,8 @@ function ItemsTab({
     refetchInterval: 30000,
   });
   const items = data?.items ?? [];
+  const { hasOpenProjects } = useMyCapabilities(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
 
   const [filter, setFilter] = useState<"all" | WorkItem["type"]>("all");
   const filtered = useMemo(
@@ -255,6 +259,8 @@ function ItemsTab({
           <div className="flex items-center justify-center py-16 text-sm text-text-muted">
             <Loader2 className="animate-spin mr-2" size={14} /> Loading your work…
           </div>
+        ) : items.length === 0 && hasOpenProjects === false ? (
+          <NoProjects workspaceId={workspaceId} />
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div className="w-12 h-12 rounded-full bg-surface-2 flex items-center justify-center mb-4">
@@ -288,7 +294,10 @@ function ItemsTab({
                     const sb = STATUS_BADGE[item.status];
                     const completing =
                       completeMut.isPending && completeMut.variables?.id === item.id;
-                    const detailHref = item.parentHref.replace("/__ws__/", `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/`);
+                    const detailHref =
+                      item.type === "task"
+                        ? taskPath(workspaceSlug, item.id, companySlug)
+                        : item.parentHref.replace("/__ws__/", `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/`);
                     return (
                       <div
                         key={`${item.type}-${item.id}`}
@@ -296,7 +305,7 @@ function ItemsTab({
                       >
                         <TypeIcon size={14} className={`${TYPE_META[item.type].tint} shrink-0`} />
                         <div className="flex-1 min-w-0">
-                          {item.completeAction ? (
+                          {item.completeAction && item.type !== "task" ? (
                             <span className="text-sm text-text">{item.title}</span>
                           ) : (
                             <Link href={detailHref} className="text-sm text-text hover:text-accent">
@@ -315,7 +324,7 @@ function ItemsTab({
                             )}
                           </div>
                         </div>
-                        {item.completeAction ? (
+                        {item.completeAction && !(isGuest && item.type === "task") ? (
                           <button
                             type="button"
                             onClick={() => completeMut.mutate(item)}

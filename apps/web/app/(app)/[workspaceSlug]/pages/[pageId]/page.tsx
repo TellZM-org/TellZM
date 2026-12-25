@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { usePage } from "../../../../../src/hooks/usePages";
 import { useRecordPageView } from "../../../../../src/hooks/usePageAnalytics";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
-import { ApiError } from "../../../../../src/lib/api-client";
+import { isClosedAnswer } from "../../../../../src/lib/closed-answer";
 import { PageHeader } from "../../../../../src/components/pages/PageHeader";
 import { usePageSaveState } from "../../../../../src/components/pages/doc/pageSaveState";
 import { LazyPageDocEditor } from "../../../../../src/components/pages/doc/LazyPageDocEditor";
@@ -37,7 +37,7 @@ export default function PageDetailPage(props: { params: Promise<{ workspaceSlug:
   // tab that reconnects to the stopping process reads every query again, those reads fail, and "Page not found"
   // here took the editor away, with what the person was typing). Only the server's own answer that the page is not
   // there for this person takes it away.
-  const refused = error instanceof ApiError && (error.status === 404 || error.status === 403);
+  const refused = isClosedAnswer(error);
   if (!page || refused) {
     return (
       <div className="flex items-center justify-center h-full">

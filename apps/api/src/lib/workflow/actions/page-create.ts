@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { openPlace } from "../../../services/page/page-place.js";
 import { createPage } from "../../../services/page/page.service.js";
 import { priorEffect, recordEffectAfter } from "../step-effects.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
@@ -13,8 +14,7 @@ import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutco
 // from a page template is not supported by this step yet: createPage has no template path (the REST route
 // instantiates templates through page-instantiate.service), so such a step fails with a plain reason.
 //
-// The parent page and the project are looked up in this workspace first: createPage checks the parent, not
-// the project.
+// The parent page and the project must be open to the owner, asked at save and before each run.
 
 const Config = z.object({
   parentPageId: IdSchema.optional(),
@@ -28,25 +28,12 @@ const NO_TEMPLATE = "Creating a page from a page template is not available in th
 const NOT_PARENT = "The parent page is not in this workspace";
 const NOT_PROJECT = "The project is not in this workspace";
 
-async function targetProblem(
-  ctx: Pick<OwnerContext, "prisma" | "workspaceId">,
-  config: z.infer<typeof Config>,
-): Promise<string | null> {
-  if (config.parentPageId !== undefined) {
-    const parent = await ctx.prisma.page.findFirst({
-      where: { id: config.parentPageId, workspaceId: ctx.workspaceId, deletedAt: null },
-      select: { id: true },
-    });
-    if (parent === null) return NOT_PARENT;
-  }
-  if (config.projectId !== undefined) {
-    const project = await ctx.prisma.project.findFirst({
-      where: { id: config.projectId, workspaceId: ctx.workspaceId },
-      select: { id: true },
-    });
-    if (project === null) return NOT_PROJECT;
-  }
-  return null;
+/** Why the owner cannot put a page there. A closed place reads like a missing one (spec 086). */
+async function targetProblem(owner: OwnerContext, config: z.infer<typeof Config>): Promise<string | null> {
+  const { parentPageId, projectId } = config;
+  const place = await openPlace(owner.prisma, { workspaceId: owner.workspaceId, userId: owner.ownerId, parentPageId, projectId });
+  if (!("error" in place)) return null;
+  return parentPageId === undefined ? NOT_PROJECT : NOT_PARENT;
 }
 
 async function createPageStep(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome> {
@@ -92,6 +79,8 @@ export const pageCreate: ActionModule = {
     if (target === null) {
       return { allowed: false, reason: SETTINGS_INVALID, requirement: "workspace membership", kind: "boundary" };
     }
+    const problem = await targetProblem(owner, target);
+    if (problem !== null) return { allowed: false, reason: problem, requirement: "an open project", kind: "boundary" };
     return { allowed: true };
   },
   plan: (ctx) => createPageStep(ctx, true),

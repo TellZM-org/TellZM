@@ -6,6 +6,7 @@ import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { Plus, MoreHorizontal, GripVertical } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useViewOnly } from "../access/ViewOnly";
 import { TaskCard } from "./TaskCard";
 import { AddTaskInline } from "./AddTaskInline";
 
@@ -51,6 +52,7 @@ export function KanbanColumn({
   columnDragHandleProps,
   hideAddButton = false,
 }: KanbanColumnProps) {
+  const isViewOnly = useViewOnly();
   const [isAdding, setIsAdding] = useState(false);
 
   const { setNodeRef, isOver } = useDroppable({
@@ -66,6 +68,7 @@ export function KanbanColumn({
 
   return (
     <div
+      data-guide="board-section"
       className={`flex flex-col w-72 shrink-0 rounded-lg transition-colors ${
         isOver ? "bg-accent/10 border-accent" : "bg-surface"
       }`}
@@ -73,7 +76,7 @@ export function KanbanColumn({
       {/* Column header */}
       <div className="flex items-center justify-between px-3 py-2">
         <div className="flex items-center gap-2">
-          {columnDragHandleProps && (
+          {columnDragHandleProps && !isViewOnly && (
             <button
               type="button"
               {...columnDragHandleProps}
@@ -93,10 +96,12 @@ export function KanbanColumn({
             {tasks.length}
           </span>
         </div>
-        {!hideAddButton && (
+        {!hideAddButton && !isViewOnly && (
           <div className="flex items-center gap-1">
             <button
               onClick={() => setIsAdding(true)}
+              aria-label={`Add a task to ${section.name}`}
+              data-guide="add-task"
               className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
             >
               <Plus size={16} />
@@ -176,6 +181,7 @@ function MilestoneBox({
   selectedIds?: Set<string>;
   onToggleSelect?: (taskId: string) => void;
 }) {
+  const isViewOnly = useViewOnly();
   // Outer: sortable wrapper so milestone boxes can be reordered (and
   // eventually moved across columns) via the same DnD pipeline as columns.
   // data.type "section" + kind "milestone" lets the kanban onDragEnd dispatch
@@ -189,6 +195,7 @@ function MilestoneBox({
     isDragging,
   } = useSortable({
     id: milestone.id,
+    disabled: isViewOnly,
     data: { type: "section", kind: "milestone", parentSectionId: milestone.parentSectionId },
   });
 
@@ -215,15 +222,17 @@ function MilestoneBox({
     >
       <div ref={setDroppableNodeRef}>
       <div className="flex items-center gap-2 mb-1.5">
-        <button
-          type="button"
-          {...(listeners ?? {})}
-          className="cursor-grab touch-none text-text-muted/60 hover:text-text shrink-0"
-          aria-label="Drag milestone to reorder"
-          title="Drag to reorder milestone"
-        >
-          <GripVertical size={11} />
-        </button>
+        {!isViewOnly && (
+          <button
+            type="button"
+            {...(listeners ?? {})}
+            className="cursor-grab touch-none text-text-muted/60 hover:text-text shrink-0"
+            aria-label="Drag milestone to reorder"
+            title="Drag to reorder milestone"
+          >
+            <GripVertical size={11} />
+          </button>
+        )}
         <span
           className="h-2 w-2 rounded-sm shrink-0"
           style={{ backgroundColor: milestone.color ?? "var(--color-text-muted)" }}

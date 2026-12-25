@@ -4,7 +4,9 @@ import { useState } from "react";
 import { MessageSquare, Activity, Edit2, Trash2, Workflow } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useTaskActivity, type TaskActivityEntry } from "../../hooks/useTaskActivity";
-import { useTaskComments, useTaskCommentMutations } from "../../hooks/useTaskComments";
+import { useTaskComments, useTaskCommentMutations, type WrittenComment } from "../../hooks/useTaskComments";
+import { NotToldNotice } from "../access/PersonSees";
+import { useViewOnly } from "../access/ViewOnly";
 import { isTiptapDoc, richTextToHtml, richTextToPlain } from "../../lib/rich-text";
 import { taskCommentEditState } from "../../lib/task-comment-body";
 import { TaskCommentInput } from "./TaskCommentInput";
@@ -14,6 +16,8 @@ type ActivityEntry = TaskActivityEntry;
 type CommentThreadProps = {
   taskId: string;
   workspaceId?: string;
+  /** Absent when the project is closed to the person, who has only this task. */
+  projectId?: string;
   /** Initial activity (passed from the parent task fetch — typically last 20).
    *  When the Activity tab opens we refetch /activity for the full 100 with actor info. */
   activity: ActivityEntry[];
@@ -60,10 +64,12 @@ function formatActivity(entry: ActivityEntry): string {
   }
 }
 
-export function CommentThread({ taskId, workspaceId, activity, currentUserId }: CommentThreadProps) {
+export function CommentThread({ taskId, workspaceId, projectId, activity, currentUserId }: CommentThreadProps) {
   const [tab, setTab] = useState<"comments" | "activity">("comments");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [notTold, setNotTold] = useState<NonNullable<WrittenComment["notTold"]>>([]);
 
+  const isViewOnly = useViewOnly();
   const commentsQuery = useTaskComments(taskId);
   const comments = commentsQuery.data ?? [];
   // The full activity (with actor info) is read the first time the tab is open. Until it lands,
@@ -76,7 +82,8 @@ export function CommentThread({ taskId, workspaceId, activity, currentUserId }: 
 
   const handleEdit = async (commentId: string, body: string | Record<string, unknown>) => {
     try {
-      await writes.edit.mutateAsync({ commentId, body });
+      const written = await writes.edit.mutateAsync({ commentId, body });
+      setNotTold(written.notTold ?? []);
       setEditingId(null);
     } catch {
       // silent
@@ -132,6 +139,7 @@ export function CommentThread({ taskId, workspaceId, activity, currentUserId }: 
                   <div className="mt-1">
                     <TaskCommentInput
                       workspaceId={workspaceId}
+                      projectId={projectId}
                       key={comment.id}
                       initialText={taskCommentEditState(comment.body)?.text}
                       initialPicked={taskCommentEditState(comment.body)?.picked}
@@ -148,7 +156,7 @@ export function CommentThread({ taskId, workspaceId, activity, currentUserId }: 
                 ) : (
                   <p className="text-sm text-text mt-0.5">{typeof comment.body === "string" ? comment.body : richTextToPlain(comment.body)}</p>
                 )}
-                {comment.author.id === currentUserId && editingId !== comment.id && (
+                {!isViewOnly && comment.author.id === currentUserId && editingId !== comment.id && (
                   <div className="flex gap-2 mt-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
                     {taskCommentEditState(comment.body) && (
                       <button
@@ -167,18 +175,26 @@ export function CommentThread({ taskId, workspaceId, activity, currentUserId }: 
             </div>
           ))}
 
+          <NotToldNotice people={notTold} projectId={projectId} workspaceId={workspaceId} />
+
           {/* Comment input */}
-          <div className="flex gap-2 mt-4">
-            <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white text-[10px] font-bold shrink-0">
-              U
+          {isViewOnly ? (
+            comments.length === 0 && <p className="text-xs text-text-muted">No comments yet</p>
+          ) : (
+            <div className="flex gap-2 mt-4">
+              <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white text-[10px] font-bold shrink-0">
+                U
+              </div>
+              <TaskCommentInput
+                workspaceId={workspaceId}
+                projectId={projectId}
+                onSubmit={async (body) => {
+                  const written = await writes.create.mutateAsync(body);
+                  setNotTold(written.notTold ?? []);
+                }}
+              />
             </div>
-            <TaskCommentInput
-              workspaceId={workspaceId}
-              onSubmit={async (body) => {
-                await writes.create.mutateAsync(body);
-              }}
-            />
-          </div>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">

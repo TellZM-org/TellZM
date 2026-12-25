@@ -7,6 +7,7 @@ import type { AppComponent, AppComponentKind, AppSummary } from "@axon/shared-ty
 import { useAppBuilder } from "../../hooks/useAppBuilder";
 import { useAppInstances, useCreateInstance } from "../../hooks/useAppInstances";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { componentText, recordText } from "../../lib/closed-app-parts";
 
 const KIND_ICON: Record<AppComponentKind, typeof Folder> = {
   FORM: ClipboardList,
@@ -40,6 +41,8 @@ export function AppHomeDashboard({
 
   const components = detail?.components ?? [];
   const primaryAction = components.find((c) => c.id === app.primaryActionComponentId) ?? null;
+  // Until the components are there, nobody knows whether the start is closed to the person.
+  const isStartUnknown = app.primaryActionComponentId !== null && detail === undefined;
   const instances = instancesResp?.items ?? [];
 
   const handlePrimary = async () => {
@@ -101,16 +104,22 @@ export function AppHomeDashboard({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={handlePrimary}
-            disabled={createInstance.isPending}
-            className="mt-5 flex items-center gap-2 px-4 py-2.5 text-sm rounded text-white bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
-          >
-            <Plus size={14} />
-            {primaryAction ? `Start: ${primaryAction.label}` : `New ${app.name.toLowerCase()} instance`}
-          </button>
-          {!primaryAction && app.canEdit && (
+          {primaryAction?.closed ? (
+            <p className="mt-5 text-sm text-text-muted">
+              This app starts with a {primaryAction.kind === "PAGE" ? "page" : "project"} you cannot open.
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={handlePrimary}
+              disabled={createInstance.isPending || isStartUnknown}
+              className="mt-5 flex items-center gap-2 px-4 py-2.5 text-sm rounded text-white bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
+            >
+              <Plus size={14} />
+              {primaryAction ? `Start: ${primaryAction.label}` : `New ${app.name.toLowerCase()} instance`}
+            </button>
+          )}
+          {!primaryAction && !isStartUnknown && app.canEdit && (
             <div className="mt-2 text-xs text-[var(--color-text-muted)]">
               No primary action set. Open the{" "}
               <Link href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/apps/${app.slug}/builder`} className="underline">
@@ -153,7 +162,7 @@ export function AppHomeDashboard({
                   className="block p-3 border border-[var(--color-border)] rounded hover:bg-[var(--color-surface)] transition-colors"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-medium truncate">{i.name}</span>
+                    <span className={`truncate ${i.closed ? "text-text-muted" : "font-medium"}`}>{recordText(i)}</span>
                     <span className="text-xs text-[var(--color-text-muted)] shrink-0 ml-2">
                       {new Date(i.createdAt).toLocaleDateString()}
                     </span>
@@ -184,6 +193,14 @@ export function AppHomeDashboard({
               {components.map((c) => {
                 const Icon = KIND_ICON[c.kind];
                 const href = primitiveLink(companySlug, workspaceSlug, c);
+                if (href === null) {
+                  return (
+                    <div key={c.id} className="flex items-center gap-2 p-2 text-sm text-text-muted">
+                      <Icon size={13} className="shrink-0" />
+                      <span className="flex-1 truncate">{componentText(c)}</span>
+                    </div>
+                  );
+                }
                 return (
                   <Link
                     key={c.id}
@@ -206,7 +223,9 @@ export function AppHomeDashboard({
   );
 }
 
-function primitiveLink(companySlug: string, workspaceSlug: string, c: AppComponent): string {
+/** Null for a component that is closed to the person. */
+function primitiveLink(companySlug: string, workspaceSlug: string, c: AppComponent): string | null {
+  if (c.primitiveId === null) return null;
   switch (c.kind) {
     case "FORM": return `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/forms/${c.primitiveId}`;
     case "PROJECT": return `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${c.primitiveId}`;

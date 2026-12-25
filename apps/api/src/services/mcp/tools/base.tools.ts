@@ -34,6 +34,7 @@ import type { ToolContext, ToolDefinition } from "./types.js";
 import { stringArg, resolveCallerRole } from "./types.js";
 import { assertBaseRecordInWorkspace, assertCrossEntityTargetInWorkspace } from "./tenancy.js";
 import { assertTableWrite } from "./space-tenancy.js";
+import { openTableIds } from "../../base/table-access.js";
 import { spaceWriteRefusal } from "../../space/space-permissions.service.js";
 import { InsufficientScopeError } from "../../../lib/mcp-errors.js";
 
@@ -44,16 +45,43 @@ function isWriteAllowed(workspaceId: string, connectionWorkspaceId: string): boo
 /**
  * Spec 078 T223 (owner decision 2026-12-13): guests may not write data-table
  * records. The REST routes refuse them via requireRecordAccess minRole MEMBER;
- * the assistant tools must refuse the same way. Reads stay open.
+ * the assistant tools must refuse the same way.
  */
 async function assertNotWorkspaceGuest(ctx: ToolContext): Promise<void> {
   const caller = await resolveCallerRole(ctx);
   if (caller.role === "GUEST") {
-    throw new Error("Forbidden: guests may not modify data-table records");
+    throw new Error("Forbidden: guests may not change data tables");
   }
 }
 
+/** Every data table that the arguments of a tool name, directly or by a record, field or view of it. */
+async function namedTables({ prisma }: ToolContext, args: Record<string, unknown>): Promise<string[]> {
+  const id = (key: string) => stringArg(args, key);
+  const [recordId, fieldId, viewId] = [id("recordId"), id("fieldId"), id("viewId")];
+  const [record, field, view] = await Promise.all([
+    recordId ? prisma.baseRecord.findUnique({ where: { id: recordId }, select: { tableId: true } }) : null,
+    fieldId ? prisma.baseField.findUnique({ where: { id: fieldId }, select: { tableId: true } }) : null,
+    viewId ? prisma.baseView.findUnique({ where: { id: viewId }, select: { sourceKind: true, sourceId: true } }) : null,
+  ]);
+  const source = id("sourceKind") === "system" ? undefined : id("sourceId");
+  const ofView = view?.sourceKind === "custom" ? view.sourceId : undefined;
+  return [id("tableId"), source, record?.tableId, field?.tableId, ofView].filter((table) => table !== undefined);
+}
+
+/** Every tool of this file asks first whether the table is open to the person (services/base/table-access.ts). */
 export function getBaseTools(): ToolDefinition[] {
+  return baseTools().map((tool) => ({
+    ...tool,
+    handler: async (args, ctx) => {
+      const named = new Set(await namedTables(ctx, args));
+      const open = await openTableIds(ctx.prisma, ctx.connection.userId, named);
+      if (open.size < named.size) throw new Error("Table not found");
+      return tool.handler(args, ctx);
+    },
+  }));
+}
+
+function baseTools(): ToolDefinition[] {
   return [
     // ─── READ ───────────────────────────────────────────────
 
@@ -68,7 +96,7 @@ export function getBaseTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (_args, ctx) => {
-        const result = await tableService.listTables(ctx.prisma, ctx.connection.workspaceId);
+        const result = await tableService.listTables(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
         if ("error" in result) throw new Error(result.message);
         return {
           items: result.data.map((t) => ({
@@ -265,6 +293,7 @@ export function getBaseTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const name = stringArg(args, "name");
         if (!name) throw new Error("name is required");
+        await assertNotWorkspaceGuest(ctx);
         const result = await tableService.createTable(ctx.prisma, {
           workspaceId: ctx.connection.workspaceId,
           name,
@@ -1168,7 +1197,7 @@ export function getBaseTools(): ToolDefinition[] {
             // link would let `list` read a foreign entity's name.
             await assertCrossEntityTargetInWorkspace(ctx, entityType, entityId);
             const metadata = (args["metadata"] as Record<string, unknown>) ?? undefined;
-            const result = await crossEntityService.createCrossEntityLink(ctx.prisma, {
+            const result = await crossEntityService.createCrossEntityLink(ctx.prisma, ctx.connection.userId, {
               recordId,
               fieldId,
               entityType,
@@ -1216,24 +1245,32 @@ export function getBaseTools(): ToolDefinition[] {
           const [outgoing, incoming] = await Promise.all([
             ctx.prisma.baseRecordLink.findMany({
               where: { sourceRecordId: recordId, ...fieldFilter },
-              include: { targetRecord: { select: { id: true, values: true } } },
+              include: { targetRecord: { select: { id: true, values: true, tableId: true } } },
             }),
             ctx.prisma.baseRecordLink.findMany({
               where: { targetRecordId: recordId, ...fieldFilter },
-              include: { sourceRecord: { select: { id: true, values: true } } },
+              include: { sourceRecord: { select: { id: true, values: true, tableId: true } } },
             }),
           ]);
 
           // Also fetch cross-entity links if a fieldId is given
           let crossEntityLinks: unknown[] = [];
           if (fieldId) {
-            const ceResult = await crossEntityService.listLinksByRecord(ctx.prisma, recordId, fieldId);
+            const ceResult = await crossEntityService.listLinksByRecord(ctx.prisma, ctx.connection.userId, recordId, fieldId);
             if (!("error" in ceResult)) {
               crossEntityLinks = ceResult.data;
             }
           }
 
-          return { outgoing, incoming, crossEntityLinks };
+          const open = await openTableIds(ctx.prisma, ctx.connection.userId, [
+            ...outgoing.map((link) => link.targetRecord.tableId),
+            ...incoming.map((link) => link.sourceRecord.tableId),
+          ]);
+          return {
+            outgoing: outgoing.filter((link) => open.has(link.targetRecord.tableId)),
+            incoming: incoming.filter((link) => open.has(link.sourceRecord.tableId)),
+            crossEntityLinks,
+          };
         }
 
         if (action === "delete") {

@@ -9,6 +9,10 @@ import { hasCapability } from "../permission-resolver.service.js";
 import { canEditProcessTemplate, isWorkspaceAdmin } from "./permissions.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
+import { createProjectWithOwner } from "../project-create.js";
+import { publishProjectsCreated } from "../project-events.js";
+import { asMissing, getProjectAccess, openProject, projectWhere, taskWhere } from "../project-access/index.js";
+import { openProcess } from "./open-process.js";
 
 async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -61,15 +65,12 @@ export async function createTemplate(
     return { error: "FORBIDDEN" as const, message: "Your role does not let you change processes" };
   }
 
-  // Verify project belongs to this workspace
-  const project = await prisma.project.findUnique({
-    where: { id: data.projectId },
-    select: { id: true, workspaceId: true, processTemplateId: true },
-  });
-  if (!project || project.workspaceId !== workspaceId) {
-    return { error: "NOT_FOUND" as const, message: "Project not found in workspace" };
-  }
-  if (project.processTemplateId) {
+  const missing = { error: "NOT_FOUND" as const, message: "Project not found in workspace" };
+  const opened = await openProject(prisma, data.projectId, userId, "change");
+  if ("error" in opened) return asMissing(opened, missing.message);
+  if (opened.project.workspaceId !== workspaceId) return missing;
+  const project = await prisma.project.findUnique({ where: { id: data.projectId }, select: { processTemplateId: true } });
+  if (project?.processTemplateId) {
     return { error: "CONFLICT" as const, message: "Project is already a process template" };
   }
 
@@ -138,14 +139,11 @@ export async function createTemplate(
 }
 
 export async function getTemplate(prisma: PrismaClient, id: string, userId: string) {
-  const template = await prisma.processTemplate.findUnique({
-    where: { id },
-    include: TEMPLATE_INCLUDE,
-  });
+  const opened = await openProcess(prisma, id, userId, "read");
+  if ("error" in opened) return opened;
+  const { member } = opened;
+  const template = await prisma.processTemplate.findUnique({ where: { id }, include: TEMPLATE_INCLUDE });
   if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-
-  const member = await verifyWorkspaceMember(prisma, template.workspaceId, userId);
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
 
   const mayChange =
     (await mayChangeAllProcesses(prisma, member, template.workspaceId, userId)) ||
@@ -172,8 +170,10 @@ export async function listTemplates(
   const member = await verifyWorkspaceMember(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
 
+  const access = await getProjectAccess(prisma, userId, workspaceId);
   const where: Prisma.ProcessTemplateWhereInput = {
     workspaceId,
+    project: projectWhere(access),
     archivedAt: filters.archived ? { not: null } : null,
   };
   if (filters.teamId) where.ownerTeamId = filters.teamId;
@@ -210,59 +210,30 @@ export async function listTemplates(
   // a follow-up commit could fold this into a single grouped raw SQL query.
   const enriched = await Promise.all(
     rows.map(async (row) => {
-      const taskCounts = await prisma.task.groupBy({
-        by: ["projectId"],
-        where: {
-          OR: [
-            { projectId: row.projectId },
-            { project: { processTemplateId: row.id } },
-          ],
-          deletedAt: null,
-        },
-        _count: { id: true },
-      });
-      const totalTasks = taskCounts.reduce((s, t) => s + t._count.id, 0);
+      // The process's own project and its copies. Only the open ones count.
+      const instances: Prisma.ProjectWhereInput = { OR: [{ id: row.projectId }, { processTemplateId: row.id }] };
+      const tasks = taskWhere(access, { assigned: false }, { project: instances, deletedAt: null });
+      const totalTasks = await prisma.task.count({ where: tasks });
 
       const tasksWithGuidance = await prisma.task.count({
-        where: {
-          OR: [
-            { projectId: row.projectId },
-            { project: { processTemplateId: row.id } },
-          ],
-          deletedAt: null,
-          AND: {
-            OR: [
-              { processGuidance: { not: Prisma.DbNull } },
-              { checklistItems: { some: {} } },
-            ],
-          },
-        },
+        where: { AND: [tasks, { OR: [{ processGuidance: { not: Prisma.DbNull } }, { checklistItems: { some: {} } }] }] },
       });
 
       // Active instances = projects (template's own + clones) where processCompletedAt is null
       const activeInstanceCount = await prisma.project.count({
-        where: {
-          OR: [{ id: row.projectId }, { processTemplateId: row.id }],
-          processCompletedAt: null,
-          archivedAt: null,
-        },
+        where: projectWhere(access, instances, { processCompletedAt: null, archivedAt: null }),
       });
 
       // Overdue = active instances where (now - createdAt) hours > slaHours
       const slaCutoff = new Date(Date.now() - row.slaHours * 60 * 60 * 1000);
       const overdueInstanceCount = await prisma.project.count({
-        where: {
-          OR: [{ id: row.projectId }, { processTemplateId: row.id }],
-          processCompletedAt: null,
-          archivedAt: null,
-          createdAt: { lt: slaCutoff },
-        },
+        where: projectWhere(access, instances, { processCompletedAt: null, archivedAt: null, createdAt: { lt: slaCutoff } }),
       });
 
       // Errors logged in the last 30 days
       const since30 = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
       const errorsLast30 = await prisma.processErrorLog.count({
-        where: { processTemplateId: row.id, createdAt: { gte: since30 } },
+        where: { processTemplateId: row.id, createdAt: { gte: since30 }, task: taskWhere(access, { assigned: false }) },
       });
       const errorRate30d = totalTasks > 0 ? errorsLast30 / totalTasks : 0;
 
@@ -289,15 +260,9 @@ export async function updateTemplate(
   userId: string,
   data: UpdateProcessTemplateInput,
 ) {
-  const existing = await prisma.processTemplate.findUnique({
-    where: { id },
-    select: { id: true, workspaceId: true, ownerTeamId: true, responsibleUserId: true },
-  });
-  if (!existing) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-
-  const member = await verifyWorkspaceMember(prisma, existing.workspaceId, userId);
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-  if (member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const opened = await openProcess(prisma, id, userId, "change");
+  if ("error" in opened) return opened;
+  const existing = opened.process;
   // Changing or unmarking a process: the "manage processes" right, or a workspace admin or a member of
   // the process's owner team (canEditProcessTemplate), for every way in.
   if (
@@ -398,15 +363,9 @@ export async function updateTemplate(
 }
 
 export async function deleteTemplate(prisma: PrismaClient, id: string, userId: string) {
-  const existing = await prisma.processTemplate.findUnique({
-    where: { id },
-    select: { id: true, workspaceId: true, projectId: true },
-  });
-  if (!existing) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-
-  const member = await verifyWorkspaceMember(prisma, existing.workspaceId, userId);
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-  if (member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const opened = await openProcess(prisma, id, userId, "change");
+  if ("error" in opened) return opened;
+  const existing = opened.process;
   // Changing or unmarking a process: the "manage processes" right, or a workspace admin or a member of
   // the process's owner team (canEditProcessTemplate), for every way in.
   if (
@@ -435,14 +394,8 @@ export async function deleteTemplate(prisma: PrismaClient, id: string, userId: s
 }
 
 export async function listOwnerHistory(prisma: PrismaClient, id: string, userId: string) {
-  const template = await prisma.processTemplate.findUnique({
-    where: { id },
-    select: { id: true, workspaceId: true },
-  });
-  if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-
-  const member = await verifyWorkspaceMember(prisma, template.workspaceId, userId);
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
+  const opened = await openProcess(prisma, id, userId, "read");
+  if ("error" in opened) return opened;
 
   // Pull rows ordered chronologically. We hand-resolve the team/user names
   // for the prev/next sides because the FK is non-relational (oldTeamId/newTeamId
@@ -495,12 +448,33 @@ export async function listOwnerHistory(prisma: PrismaClient, id: string, userId:
   };
 }
 
+/** The list of changes to the guidance of a process, newest first. */
+export async function listChangelog(
+  prisma: PrismaClient,
+  id: string,
+  userId: string,
+  page: { limit: number; offset: number },
+) {
+  const opened = await openProcess(prisma, id, userId, "read");
+  if ("error" in opened) return opened;
+  const rows = await prisma.processChangelog.findMany({
+    where: { processTemplateId: id },
+    include: { changedBy: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+    orderBy: { createdAt: "desc" },
+    take: page.limit,
+    skip: page.offset,
+  });
+  return { data: rows };
+}
+
 export async function cloneTemplate(
   prisma: PrismaClient,
   id: string,
   userId: string,
   name?: string,
 ) {
+  const opened = await openProcess(prisma, id, userId, "change");
+  if ("error" in opened) return opened;
   const template = await prisma.processTemplate.findUnique({
     where: { id },
     include: {
@@ -517,10 +491,6 @@ export async function cloneTemplate(
   });
   if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
 
-  const member = await verifyWorkspaceMember(prisma, template.workspaceId, userId);
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-  if (member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
-
   const gate = await assertCanCreate(prisma, { workspaceId: template.workspaceId }, "project", { actorUserId: userId });
   if (!gate.ok) return gate.error;
 
@@ -533,23 +503,18 @@ export async function cloneTemplate(
   // Tasks created in the transaction are published after it commits (a rollback publishes nothing).
   const taskChanges: TaskChange[] = [];
   const cloned = await prisma.$transaction(async (tx) => {
-    const newProject = await tx.project.create({
-      data: {
-        workspaceId: template.workspaceId,
-        name: cloneName,
-        slug: baseSlug,
-        description: sourceProject.description,
-        color: sourceProject.color,
-        icon: sourceProject.icon,
-        defaultView: sourceProject.defaultView,
-        processTemplateId: template.id,
-        // Inherit the source project's PMO document so the cloned template
-        // starts with the same charter / scope / deliverables structure.
-        documentSections: (sourceProject.documentSections ?? Prisma.JsonNull) as Prisma.InputJsonValue,
-        members: {
-          create: { userId, role: "OWNER" },
-        },
-      },
+    const newProject = await createProjectWithOwner(tx, userId, {
+      workspaceId: template.workspaceId,
+      name: cloneName,
+      slug: baseSlug,
+      description: sourceProject.description,
+      color: sourceProject.color,
+      icon: sourceProject.icon,
+      defaultView: sourceProject.defaultView,
+      processTemplateId: template.id,
+      // Inherit the source project's PMO document so the cloned template
+      // starts with the same charter / scope / deliverables structure.
+      documentSections: (sourceProject.documentSections ?? Prisma.JsonNull) as Prisma.InputJsonValue,
     });
 
     // Map oldSectionId → newSectionId so cloned tasks retain their section pointers
@@ -610,6 +575,7 @@ export async function cloneTemplate(
     return newProject;
   });
 
+  await publishProjectsCreated(prisma, cloned.workspaceId, [cloned.id]);
   await publishTaskChanges(prisma, taskChanges);
 
   return { data: { projectId: cloned.id, name: cloned.name, slug: cloned.slug } };

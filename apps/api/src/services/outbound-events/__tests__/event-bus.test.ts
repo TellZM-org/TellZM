@@ -16,24 +16,19 @@ vi.mock("../../../lib/queues.js", async (importOriginal) => ({
   },
 }));
 
+// What the creator may open is asked in closed-projects.test.ts.
+vi.mock("../event-access.js", () => ({ whoCanReadEvent: vi.fn(async (_db: unknown, _workspaceId: string, userIds: string[]) => new Set(userIds)) }));
+
 import { emitEvent } from "../event-bus.js";
 
 beforeEach(() => {
   addedJobs.length = 0;
 });
 
-function fakePrisma(
-  endpoints: Array<{ id: string; subscriptionFilters: unknown; createdById?: string }>,
-  activeMembers: string[] = [],
-) {
+function fakePrisma(endpoints: Array<{ id: string; subscriptionFilters: unknown }>) {
   return {
-    workspaceMember: {
-      findMany: vi.fn(async ({ where }: { where: { userId: { in: string[] } } }) =>
-        activeMembers.filter((id) => where.userId.in.includes(id)).map((userId) => ({ userId })),
-      ),
-    },
     webhookEndpoint: {
-      findMany: vi.fn(async () => endpoints),
+      findMany: vi.fn(async () => endpoints.map((endpoint) => ({ ...endpoint, createdById: "creator" }))),
     },
     // The T067 demo-sandbox guard reads the workspace; "not a sandbox" here.
     workspace: {
@@ -48,18 +43,6 @@ describe("emitEvent dispatch", () => {
     await emitEvent(prisma, "ws-1", "task.created", { id: "t-1" });
     expect(addedJobs).toHaveLength(1);
     expect(addedJobs[0]!.endpointId).toBe("ep1");
-  });
-
-  it("does not deliver for somebody who is no active member any more", async () => {
-    const prisma = fakePrisma(
-      [
-        { id: "of a member", subscriptionFilters: null, createdById: "u-here" },
-        { id: "of somebody removed", subscriptionFilters: null, createdById: "u-gone" },
-      ],
-      ["u-here"],
-    );
-    await emitEvent(prisma, "ws-1", "task.created", { id: "t-1" });
-    expect(addedJobs.map(({ endpointId }) => endpointId)).toEqual(["of a member"]);
   });
 
   it("delivers only to subscriptions whose filter matches", async () => {

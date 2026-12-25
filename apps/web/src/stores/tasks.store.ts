@@ -105,6 +105,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         }
         break;
       }
+      case "task:left":
       case "task:deleted": {
         const taskId = payload["taskId"] as string;
         if (taskId) get().removeTask(taskId);

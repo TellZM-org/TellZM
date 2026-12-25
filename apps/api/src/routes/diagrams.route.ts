@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { success, error } from "../lib/response.js";
 import * as wbService from "../services/diagram/whiteboard.service.js";
+import { emitAboutBoard, placeOfBoard } from "../services/diagram/board-live.js";
 import * as sceneService from "../services/diagram/scene.service.js";
 import * as embedService from "../services/diagram/embed.service.js";
 import * as permService from "../services/diagram/whiteboard-permissions.service.js";
@@ -22,7 +23,10 @@ import type {
   WhiteboardLibraryQuery,
 } from "@axon/shared-types";
 import { socketIdFrom } from "../lib/socket-id.js";
+import type { WorkspaceEvent } from "../lib/socket-service.js";
 import { requirePageFormat } from "../lib/page-format-guard.js";
+import { boardPageIsOpen } from "../lib/whiteboard-permissions.js";
+import { checkPageAccess } from "../services/page/page-permission.service.js";
 
 export default async function diagramsRoute(fastify: FastifyInstance) {
   // ─── Whiteboard lifecycle ──────────────────────────────────────
@@ -41,12 +45,11 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
       parentBlockId: request.body.parentBlockId,
     });
     if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-    emit(fastify, ctx.workspaceId, "whiteboard:created", {
-      whiteboardId: r.data.whiteboard.id,
+    const { id } = r.data.whiteboard;
+    emitAboutBoard(getSocket(fastify), "whiteboard:created", await placeOf(fastify, id), {
+      whiteboardId: id,
       workspaceId: ctx.workspaceId,
       location: "page" as const,
-      title: r.data.whiteboard.title,
-      ownerId: r.data.whiteboard.ownerId,
     });
     return reply.status(201).send(success(r.data));
   });
@@ -68,8 +71,6 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
       whiteboardId: r.data.whiteboard.id,
       workspaceId: ctx.workspaceId,
       location: "library" as const,
-      title: r.data.whiteboard.title,
-      ownerId: r.data.whiteboard.ownerId,
     });
     return reply.status(201).send(success(r.data));
   });
@@ -86,8 +87,6 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
         whiteboardId: r.data.whiteboard.id,
         workspaceId: ctx.workspaceId,
         location: "library" as const,
-        title: r.data.whiteboard.title,
-        ownerId: r.data.whiteboard.ownerId,
       });
       return reply.status(201).send(success(r.data));
     },
@@ -134,10 +133,9 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
       if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
       const r = await wbService.updateWhiteboardTitle(fastify.prisma, ctx, request.params.whiteboardId, request.body.title);
       if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-      emit(fastify, ctx.workspaceId, "whiteboard:updated", {
+      emitAboutBoard(getSocket(fastify), "whiteboard:updated", await placeOf(fastify, r.data.id), {
         whiteboardId: r.data.id,
         deltaType: "title" as const,
-        title: r.data.title,
       });
       return reply.send(success(r.data));
     },
@@ -148,7 +146,8 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
     const r = await wbService.softDeleteWhiteboard(fastify.prisma, ctx, request.params.whiteboardId);
     if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-    emit(fastify, ctx.workspaceId, "whiteboard:deleted", { whiteboardId: r.data.id, deletedAt: r.data.deletedAt });
+    const { id: whiteboardId, deletedAt } = r.data;
+    emitAboutBoard(getSocket(fastify), "whiteboard:deleted", await placeOf(fastify, whiteboardId), { whiteboardId, deletedAt });
     return reply.send(success(r.data));
   });
 
@@ -177,19 +176,18 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
     const r = await wbService.restoreWhiteboard(fastify.prisma, ctx, request.params.whiteboardId);
     if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-    emit(fastify, ctx.workspaceId, "whiteboard:restored", { whiteboardId: r.data.id });
+    emitAboutBoard(getSocket(fastify), "whiteboard:restored", await placeOf(fastify, r.data.id), { whiteboardId: r.data.id });
     return reply.send(success(r.data));
   });
 
   fastify.post<{ Params: { whiteboardId: string } }>("/whiteboards/:whiteboardId/promote", async (request, reply) => {
     const ctx = await callerCtxFromWhiteboard(fastify, request, request.params.whiteboardId);
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
+    // Told where the board was: the others never knew of it.
+    const before = await placeOf(fastify, request.params.whiteboardId);
     const r = await wbService.promoteWhiteboardToLibrary(fastify.prisma, ctx, request.params.whiteboardId);
     if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-    emit(fastify, ctx.workspaceId, "whiteboard:promoted_to_library", {
-      whiteboardId: r.data.whiteboard.id,
-      removedHomeBlockId: r.data.removedHomeBlockId,
-    });
+    emitAboutBoard(getSocket(fastify), "whiteboard:promoted_to_library", before, { whiteboardId: r.data.whiteboard.id });
     return reply.send(success(r.data));
   });
 
@@ -201,11 +199,8 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
     const r = await wbService.moveWhiteboardToPage(fastify.prisma, ctx, request.params.whiteboardId, request.body);
     if (!r.ok) return reply.status(httpFor(r.error.code)).send(error(r.error.code, r.error.message));
-    emit(fastify, ctx.workspaceId, "whiteboard:moved_to_page", {
-      whiteboardId: r.data.whiteboard.id,
-      newHomePageId: r.data.whiteboard.homePageId!,
-      newHomeBlockId: r.data.whiteboard.homeBlockId!,
-    });
+    const { id } = r.data.whiteboard;
+    emitAboutBoard(getSocket(fastify), "whiteboard:moved_to_page", await placeOf(fastify, id), { whiteboardId: id });
     return reply.send(success(r.data));
   });
 
@@ -535,14 +530,11 @@ export default async function diagramsRoute(fastify: FastifyInstance) {
 
         // AFTER the transaction committed, never inside it — a rollback must
         // not announce a change that did not happen.
-        emit(fastify, r.data.workspaceId, "whiteboard:ownership_changed", {
-          rootType: t.kind,
-          rootId: request.params.id,
-          workspaceId: r.data.workspaceId,
-          sourceOwnerId: r.data.sourceOwnerId,
-          recipientId,
-          movedCount: r.data.movedCount,
-        });
+        const { workspaceId, sourceOwnerId, movedCount } = r.data;
+        const rootId = request.params.id;
+        const place = t.kind === "whiteboard" ? await placeOf(fastify, rootId) : { workspaceId, projectId: null };
+        const payload = { rootType: t.kind, rootId, workspaceId, sourceOwnerId, recipientId, movedCount };
+        emitAboutBoard(getSocket(fastify), "whiteboard:ownership_changed", place, payload);
 
         return reply.send(
           success({
@@ -596,7 +588,10 @@ async function callerCtxFromPage(
 ): Promise<CallerCtx | ResolveErr> {
   if (!request.user) return { status: 401, error: { code: "UNAUTHORIZED", message: "Not authenticated" } };
   const page = await fastify.prisma.page.findFirst({ where: { id: pageId, deletedAt: null }, select: { workspaceId: true } });
-  if (!page) return { status: 404, error: { code: "NOT_FOUND", message: "Not found" } };
+  // A closed page and a missing one give the same answer.
+  if (!page || !(await checkPageAccess(fastify.prisma, pageId, request.user.id, "view"))) {
+    return { status: 404, error: { code: "NOT_FOUND", message: "Not found" } };
+  }
   return callerCtxFromWorkspace(fastify, request, page.workspaceId);
 }
 
@@ -609,9 +604,11 @@ async function callerCtxFromWhiteboard(
   if (!request.user) return { status: 401, error: { code: "UNAUTHORIZED", message: "Not authenticated" } };
   const wb = await fastify.prisma.whiteboard.findUnique({
     where: { id: whiteboardId },
-    select: { workspaceId: true, deletedAt: true },
+    select: { workspaceId: true, deletedAt: true, homePageId: true },
   });
-  if (!wb) return { status: 404, error: { code: "NOT_FOUND", message: "Not found" } };
+  if (!wb || !(await boardPageIsOpen(fastify.prisma, request.user.id, wb.homePageId))) {
+    return { status: 404, error: { code: "NOT_FOUND", message: "Not found" } };
+  }
   const ctx = await callerCtxFromWorkspace(fastify, request, wb.workspaceId);
   if ("error" in ctx) return ctx;
   if (wb.deletedAt && !opts?.allowDeleted) {
@@ -648,10 +645,12 @@ function getSocket(fastify: FastifyInstance) {
   return (fastify as unknown as { socketService?: import("../lib/socket-service.js").SocketService }).socketService ?? null;
 }
 
-function emit(fastify: FastifyInstance, workspaceId: string, event: string, payload: unknown) {
+function emit(fastify: FastifyInstance, workspaceId: string, event: WorkspaceEvent, payload: unknown) {
   const sock = getSocket(fastify);
   if (sock) sock.emitToWorkspace(workspaceId, event, payload);
 }
+
+const placeOf = (fastify: FastifyInstance, whiteboardId: string) => placeOfBoard(fastify.prisma, getSocket(fastify), whiteboardId);
 
 export function emitScene(
   fastify: FastifyInstance,

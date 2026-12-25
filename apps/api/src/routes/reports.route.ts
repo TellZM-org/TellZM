@@ -56,12 +56,6 @@ export default async function reportsRoute(fastify: FastifyInstance) {
         "POST /workspaces/:workspaceId/report-templates": { capability: "manage_reports" },
         "POST /workspaces/:workspaceId/report-templates/:templateId/instantiate": { capability: "create_reports" },
         "DELETE /workspaces/:workspaceId/report-templates/:templateId": { capability: "manage_reports" },
-        "GET /reports/:reportId/snapshots": { capability: "view_reports" },
-        "POST /reports/:reportId/snapshots": { capability: "manage_reports", ofOwner: true },
-        "GET /reports/:reportId/snapshots/:widgetId/trend": { capability: "view_reports" },
-        "PUT /reports/:reportId/schedule": { capability: "manage_reports", ofOwner: true },
-        "GET /reports/:reportId/schedule": { capability: "view_reports" },
-        "DELETE /reports/:reportId/schedule": { capability: "manage_reports", ofOwner: true },
       },
     }),
   );
@@ -308,66 +302,6 @@ export default async function reportsRoute(fastify: FastifyInstance) {
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.send(success(result.data));
-    },
-  );
-
-  // ─── SNAPSHOTS (feature 041) ─────────────────────────────
-
-  fastify.get<{ Params: { reportId: string }; Querystring: { from?: string; to?: string; limit?: string } }>(
-    "/reports/:reportId/snapshots",
-    async (request, reply) => {
-      if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const { listSnapshots } = await import("../services/reports/snapshot.service.js");
-      const result = await listSnapshots(fastify.prisma, request.params.reportId, request.query.from, request.query.to, Number(request.query.limit) || 90);
-      return reply.send(success(result));
-    },
-  );
-
-  fastify.post<{ Params: { reportId: string } }>(
-    "/reports/:reportId/snapshots",
-    async (request, reply) => {
-      if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const { createSnapshot } = await import("../services/reports/snapshot.service.js");
-      const snap = await createSnapshot(fastify.prisma, request.params.reportId);
-      return reply.status(201).send(success(snap));
-    },
-  );
-
-  fastify.get<{ Params: { reportId: string; widgetId: string }; Querystring: { from?: string; to?: string } }>(
-    "/reports/:reportId/snapshots/:widgetId/trend",
-    async (request, reply) => {
-      if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const { getWidgetTrend } = await import("../services/reports/snapshot.service.js");
-      const result = await getWidgetTrend(fastify.prisma, request.params.reportId, request.params.widgetId, request.query.from, request.query.to);
-      return reply.send(success(result));
-    },
-  );
-
-  // ─── Report schedules — 410 NOT_AVAILABLE (spec 078 T112, research R23) ────
-  //
-  // Scheduled report delivery has no real worker behind it, so the three
-  // schedule routes answer 410 until it exists (contract api-changes.md §1).
-  // The plugin-level workspaceGuard still runs first: an outsider gets the
-  // standard 404 and a member without the capability a 403, exactly as for
-  // any other route here; an entitled member gets the honest 410.
-  fastify.put<{ Params: { reportId: string } }>(
-    "/reports/:reportId/schedule",
-    async (_request, reply) => {
-      return reply.status(410).send(error("NOT_AVAILABLE", "Report schedules are not available yet"));
-    },
-  );
-
-  fastify.get<{ Params: { reportId: string } }>(
-    "/reports/:reportId/schedule",
-    async (_request, reply) => {
-      return reply.status(410).send(error("NOT_AVAILABLE", "Report schedules are not available yet"));
-    },
-  );
-
-  fastify.delete<{ Params: { reportId: string } }>(
-    "/reports/:reportId/schedule",
-    async (_request, reply) => {
-      return reply.status(410).send(error("NOT_AVAILABLE", "Report schedules are not available yet"));
     },
   );
 }

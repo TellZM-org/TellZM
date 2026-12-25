@@ -124,12 +124,33 @@ describe("why a run ended", () => {
   });
 });
 
+describe("an item the reader cannot open", () => {
+  const closed = { kind: "task", closed: true, id: null, title: null, projectId: null, projectSlug: null } as const;
+
+  it("shows the run and its steps, and says why the rest is missing", async () => {
+    renderDetail(detail({ item: closed, conditionResults: [] }));
+
+    expect(await screen.findByText("An item you cannot open")).toBeDefined();
+    expect(screen.getByText(/its conditions and the details of its steps are not shown/)).toBeDefined();
+    expect(screen.queryByText("This rule has no conditions.")).toBeNull();
+    expect(screen.getByText("Set status")).toBeDefined();
+  });
+
+  it("a run skipped for its owner shows the reason, and no list of conditions", async () => {
+    renderDetail(detail({ status: "SKIPPED", reason: "The workflow's owner cannot open this project", conditionResults: [], steps: [] }));
+
+    expect(await screen.findByText("Skipped")).toBeDefined();
+    expect(screen.getByText("The workflow's owner cannot open this project")).toBeDefined();
+    expect(screen.queryByText("This rule has no conditions.")).toBeNull();
+  });
+});
+
 describe("the item link", () => {
   it("links a task to its board in its project", async () => {
     renderDetail(detail());
 
     const link = await screen.findByRole("link", { name: "Write report" });
-    expect(link.getAttribute("href")).toBe("/acme/projects/ops/board?task=t1");
+    expect(link.getAttribute("href")).toBe("/acme/tasks/t1");
   });
 
   it("says the item no longer exists when its title is gone, with no link", async () => {
@@ -139,11 +160,11 @@ describe("the item link", () => {
     expect(screen.queryByRole("link", { name: "Item no longer exists" })).toBeNull();
   });
 
-  it("shows the title alone when the project is not known", async () => {
-    renderDetail(detail({ item: { kind: "task", id: "t1", title: "Write report", projectId: null, projectSlug: null } }));
+  it("names an item that is closed to the reader without a link", async () => {
+    renderDetail(detail({ item: { kind: "task", closed: true, id: null, title: null, projectId: null, projectSlug: null } }));
 
-    expect(await screen.findByText("Write report")).toBeDefined();
-    expect(screen.queryByRole("link", { name: "Write report" })).toBeNull();
+    expect(await screen.findByText("An item you cannot open")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "An item you cannot open" })).toBeNull();
   });
 
   it("shows other kinds by title only, with no link", async () => {

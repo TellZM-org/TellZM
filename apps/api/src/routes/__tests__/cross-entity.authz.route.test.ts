@@ -494,12 +494,10 @@ describe("cross-entity.route.ts — cross-workspace access control", () => {
   });
 
   describe("rights", () => {
-    it("[cross-entity.route.ts] POST /cross-entity-links — rights: guest of A refused (403)", async () => {
-      // §2a: write = member other than guest. A guest is an active member, so
-      // the refusal is 403 FORBIDDEN — not the 404 an outsider gets.
+    it("[cross-entity.route.ts] POST /cross-entity-links — the table is closed to a guest of A (404)", async () => {
       setActingUser(world.a.guest);
       const res = await app.inject({ method: "POST", url: "/cross-entity-links", payload: aLinkBody() });
-      expectForbidden(res);
+      expectRefused(res);
     });
 
     it("[cross-entity.route.ts] DELETE /cross-entity-links/:linkId — rights: guest of A refused (403)", async () => {
@@ -508,15 +506,22 @@ describe("cross-entity.route.ts — cross-workspace access control", () => {
       expectForbidden(res);
     });
 
-    it("[cross-entity.route.ts] GET /cross-entity-links?recordId&fieldId — rights: guest of A may read (active member)", async () => {
-      // §2a: read = active member — a guest of A is one, so reads stay open to them.
+    it("[cross-entity.route.ts] GET /cross-entity-links?recordId&fieldId — the table is closed to a guest of A (404), not to a member", async () => {
+      const url = `/cross-entity-links?recordId=${rows.aRecordId}&fieldId=${rows.aRelFieldId}`;
       setActingUser(world.a.guest);
-      const res = await app.inject({
-        method: "GET",
-        url: `/cross-entity-links?recordId=${rows.aRecordId}&fieldId=${rows.aRelFieldId}`,
+      const res = await app.inject({ method: "GET", url });
+      expectRefused(res);
+      expect(res.body).not.toContain(world.secret);
+
+      // In the table of a space the guest reads the relation. They are not in the project of the linked task, so its
+      // name stays hidden (spec 086).
+      const { tableId } = await prisma.baseRecord.findUniqueOrThrow({ where: { id: rows.aRecordId } });
+      await prisma.space.create({
+        data: { workspaceId: world.a.workspace.id, tableId, name: "S", slug: `s-${tableId}`, createdById: world.a.owner.id },
       });
-      expect(res.statusCode).toBe(200);
-      expect(res.body).toContain(world.secret);
+      const inSpace = await app.inject({ method: "GET", url });
+      expect(inSpace.json().data).toMatchObject([{ link: { id: rows.aLinkId }, entity: { closed: true } }]);
+      expect(inSpace.body).not.toContain(world.secret);
     });
   });
 });

@@ -92,7 +92,7 @@ export const KNOWN_WORKSPACE_MODULES: ReadonlySet<string> = new Set([
   "all", "apis", "apps", "calendar", "data", "diagrams", "forms", "formulas",
   "grid", "gtd", "integrations", "members", "pages", "people", "portals",
   "process-checklist-runs", "process-checklists", "processes", "projects",
-  "radar", "reports", "routines", "settings", "spaces", "teams", "templates",
+  "radar", "reports", "routines", "settings", "spaces", "tasks", "teams", "templates",
   "wiki", "whiteboards", "work", "workflows",
 ]);
 

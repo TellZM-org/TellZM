@@ -2,7 +2,8 @@
  * Feature 057 — single permission resolver for whiteboards.
  *
  * Branches on whether the whiteboard is page-anchored or library:
- *   - Page-anchored: defer to existing PagePermission via checkPageAccess()
+ *   - Page-anchored: follow the page via checkPageAccess(), also for the
+ *     board's owner (spec 086 R15): a board on a closed page is closed
  *   - Library: consult WhiteboardPermission rows; owner always has EDIT.
  *
  * Soft-deleted whiteboards return NONE.
@@ -12,6 +13,14 @@ import type { WhiteboardAccessLevel } from "@axon/shared-types";
 import { checkPageAccess } from "../services/page/page-permission.service.js";
 import { getFolderAccess } from "./folder-permissions.js";
 import { isActiveWorkspaceMember } from "./workspace-guard.js";
+
+/**
+ * Whether the page a board stands on can be read; a library board stands on none. Deleted pages count like live ones:
+ * a deleted board or page has its own answer, a closed one answers like a missing id.
+ */
+export async function boardPageIsOpen(prisma: PrismaClient, userId: string, homePageId: string | null): Promise<boolean> {
+  return homePageId === null || checkPageAccess(prisma, homePageId, userId, "view", { allowDeleted: true });
+}
 
 export async function getWhiteboardAccess(
   prisma: PrismaClient,
@@ -42,7 +51,10 @@ export async function getWhiteboardAccess(
   const memberOk = await isActiveWorkspaceMember(prisma, wb.workspaceId, userId);
 
   // 1. Owner has edit — while a fully active member of the board's workspace
-  if (wb.ownerId === userId && memberOk) return "EDIT";
+  //    who can read the page the board stands on
+  if (wb.ownerId === userId && memberOk) {
+    return (await boardPageIsOpen(prisma, userId, wb.homePageId)) ? "EDIT" : "NONE";
+  }
 
   // 2. Page-anchored: defer to PagePermission resolver (it applies its own
   //    active-membership gate for non-owner callers)

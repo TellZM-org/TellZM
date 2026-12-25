@@ -1,6 +1,8 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PageDTO } from "@axon/shared-types";
+import { getPageAccess, pageSql } from "../project-access/index.js";
+import { hideClosedPlaces, isOpenProject } from "./page-place.js";
 
 type SearchResult = PageDTO & { excerpt?: string };
 
@@ -27,43 +29,25 @@ export async function searchPages(
   const limit = Math.min(opts.limit ?? 20, 100);
   const searchTerm = opts.query.trim();
   if (!searchTerm) return { data: [] };
+  const access = await getPageAccess(prisma, userId, workspaceId);
+  if (opts.projectId && !isOpenProject(access, opts.projectId)) return { data: [] };
 
-  // Build WHERE conditions for raw SQL
   // Use ILIKE for a pragmatic search (no tsvector column exists).
   // A block's text is its "plainText" (written by every block writer, spec 079);
   // rows that predate it have "plainText" = '' until the conversion fills it and
   // are read the way they always were (string content, or the "text" of each run).
-  const conditions: string[] = [
-    `p."workspaceId" = $1`,
-    `p."deletedAt" IS NULL`,
+  const pattern = `%${searchTerm}%`;
+  const conditions = [
+    Prisma.sql`p."workspaceId" = ${workspaceId}`,
+    Prisma.sql`p."deletedAt" IS NULL`,
+    pageSql(access, Prisma.sql`p`),
+    Prisma.sql`(p."title" ILIKE ${pattern} OR b_agg."blockText" ILIKE ${pattern})`,
   ];
-  const params: unknown[] = [workspaceId];
-  let paramIdx = 2;
+  if (opts.status) conditions.push(Prisma.sql`p."status" = ${opts.status}`);
+  if (opts.ownerId) conditions.push(Prisma.sql`p."ownerId" = ${opts.ownerId}`);
+  if (opts.projectId) conditions.push(Prisma.sql`p."projectId" = ${opts.projectId}`);
 
-  // Title search
-  conditions.push(`(p."title" ILIKE $${paramIdx} OR b_agg."blockText" ILIKE $${paramIdx})`);
-  params.push(`%${searchTerm}%`);
-  paramIdx++;
-
-  if (opts.status) {
-    conditions.push(`p."status" = $${paramIdx}`);
-    params.push(opts.status);
-    paramIdx++;
-  }
-  if (opts.ownerId) {
-    conditions.push(`p."ownerId" = $${paramIdx}`);
-    params.push(opts.ownerId);
-    paramIdx++;
-  }
-  if (opts.projectId) {
-    conditions.push(`p."projectId" = $${paramIdx}`);
-    params.push(opts.projectId);
-    paramIdx++;
-  }
-
-  params.push(limit);
-
-  const sql = `
+  const sql = Prisma.sql`
     SELECT
       p."id", p."workspaceId", p."parentPageId", p."projectId", p."spaceId",
       p."title", p."icon", p."coverImageUrl", p."ownerId",
@@ -89,14 +73,14 @@ export async function searchPages(
       ) AS "blockText"
       FROM "PageBlock" b WHERE b."pageId" = p."id"
     ) b_agg ON TRUE
-    WHERE ${conditions.join(" AND ")}
+    WHERE ${Prisma.join(conditions, " AND ")}
     ORDER BY
-      CASE WHEN p."title" ILIKE $2 THEN 0 ELSE 1 END,
+      CASE WHEN p."title" ILIKE ${pattern} THEN 0 ELSE 1 END,
       p."updatedAt" DESC
-    LIMIT $${paramIdx}
+    LIMIT ${limit}
   `;
 
-  const rows = await prisma.$queryRawUnsafe<Array<{
+  const rows = await prisma.$queryRaw<Array<{
     id: string;
     workspaceId: string;
     parentPageId: string | null;
@@ -117,7 +101,7 @@ export async function searchPages(
     contentVersion: number;
     ownerName: string | null;
     ownerAvatarUrl: string | null;
-  }>>(sql, ...params);
+  }>>(sql);
 
   const results: SearchResult[] = rows.map((row) => ({
     id: row.id,
@@ -142,5 +126,5 @@ export async function searchPages(
     ownerAvatarUrl: row.ownerAvatarUrl ?? undefined,
   }));
 
-  return { data: results };
+  return { data: await hideClosedPlaces(prisma, access, results) };
 }

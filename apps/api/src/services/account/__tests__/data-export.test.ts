@@ -593,3 +593,35 @@ describe("data export — review additions", () => {
     }
   });
 });
+
+describe("reports in the export (spec 084)", () => {
+  it("carries every saved figure, read in pages, and leaves out deleted reports", async () => {
+    const requester = await makeUser(`exp-rep-${uid()}@example.com`);
+    requesterId = requester.id;
+    const ws = await makeWorkspace(requester.id);
+    const [live, gone] = await Promise.all(
+      [null, new Date()].map((deletedAt) => prisma.report.create({ data: { workspaceId: ws.id, name: "R", createdById: requester.id, deletedAt } })),
+    );
+    await prisma.reportSchedule.create({ data: { reportId: live!.id, nextRunAt: new Date() } });
+    const scope = await prisma.reportSnapshotScope.create({ data: { workspaceId: ws.id, scopeKey: "h", projectIds: ["p1"] } });
+    const snapshot = await prisma.reportSnapshot.create({ data: { reportId: live!.id, snapshotDate: new Date("2026-05-04") } });
+    await prisma.reportSnapshot.create({ data: { reportId: gone!.id, snapshotDate: new Date("2026-05-04") } });
+    const count = 1_001;
+    await prisma.reportSnapshotTile.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        snapshotId: snapshot.id, widgetId: `w${i}`, title: "T", widgetType: "NUMBER_TILE", config: {}, gridX: 0, gridY: 0, gridW: 1, gridH: 1, settingsKey: "k", status: "ok", value: i, scopeId: scope.id,
+      })),
+    });
+
+    const started = await startWorkspaceExport(prisma, requester.id, ws.id);
+    if ("error" in started) throw new Error(started.message);
+    const zip = readZip(readFileSync(archivePath(await runJob(started.data.jobId))));
+    const rows = (file: string) => JSON.parse(zip.get(`models/${file}`)!.toString("utf8")) as Array<Record<string, unknown>>;
+    expect(rows("reports.json")).toHaveLength(1);
+    expect(rows("report-widgets.json")).toEqual([]);
+    expect(rows("report-schedules.json")).toHaveLength(1);
+    expect(rows("report-snapshots.json").map((row) => row["id"])).toEqual([snapshot.id]);
+    expect(new Set(rows("report-snapshot-tiles.json").map((row) => row["value"])).size).toBe(count);
+    expect(rows("report-snapshot-scopes.json")).toMatchObject([{ projectIds: ["p1"] }]);
+  });
+});

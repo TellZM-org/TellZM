@@ -4,6 +4,8 @@ import type { FormProcessNodeDef } from "@axon/shared-types";
 import * as templateService from "../services/form-process/template.service.js";
 import * as engineService from "../services/form-process/engine.service.js";
 import * as commentService from "../services/form-process/comment.service.js";
+import { RUN_NAME_TEMPLATE, runName, runSearch } from "../services/form-process/run-projects.js";
+import { getProjectAccess, type ProjectAccess } from "../services/project-access/index.js";
 import {
   flattenInstancesForTable,
   flattenedToCsv,
@@ -126,7 +128,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await templateService.updateFromSpec(
-        fastify.prisma, request.params.templateId, request.body.spec as any, request.body.dryRun === true,
+        fastify.prisma, request.params.templateId, request.user.id, request.body.spec as any, request.body.dryRun === true,
       );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
@@ -193,7 +195,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     "/form-process-templates/:templateId/nodes",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await templateService.addNode(fastify.prisma, request.params.templateId, request.body as any);
+      const result = await templateService.addNode(fastify.prisma, request.params.templateId, request.user.id, request.body as any);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(201).send(success(result.data));
     },
@@ -203,7 +205,9 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     "/form-process-templates/:templateId/nodes/:nodeRef",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await templateService.updateNode(fastify.prisma, request.params.templateId, request.params.nodeRef, request.body as any);
+      const result = await templateService.updateNode(
+        fastify.prisma, request.params.templateId, request.params.nodeRef, request.user.id, request.body as any,
+      );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -261,6 +265,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
         const result = await flattenInstancesForTable(
           fastify.prisma,
           request.params.workspaceId,
+          request.user.id,
           {
             templateId: q.templateId,
             statuses,
@@ -273,7 +278,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       }
 
       const involvingUserId = q.involvingUserId === "me" ? request.user.id : q.involvingUserId;
-      const result = await engineService.listInstances(fastify.prisma, request.params.workspaceId, {
+      const result = await engineService.listInstances(fastify.prisma, request.params.workspaceId, request.user.id, {
         templateId: q.templateId,
         status: q.status,
         statuses,
@@ -315,6 +320,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       const result = await flattenInstancesForTable(
         fastify.prisma,
         request.params.workspaceId,
+        request.user.id,
         {
           templateId: q.templateId,
           statuses,
@@ -357,16 +363,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     // contributes all of its instances; a workspace where they don't (a guest
     // can still be assigned a step) contributes exactly the instances where
     // the caller is assigned a step (activeAssigneeIds).
-    const fullViewIds: string[] = [];
-    const assignedOnlyIds: string[] = [];
-    for (const m of memberships) {
-      if (await hasCapability(fastify.prisma, request.user.id, m.workspaceId, "view_processes")) {
-        fullViewIds.push(m.workspaceId);
-      } else {
-        assignedOnlyIds.push(m.workspaceId);
-      }
-    }
-    if (fullViewIds.length === 0 && assignedOnlyIds.length === 0) {
+    if (memberships.length === 0) {
       return reply.send(success({ items: [], total: 0 }));
     }
 
@@ -375,22 +372,22 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     const limit = Math.min(Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 5, 25);
     const assigneeId = q.assigneeId === "me" ? request.user.id : q.assigneeId;
 
+    const search = q.search?.trim();
+    const accessOf = new Map<string, ProjectAccess>();
     const workspaceScope: Prisma.FormProcessInstanceWhereInput[] = [];
-    if (fullViewIds.length > 0) {
-      workspaceScope.push({ workspaceId: { in: fullViewIds } });
-    }
-    if (assignedOnlyIds.length > 0) {
+    for (const { workspaceId } of memberships) {
+      const access = await getProjectAccess(fastify.prisma, request.user.id, workspaceId);
+      accessOf.set(workspaceId, access);
+      const seesAll = await hasCapability(fastify.prisma, request.user.id, workspaceId, "view_processes");
       workspaceScope.push({
-        workspaceId: { in: assignedOnlyIds },
-        activeAssigneeIds: { has: request.user.id },
+        workspaceId,
+        ...(seesAll ? {} : { activeAssigneeIds: { has: request.user.id } }),
+        ...(search ? { AND: runSearch(access, search) } : {}),
       });
     }
     const where: Prisma.FormProcessInstanceWhereInput = {
       OR: workspaceScope,
     };
-    if (q.search && q.search.trim()) {
-      where.searchBlob = { contains: q.search.trim(), mode: "insensitive" };
-    }
     if (assigneeId) {
       where.activeAssigneeIds = { has: assigneeId };
     }
@@ -400,7 +397,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       orderBy: { triggeredAt: "desc" },
       take: limit,
       include: {
-        template: { select: { name: true, nodes: true } },
+        template: { select: { ...RUN_NAME_TEMPLATE, nodes: true } },
         masterRecord: { select: { sourceEntityName: true } },
         workspace: { select: { slug: true } },
       },
@@ -410,10 +407,11 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       items: items.map((i) => {
         const nodes = (i.template.nodes as FormProcessNodeDef[]) ?? [];
         const activeRefs = i.activeNodeRefs as string[];
+        const access = accessOf.get(i.workspaceId);
         return {
           id: i.id,
           status: i.status,
-          masterName: i.masterRecord?.sourceEntityName ?? "Untitled",
+          masterName: access ? runName(access, i, i.masterRecord?.sourceEntityName ?? "Untitled") : i.template.name,
           templateName: i.template.name,
           workspaceSlug: i.workspace.slug,
           activeStageLabels: activeRefs
@@ -432,7 +430,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       // view_processes, or a step held in this process (spec 078 T251).
       const refusal = await engineService.requireInstanceReader(fastify.prisma, request.params.instanceId, request.user.id);
       if (refusal) return reply.status(statusFor(refusal.error)).send(error(refusal.error, refusal.message));
-      // Feature 054: pass viewer id so isNew flags clear when the assignee opens the page.
+      await engineService.clearIsNewIfViewerAssignee(fastify.prisma, request.params.instanceId, request.user.id);
       const result = await engineService.getInstance(fastify.prisma, request.params.instanceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));

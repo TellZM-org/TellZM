@@ -7,6 +7,7 @@ import type {
   SaveBoardDefaultsInput,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
+import { asMissing, openProject } from "./project-access/index.js";
 
 // ─── Constants ───────────────────────────────────────────────
 
@@ -115,22 +116,8 @@ export async function getColumns(
   });
   if (!view) return { error: "NOT_FOUND", message: "View not found" };
 
-  // Verify user has access to the project's workspace
-  const project = await prisma.project.findUnique({
-    where: { id: view.projectId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!project) return { error: "NOT_FOUND", message: "View not found" };
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: project.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-  });
-  if (!member) return { error: "NOT_FOUND", message: "View not found" };
+  const access = await openProject(prisma, view.projectId, userId, "read");
+  if ("error" in access) return asMissing(access, "View not found");
 
   // Get custom fields for the project
   const customFields = await prisma.customField.findMany({
@@ -172,21 +159,8 @@ export async function saveUserColumns(
   });
   if (!view) return { error: "NOT_FOUND", message: "View not found" };
 
-  const project = await prisma.project.findUnique({
-    where: { id: view.projectId },
-    select: { workspaceId: true },
-  });
-  if (!project) return { error: "NOT_FOUND", message: "View not found" };
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: project.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-  });
-  if (!member) return { error: "NOT_FOUND", message: "View not found" };
+  const access = await openProject(prisma, view.projectId, userId, "read");
+  if ("error" in access) return asMissing(access, "View not found");
 
   const pref = await prisma.userViewPreference.upsert({
     where: { userId_viewId: { userId, viewId } },
@@ -215,23 +189,10 @@ export async function saveDefaultColumns(
   });
   if (!view) return { error: "NOT_FOUND", message: "View not found" };
 
-  const project = await prisma.project.findUnique({
-    where: { id: view.projectId },
-    select: { workspaceId: true },
-  });
-  if (!project) return { error: "NOT_FOUND", message: "View not found" };
+  const access = await openProject(prisma, view.projectId, userId, "read");
+  if ("error" in access) return asMissing(access, "View not found");
 
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: project.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-  });
-  if (!member) return { error: "NOT_FOUND", message: "View not found" };
-
-  if (!isAdminOrOwner(member.role)) {
+  if (!isAdminOrOwner(access.member.role)) {
     return { error: "FORBIDDEN", message: "Only admins and owners can set default columns" };
   }
 

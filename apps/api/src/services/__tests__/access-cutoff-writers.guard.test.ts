@@ -28,10 +28,10 @@ const KNOWN: Record<string, Entry> = {
   "services/account/account-closure.service.ts": { writes: 4, cutsOff: true },
   "routes/workspaces.route.ts": { writes: 1, cutsOff: true },
   "services/company.service.ts": { writes: 2, reason: "softDeleteCompany returns the workspaces; its callers are checked below" },
-  "services/invite.service.ts": { writes: 11, reason: "open invitations of people who have never signed in" },
+  "services/invite.service.ts": { writes: 12, reason: "open invitations of people who have never signed in; an accepted one empties its list of projects" },
   "workers/invite-expiry.worker.ts": { writes: 1, reason: "expired invitations nobody accepted" },
   "services/member-profile.service.ts": { writes: 1, reason: "sends an invitation again" },
-  "services/role.service.ts": { writes: 2, reason: "changes a role; asks the live pages again by itself" },
+  "services/role.service.ts": { writes: 3, reason: "changes a role; asks the live pages again by itself" },
   "services/personal-workspace.service.ts": { writes: 1, reason: "gives the owner of a new workspace their role" },
   "services/workspace-duplication/cloners/members.cloner.ts": { writes: 1, reason: "gives the owner of a copy their role" },
 };

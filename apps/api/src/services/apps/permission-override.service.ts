@@ -9,6 +9,7 @@
 
 import type { MemberRole, PrismaClient } from "@prisma/client";
 import type { AppPermission, AppPermissionLevel } from "@axon/shared-types";
+import { getVisiblePeople, seesPerson, withoutAddress } from "../visible-people.service.js";
 import { canManageAppPermissions } from "./permissions.js";
 import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
@@ -47,14 +48,18 @@ function rowToPermission(row: PermissionRow): AppPermission & { userName: string
 
 export async function listPermissions(
   prisma: PrismaClient,
-  appId: string,
+  { id: appId, workspaceId }: { id: string; workspaceId: string },
+  viewerId: string,
 ): Promise<Array<AppPermission & { userName: string; userEmail: string }>> {
   const rows = await prisma.appPermission.findMany({
     where: { appId },
     include: { user: { select: { id: true, name: true, email: true } } },
     orderBy: { createdAt: "desc" },
   });
-  return rows.map(rowToPermission);
+  const visible = await getVisiblePeople(prisma, viewerId, workspaceId);
+  return rows
+    .filter((row) => seesPerson(visible, row.userId))
+    .map((row) => rowToPermission({ ...row, user: withoutAddress(visible, row.user) }));
 }
 
 export async function grantPermission(
@@ -107,44 +112,9 @@ export async function grantPermission(
     include: { user: { select: { id: true, name: true, email: true } } },
   });
 
-  await emitAppUpdated(prisma, socketService, appId, app.workspaceId);
+  emitAppEvent(socketService, "app:updated", { workspaceId: app.workspaceId, app: { id: appId }, changedFields: ["permissions"] });
 
   return { ok: true, data: rowToPermission(row) };
-}
-
-async function emitAppUpdated(
-  prisma: PrismaClient,
-  socketService: SocketService | null,
-  appId: string,
-  workspaceId: string,
-): Promise<void> {
-  if (!socketService) return;
-  const fullApp = await prisma.app.findUnique({ where: { id: appId } });
-  if (!fullApp) return;
-  emitAppEvent(socketService, "app:updated", {
-    workspaceId,
-    app: {
-      id: fullApp.id,
-      workspaceId: fullApp.workspaceId,
-      slug: fullApp.slug,
-      name: fullApp.name,
-      description: fullApp.description,
-      icon: fullApp.icon,
-      color: fullApp.color,
-      createdById: fullApp.createdById,
-      editScope: fullApp.editScope as never,
-      useScope: fullApp.useScope as never,
-      primaryActionComponentId: fullApp.primaryActionComponentId,
-      designVersion: fullApp.designVersion,
-      templateId: fullApp.templateId,
-      pinnedSortOrder: fullApp.pinnedSortOrder,
-      createdAt: fullApp.createdAt.toISOString(),
-      updatedAt: fullApp.updatedAt.toISOString(),
-      deletedAt: fullApp.deletedAt ? fullApp.deletedAt.toISOString() : null,
-      deletedById: fullApp.deletedById,
-    },
-    changedFields: ["permissions"],
-  });
 }
 
 export async function revokePermission(
@@ -177,7 +147,7 @@ export async function revokePermission(
   });
 
   if (result.count > 0) {
-    await emitAppUpdated(prisma, socketService, appId, app.workspaceId);
+    emitAppEvent(socketService, "app:updated", { workspaceId: app.workspaceId, app: { id: appId }, changedFields: ["permissions"] });
   }
 
   return { ok: true, data: { revoked: result.count > 0 } };

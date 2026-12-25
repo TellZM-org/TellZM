@@ -18,6 +18,7 @@ import type {
 } from "@axon/shared-types";
 import type { ToolDefinition } from "./types.js";
 import { stringArg } from "./types.js";
+import { answerOrOverview, CONFIRM_ACCESS_LOSS, confirmationArg } from "./access-loss.js";
 import { assertTeamInWorkspace } from "./tenancy.js";
 
 export function getTeamsTools(): ToolDefinition[] {
@@ -130,11 +131,11 @@ export function getTeamsTools(): ToolDefinition[] {
 
     {
       name: "delete_team",
-      description: "Delete a team. Removes all team memberships in the same call.",
+      description: "Delete a team. Removes all team memberships in the same call. Asks for a confirmation first when projects would close to somebody.",
       requiredScope: "teams.write",
       inputSchema: {
         type: "object",
-        properties: { teamId: { type: "string" } },
+        properties: { teamId: { type: "string" }, confirm_access_loss: CONFIRM_ACCESS_LOSS },
         required: ["teamId"],
         additionalProperties: false,
       },
@@ -142,9 +143,7 @@ export function getTeamsTools(): ToolDefinition[] {
         const teamId = stringArg(args, "teamId");
         if (!teamId) throw new Error("teamId is required");
         await assertTeamInWorkspace(ctx, teamId);
-        const result = await teamService.deleteTeam(ctx.prisma, teamId, ctx.connection.userId);
-        if (isServiceError(result)) throw new Error(result.message);
-        return result.data;
+        return answerOrOverview(await teamService.deleteTeam(ctx.prisma, teamId, ctx.connection.userId, confirmationArg(args)));
       },
     },
 
@@ -179,13 +178,14 @@ export function getTeamsTools(): ToolDefinition[] {
 
     {
       name: "remove_team_member",
-      description: "Remove a user from a team.",
+      description: "Remove a user from a team. Asks for a confirmation first when projects would close to somebody.",
       requiredScope: "teams.write",
       inputSchema: {
         type: "object",
         properties: {
           teamId: { type: "string" },
           userId: { type: "string" },
+          confirm_access_loss: CONFIRM_ACCESS_LOSS,
         },
         required: ["teamId", "userId"],
         additionalProperties: false,
@@ -195,9 +195,9 @@ export function getTeamsTools(): ToolDefinition[] {
         const memberUserId = stringArg(args, "userId");
         if (!teamId || !memberUserId) throw new Error("teamId and userId are required");
         await assertTeamInWorkspace(ctx, teamId);
-        const result = await teamService.removeMember(ctx.prisma, teamId, ctx.connection.userId, memberUserId);
-        if (isServiceError(result)) throw new Error(result.message);
-        return result.data;
+        return answerOrOverview(
+          await teamService.removeMember(ctx.prisma, teamId, ctx.connection.userId, memberUserId, confirmationArg(args)),
+        );
       },
     },
   ];

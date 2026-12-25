@@ -1,10 +1,10 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type {
   CreateRecurringRuleInput,
   UpdateRecurringRuleInput,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
-import { verifyTaskAccess } from "./task-access.js";
+import { getProjectAccess, openTask, taskWhere, type ProjectAccess } from "./project-access/index.js";
 import {
   computeNextRunAt,
   scheduleNextRun,
@@ -36,16 +36,22 @@ type RecurringRuleWithTask = {
   }>;
 };
 
+/** The tasks of a rule that are open to the person. One of them can have moved to a project that is not. */
+function openTasksOf(access: ProjectAccess) {
+  return {
+    where: taskWhere(access, { assigned: true }),
+    select: { id: true, title: true, projectId: true, status: true },
+  } satisfies Prisma.RecurringRule$tasksArgs;
+}
+
 export async function createRule(
   prisma: PrismaClient,
   taskId: string,
   userId: string,
   data: CreateRecurringRuleInput,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) {
-    return { error: "FORBIDDEN", message: "Task not found or access denied" };
-  }
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   // Check if task already has a recurring rule
   const existingTask = await prisma.task.findUnique({
@@ -112,10 +118,8 @@ export async function updateRule(
   userId: string,
   data: UpdateRecurringRuleInput,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) {
-    return { error: "FORBIDDEN", message: "Task not found or access denied" };
-  }
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -160,6 +164,7 @@ export async function updateRule(
     new Date(),
   );
 
+  const open = openTasksOf(await getProjectAccess(prisma, userId, access.task.workspaceId));
   const rule = await prisma.recurringRule.update({
     where: { id: task.recurringRuleId },
     data: {
@@ -180,11 +185,7 @@ export async function updateRule(
       ...(data.timezone !== undefined && { timezone: data.timezone }),
       nextRunAt,
     },
-    include: {
-      tasks: {
-        select: { id: true, title: true, projectId: true, status: true },
-      },
-    },
+    include: { tasks: open },
   });
 
   await scheduleNextRun(rule.id, nextRunAt);
@@ -197,10 +198,8 @@ export async function deleteRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<{ deleted: true }>> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) {
-    return { error: "FORBIDDEN", message: "Task not found or access denied" };
-  }
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -229,10 +228,8 @@ export async function pauseRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<{ paused: true }>> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) {
-    return { error: "FORBIDDEN", message: "Task not found or access denied" };
-  }
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -252,10 +249,8 @@ export async function resumeRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) {
-    return { error: "FORBIDDEN", message: "Task not found or access denied" };
-  }
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -288,14 +283,11 @@ export async function resumeRule(
     new Date(),
   );
 
+  const open = openTasksOf(await getProjectAccess(prisma, userId, access.task.workspaceId));
   const rule = await prisma.recurringRule.update({
     where: { id: task.recurringRuleId },
     data: { nextRunAt },
-    include: {
-      tasks: {
-        select: { id: true, title: true, projectId: true, status: true },
-      },
-    },
+    include: { tasks: open },
   });
 
   await scheduleNextRun(rule.id, nextRunAt);
@@ -315,17 +307,10 @@ export async function listWorkspaceRules(
     return { error: "FORBIDDEN", message: "Not a member of this workspace" };
   }
 
+  const open = openTasksOf(await getProjectAccess(prisma, userId, workspaceId));
   const rules = await prisma.recurringRule.findMany({
-    where: {
-      tasks: {
-        some: { workspaceId },
-      },
-    },
-    include: {
-      tasks: {
-        select: { id: true, title: true, projectId: true, status: true },
-      },
-    },
+    where: { tasks: { some: open.where } },
+    include: { tasks: open },
     orderBy: { nextRunAt: "asc" },
   });
 

@@ -19,6 +19,7 @@ import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
 import { checkWireCondition } from "../../lib/workflow/wire-condition.js";
 import { wireCapabilityRefusal } from "../workflow/authority.service.js";
+import { appReader, CLOSED_REFUSED, openParts, partsOfWire, seenWire, type AppReader, type SeenWire } from "./parts.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -352,7 +353,7 @@ export async function createWire(
   });
 
   const wire = rowToWire(row);
-  emitAppEvent(socketService, "app_wire:created", { workspaceId, appId, wire });
+  emitAppEvent(socketService, "app_wire:created", { workspaceId, appId, wire: { id: wire.id } });
   return { ok: true, data: wire };
 }
 
@@ -374,6 +375,11 @@ export async function updateWire(
 
   const existing = await prisma.appWire.findFirst({ where: { id: wireId, appId } });
   if (!existing) return { ok: false, error: { code: "NOT_FOUND", message: "Wire not found" } };
+  const parts = partsOfWire(rowToWire(existing));
+  // Its settings are hidden then, so new ones would replace something the person cannot see.
+  if (!parts.every(await openParts(prisma, await appReader(prisma, caller.userId, workspaceId), parts))) {
+    return { ok: false, error: CLOSED_REFUSED };
+  }
 
   const shape = validateWireShape(input);
   if (shape) return { ok: false, error: shape };
@@ -467,7 +473,7 @@ export async function updateWire(
   }
 
   const wire = rowToWire(row);
-  emitAppEvent(socketService, "app_wire:updated", { workspaceId, appId, wire, changedFields });
+  emitAppEvent(socketService, "app_wire:updated", { workspaceId, appId, wire: { id: wire.id }, changedFields });
   return { ok: true, data: wire };
 }
 
@@ -505,12 +511,14 @@ export async function deleteWire(
 // List
 // ---------------------------------------------------------------------------
 
-export async function listWires(prisma: PrismaClient, appId: string): Promise<AppWire[]> {
+export async function listWires(prisma: PrismaClient, appId: string, reader: AppReader): Promise<SeenWire[]> {
   const rows = await prisma.appWire.findMany({
     where: { appId },
     orderBy: { sortOrder: "asc" },
   });
-  return rows.map(rowToWire);
+  const wires = rows.map(rowToWire);
+  const isOpen = await openParts(prisma, reader, wires.flatMap(partsOfWire));
+  return wires.map((wire) => seenWire(wire, isOpen));
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,8 @@ import type { PrismaClient } from "@prisma/client";
 import { resolveTokens } from "../../lib/token-resolver.js";
 import * as recordService from "../base/base-record.service.js";
 import type { FilterTree } from "@axon/shared-types";
+import { openProject } from "../project-access/index.js";
+import { tableOpens } from "../base/table-access.js";
 
 export async function getEmbedData(
   prisma: PrismaClient,
@@ -64,7 +66,10 @@ export async function getEmbedData(
   switch (sourceType) {
     case "base_table": {
       const table = await prisma.baseTable.findFirst({ where: { id: sourceId, workspaceId, deletedAt: null } });
-      if (!table) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Table not found"] };
+      // Asked for the reader: anybody can put a table on a page, also a guest on a page of their own.
+      if (!table || !(await tableOpens(prisma, viewerId, table.id))) {
+        return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Table not found"] };
+      }
 
       const result = await recordService.listRecords(prisma, { kind: "custom", id: sourceId }, { filter: resolvedFilters, limit: 200 });
       if ("error" in result) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, result.message] };
@@ -90,8 +95,13 @@ export async function getEmbedData(
       return { fields: visibleFields, records: result.data.items, aggregations: aggs, warnings };
     }
     case "project": {
+      // Asked for the reader (spec 086 R15); a closed project answers like a missing one.
+      const opened = await openProject(prisma, sourceId, viewerId, "read");
+      if ("error" in opened || opened.project.workspaceId !== workspaceId) {
+        return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Project not found"] };
+      }
       const tasks = await prisma.task.findMany({
-        where: { projectId: sourceId, project: { workspaceId }, deletedAt: null },
+        where: { projectId: sourceId, deletedAt: null },
         select: { id: true, title: true, status: true, priority: true, assigneeId: true, dueDate: true, sectionId: true },
         orderBy: { sortOrder: "asc" },
         take: 200,

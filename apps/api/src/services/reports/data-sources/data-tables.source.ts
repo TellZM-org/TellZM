@@ -5,7 +5,10 @@ import type {
   BarChartData,
   LineChartData,
   DataTableData,
+  FieldType,
 } from "@axon/shared-types";
+import type { MetricOptions } from "./projects.source.js";
+import { tableOpens } from "../../base/table-access.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -56,6 +59,11 @@ function asLabel(v: unknown): string {
   if (typeof v === "object") return JSON.stringify(v);
   return String(v);
 }
+
+/** Fields whose values are chosen from a list, calculated with, or ids; the rest is text that people typed. */
+const FIXED_LABEL_FIELDS: ReadonlySet<string> = new Set<FieldType>([
+  "number", "date", "datetime", "checkbox", "select", "multi_select", "user", "relation",
+]);
 
 const SYSTEM_FIELD_CREATED = "__createdAt";
 const SYSTEM_FIELD_UPDATED = "__updatedAt";
@@ -143,8 +151,9 @@ function postFilterByDimension<T extends { createdAt: Date; updatedAt: Date; val
 export async function queryDataTableMetric(
   prisma: PrismaClient,
   workspaceId: string,
-  _userId: string,
+  userId: string,
   config: WidgetConfig,
+  options: MetricOptions = {},
 ): Promise<unknown> {
   const tableId = config.dataTableId;
   if (!tableId) throw new Error("dataTableId is required for data_tables source");
@@ -158,7 +167,7 @@ export async function queryDataTableMetric(
       },
     },
   });
-  if (!table) throw new Error("Data table not found");
+  if (!table || !(await tableOpens(prisma, userId, table.id))) throw new Error("Data table not found");
 
   const fields = table.fields;
   const fieldById = new Map(fields.map((f) => [f.id, { id: f.id, type: f.type }]));
@@ -174,20 +183,18 @@ export async function queryDataTableMetric(
   switch (config.metric) {
     case "record_count": {
       const baseWhere = { tableId, deletedAt: null, ...dateFilter };
-      let value: number;
-      if (dimension.kind === "prisma") {
-        value = await prisma.baseRecord.count({ where: baseWhere });
-      } else {
-        const all = await prisma.baseRecord.findMany({
-          where: { tableId, deletedAt: null },
-          select: { id: true, createdAt: true, updatedAt: true, values: true },
-        });
-        value = postFilterByDimension(all, dimension, dateRange).length;
-      }
+      // A collected date cannot be filtered in SQL, so the records are read, once for all periods below.
+      const all = dimension.kind === "prisma" ? [] : await prisma.baseRecord.findMany({
+        where: { tableId, deletedAt: null },
+        select: { createdAt: true, updatedAt: true, values: true },
+      });
+      const value = dimension.kind === "prisma"
+        ? await prisma.baseRecord.count({ where: baseWhere })
+        : postFilterByDimension(all, dimension, dateRange).length;
 
       const { current, previous, days } = getPeriods(config);
       const sparkline: number[] = [];
-      if (current) {
+      if (current && !options.withoutTrendLine) {
         const step = Math.max(1, Math.ceil(days / 30));
         let cursor = new Date(current.gte);
         while (cursor <= current.lte && sparkline.length < 30) {
@@ -199,11 +206,7 @@ export async function queryDataTableMetric(
               }),
             );
           } else {
-            const slice = await prisma.baseRecord.findMany({
-              where: { tableId, deletedAt: null },
-              select: { createdAt: true, updatedAt: true, values: true },
-            });
-            sparkline.push(postFilterByDimension(slice, dimension, { gte: cursor, lte: dayEnd }).length);
+            sparkline.push(postFilterByDimension(all, dimension, { gte: cursor, lte: dayEnd }).length);
           }
           cursor = new Date(dayEnd.getTime() + 1);
         }
@@ -215,10 +218,6 @@ export async function queryDataTableMetric(
             where: { tableId, deletedAt: null, [dimension.column]: previous },
           });
         } else {
-          const all = await prisma.baseRecord.findMany({
-            where: { tableId, deletedAt: null },
-            select: { createdAt: true, updatedAt: true, values: true },
-          });
           previousValue = postFilterByDimension(all, dimension, previous).length;
         }
       }
@@ -277,6 +276,7 @@ export async function queryDataTableMetric(
 
       const groupField = fieldById.get(groupFieldId);
       if (!groupField) throw new Error("Group field not found on this table");
+      if (!FIXED_LABEL_FIELDS.has(groupField.type)) options.onTypedLabels?.();
 
       const counts = new Map<string, number>();
       for (const r of records) {

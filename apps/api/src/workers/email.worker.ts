@@ -22,6 +22,7 @@ import {
   unsubscribeUrlFor,
   unsubscribedPageUrlFor,
 } from "../services/email/suppression.service.js";
+import { whoMayBeTold, type NotificationAbout } from "../services/notification-about.js";
 import { mailNeeds, resolveFromAddress, sendMail } from "../services/mail/transport.js";
 
 type TaskAssignedData = {
@@ -118,6 +119,7 @@ const BILLING_NOTICE_TYPES = [
   "billing.subscription_ended",
   "billing.seat_quantity_changed",
   "billing.grace_ending",
+  "billing.discount_ending",
   // Run-time pauses (spec 078 phase 10, T163/T167) — same plain template.
   "billing.automation_paused",
   "billing.automation_limit_refused",
@@ -183,6 +185,7 @@ const EMAIL_JOB_CATEGORIES: Record<EmailJobData["type"], EmailCategory> = {
   "billing.subscription_ended": "billing",
   "billing.seat_quantity_changed": "billing",
   "billing.grace_ending": "billing",
+  "billing.discount_ending": "billing",
   "billing.automation_paused": "billing",
   "billing.automation_limit_refused": "billing",
 };
@@ -216,7 +219,11 @@ type GenericNotificationData = {
  * An intersection rather than extra fields per member: the same payload key,
  * typed once.
  */
-type AnyEmailJob = (EmailJobData | GenericNotificationData) & { userId?: string };
+type AnyEmailJob = (EmailJobData | GenericNotificationData) & {
+  userId?: string;
+  /** What the mail is about (spec 086). Absent in jobs of an older release and in mails that are about nothing closable. */
+  about?: NotificationAbout;
+};
 
 const BESPOKE_TYPES = new Set<string>([
   "task_assigned",
@@ -497,6 +504,11 @@ export async function processEmailJob(data: AnyEmailJob): Promise<ProcessedEmail
   // as "skipped" rather than retrying forever.
   const category = emailCategoryForJob(data);
   const jobUserId = typeof data.userId === "string" ? data.userId : undefined;
+  if (data.about && jobUserId && !(await whoMayBeTold(prisma, [jobUserId], data.about)).has(jobUserId)) {
+    // eslint-disable-next-line no-console
+    console.info(`[email-worker] not sending ${data.type}: the person can no longer open what it is about`);
+    return { sent: false, skipped: "closed", recipients: [] };
+  }
   const candidates = Array.isArray(data.to) ? data.to : [data.to];
   const recipients: string[] = [];
   let skipped: string | undefined;

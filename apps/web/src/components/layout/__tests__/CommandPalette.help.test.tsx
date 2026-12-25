@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { HAS_CLOUD_TREE } from "../../../__tests__/edition-presence";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render as renderBare, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const pushMock = vi.fn();
 
@@ -14,6 +15,11 @@ vi.mock("../../../hooks/useCompanySlug", () => ({
 }));
 
 import { CommandPalette } from "../CommandPalette";
+
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderBare(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 const EXPECTED_HELP_TITLES = [
   "Getting started",

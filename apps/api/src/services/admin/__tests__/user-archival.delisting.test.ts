@@ -101,7 +101,7 @@ describe("option-source member entity_list", () => {
         createdById: ali,
       },
     });
-    const result = await resolveOptions(prisma, source.id, wsA);
+    const result = await resolveOptions(prisma, source.id, wsA, ali);
     if (isServiceError(result)) throw new Error(`unexpected error: ${result.error}`);
     expect(result.data.map((o) => o.value)).toEqual([ali]);
   });

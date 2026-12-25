@@ -3,18 +3,14 @@
 import { useState } from "react";
 import { X, Plus, Link as LinkIcon } from "lucide-react";
 import { api } from "../../lib/api-client";
+import type { TaskLinkEntry } from "../../hooks/useTasks";
+import { useViewOnly } from "../access/ViewOnly";
 
-type LinkRecord = {
-  id: string;
-  linkType: string;
-  source?: { id: string; title: string };
-  target?: { id: string; title: string };
-};
 
 type TaskLinksSectionProps = {
   taskId: string;
-  outgoing: LinkRecord[];
-  incoming: LinkRecord[];
+  outgoing: TaskLinkEntry[];
+  incoming: TaskLinkEntry[];
   onOpenTask: (taskId: string) => void;
   onRefresh: () => void;
 };
@@ -28,6 +24,7 @@ const LINK_TYPE_LABELS: Record<string, string> = {
 };
 
 export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRefresh }: TaskLinksSectionProps) {
+  const isViewOnly = useViewOnly();
   const [showAddForm, setShowAddForm] = useState(false);
   const [targetTaskId, setTargetTaskId] = useState("");
   const [linkType, setLinkType] = useState("RELATED");
@@ -54,8 +51,8 @@ export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRef
   };
 
   const allLinks = [
-    ...outgoing.map((l) => ({ ...l, direction: "outgoing" as const, linkedTask: l.target })),
-    ...incoming.map((l) => ({ ...l, direction: "incoming" as const, linkedTask: l.source })),
+    ...outgoing.map((l) => ({ ...l, direction: "outgoing" as const, linkedTask: l.closed ? undefined : l.target })),
+    ...incoming.map((l) => ({ ...l, direction: "incoming" as const, linkedTask: l.closed ? undefined : l.source })),
   ];
 
   const grouped = new Map<string, typeof allLinks>();
@@ -75,9 +72,11 @@ export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRef
           <LinkIcon size={14} className="text-text-muted" />
           <span className="text-sm font-medium text-text">Relations</span>
         </div>
-        <button onClick={() => setShowAddForm((v) => !v)} className="text-xs text-text-muted hover:text-text flex items-center gap-0.5">
-          <Plus size={14} /> Add
-        </button>
+        {!isViewOnly && (
+          <button onClick={() => setShowAddForm((v) => !v)} className="text-xs text-text-muted hover:text-text flex items-center gap-0.5">
+            <Plus size={14} /> Add
+          </button>
+        )}
       </div>
 
       {Array.from(grouped.entries()).map(([type, links]) => (
@@ -87,18 +86,27 @@ export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRef
           </div>
           {links.map((link) => (
             <div key={link.id} className="flex items-center gap-2 py-1 group">
-              <button
-                onClick={() => link.linkedTask && onOpenTask(link.linkedTask.id)}
-                className="text-sm text-text hover:text-accent truncate flex-1 text-left"
-              >
-                {link.linkedTask?.title ?? "Unknown task"}
-              </button>
-              <button
-                onClick={() => void handleDeleteLink(link.id)}
-                className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-              >
-                <X size={14} />
-              </button>
+              {link.closed ? (
+                <span className="text-sm text-text-muted truncate flex-1">A task in a project you cannot open</span>
+              ) : (
+                <>
+                  <button
+                    onClick={() => link.linkedTask && onOpenTask(link.linkedTask.id)}
+                    className="text-sm text-text hover:text-accent truncate flex-1 text-left"
+                  >
+                    {link.linkedTask?.title ?? "Unknown task"}
+                  </button>
+                  {!isViewOnly && (
+                    <button
+                      onClick={() => void handleDeleteLink(link.id)}
+                      className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+                      aria-label="Remove this relation"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           ))}
         </div>

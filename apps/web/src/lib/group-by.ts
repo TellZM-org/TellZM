@@ -56,6 +56,8 @@ export function getGroupByConfig(
   sections: Section[],
   members: Member[],
   customFields: CustomField[],
+  /** The tasks to group. Their assignees can be people who are not in `members`: a guest sees only some of them. */
+  tasks: readonly TaskRecord[] = [],
 ): GroupByConfig {
   if (field === "status") {
     return {
@@ -87,6 +89,14 @@ export function getGroupByConfig(
         order: i + 1,
       });
     });
+    const known = new Set(memberColumns.map((column) => column.key));
+    for (const task of tasks) {
+      const key = task["assigneeId"] as string | null | undefined;
+      if (!key || known.has(key)) continue;
+      known.add(key);
+      const assignee = task["assignee"] as { name?: string | null } | null | undefined;
+      memberColumns.push({ key, label: assignee?.name ?? "Somebody", color: hashColor(key), order: memberColumns.length });
+    }
     return {
       field,
       columns: memberColumns,

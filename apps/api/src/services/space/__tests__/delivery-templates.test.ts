@@ -36,6 +36,7 @@ describe("delivery templates", () => {
     });
     workspaceId = ws.id;
     userId = user.id;
+    await prisma.workspaceMember.create({ data: { workspaceId, userId, role: "MEMBER" } });
   });
 
   async function cfgOf(category: string): Promise<Cfg> {

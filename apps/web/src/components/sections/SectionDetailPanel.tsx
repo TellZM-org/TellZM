@@ -154,6 +154,9 @@ export function SectionDetailPanel({ section, onClose }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <MemberPicker
             members={memberData}
+            projectId={section.projectId}
+            workspaceId={workspaceId}
+            purpose="section"
             value={section.assigneeId ?? null}
             onChange={(userId) => save({ assigneeId: userId })}
           />

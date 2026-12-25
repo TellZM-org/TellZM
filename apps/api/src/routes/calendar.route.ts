@@ -283,48 +283,6 @@ export default async function calendarRoute(fastify: FastifyInstance) {
 
   // ─── Sub-calendar memberships (link Project / Process / GTD → calendars) ──
 
-  // Resolve workspaceId + entity-edit permission for a polymorphic entity.
-  async function resolveEntityWorkspace(
-    entityType: SubCalendarEntityType,
-    entityId: string,
-    callerUserId: string,
-  ): Promise<{ workspaceId: string; canEdit: boolean } | null> {
-    if (entityType === "PROJECT") {
-      const p = await fastify.prisma.project.findUnique({
-        where: { id: entityId },
-        select: { workspaceId: true, deletedAt: true },
-      });
-      if (!p || p.deletedAt) return null;
-      // Edit gate handled by membership-on-workspace check at the route level.
-      return { workspaceId: p.workspaceId, canEdit: true };
-    }
-    if (entityType === "PROCESS_INSTANCE") {
-      const i = await fastify.prisma.formProcessInstance.findUnique({
-        where: { id: entityId },
-        select: { workspaceId: true },
-      });
-      if (!i) return null;
-      return { workspaceId: i.workspaceId, canEdit: true };
-    }
-    if (entityType === "GTD_ITEM") {
-      const r = await fastify.prisma.baseRecord.findUnique({
-        where: { id: entityId },
-        select: { createdById: true, table: { select: { workspaceId: true, isSystemGtd: true } } },
-      });
-      if (!r || !r.table?.isSystemGtd) return null;
-      return { workspaceId: r.table.workspaceId, canEdit: r.createdById === callerUserId };
-    }
-    if (entityType === "ROUTINE") {
-      const r = await fastify.prisma.routine.findUnique({
-        where: { id: entityId },
-        select: { workspaceId: true, deletedAt: true },
-      });
-      if (!r || r.deletedAt) return null;
-      return { workspaceId: r.workspaceId, canEdit: true };
-    }
-    return null;
-  }
-
   fastify.get<{ Params: { entityType: string; entityId: string } }>(
     "/calendar/memberships/:entityType/:entityId",
     async (request, reply) => {
@@ -333,21 +291,14 @@ export default async function calendarRoute(fastify: FastifyInstance) {
       if (!["PROJECT", "PROCESS_INSTANCE", "GTD_ITEM", "ROUTINE"].includes(entityType)) {
         return reply.status(400).send(error("VALIDATION_ERROR", "Unknown entityType"));
       }
-      const resolved = await resolveEntityWorkspace(
+      const result = await membershipService.listMembershipsForEntity(
+        fastify.prisma,
         entityType as SubCalendarEntityType,
         entityId,
         request.user.id,
       );
-      if (!resolved) return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      const ctx = await resolveCaller(fastify, request, resolved.workspaceId);
-      if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
-
-      const data = await membershipService.listMembershipsForEntity(
-        fastify.prisma,
-        entityType as SubCalendarEntityType,
-        entityId,
-      );
-      return reply.send(success(data));
+      if (!result.ok) return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));
+      return reply.send(success(result.data));
     },
   );
 
@@ -364,25 +315,12 @@ export default async function calendarRoute(fastify: FastifyInstance) {
     if (ids === null) {
       return reply.status(400).send(error("VALIDATION_ERROR", "subCalendarIds must be an array"));
     }
-    const resolved = await resolveEntityWorkspace(
-      entityType as SubCalendarEntityType,
-      entityId,
-      request.user.id,
-    );
-    if (!resolved) return reply.status(404).send(error("NOT_FOUND", "Not found"));
-    const ctx = await resolveCaller(fastify, request, resolved.workspaceId);
-    if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
-    if (!resolved.canEdit) {
-      return reply.status(403).send(error("FORBIDDEN", "You can't edit this entity"));
-    }
-
     const result = await membershipService.setMembershipsForEntity(
       fastify.prisma,
-      resolved.workspaceId,
       entityType as SubCalendarEntityType,
       entityId,
       ids,
-      ctx,
+      request.user.id,
     );
     if (!result.ok) {
       return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));

@@ -1,11 +1,12 @@
 import { prisma } from "@axon/db";
 import type { PrismaClient } from "@prisma/client";
 import { getAdapter } from "../integrations/base/adapter.js";
-import { applyMapping } from "../lib/integration/field-mapper.js";
+import { MappingError, applyMapping } from "../lib/integration/field-mapper.js";
 import { webhookProcessorQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { workflowJobId } from "../lib/workflow/job-ids.js";
 import { publishWorkflowEvents, type PublishDeps } from "../services/workflow/events.js";
+import { integrationAccess } from "../services/integration.service.js";
 import { webhookReceivedEvent } from "../services/workflow/webhook-event.js";
 
 // Ensure adapters are registered
@@ -134,6 +135,8 @@ export async function processWebhookDelivery(
 
     const normalized = adapter.parseWebhookEvent(data.payload);
     if (!normalized) continue;
+    // The records are written by the integration's creator, with their access (spec 086).
+    const by = { userId: integration.createdById, access: await integrationAccess(prisma, integration) };
 
     for (const mapping of integration.mappings) {
       try {
@@ -157,17 +160,25 @@ export async function processWebhookDelivery(
           fieldMap: mapping.fieldMap as Record<string, string>,
         };
 
-        // Use the integration creator as fallback userId
-        const result = await applyMapping(
-          externalRecord,
-          mappingConfig,
-          prisma,
-          workspaceId,
-          integration.createdById,
-        );
+        const result = await applyMapping(externalRecord, mappingConfig, prisma, workspaceId, by);
 
         if (result) mappedCount++;
       } catch (err) {
+        // A refused record stands in the integration's log with its reason, as in a sync.
+        if (err instanceof MappingError) {
+          await prisma.integrationSyncLog.create({
+            data: {
+              integrationId: integration.id,
+              mappingId: mapping.id,
+              direction: "INBOUND",
+              status: "error",
+              recordsIn: 1,
+              errors: [{ record: normalized.externalId, mappingId: mapping.id, targetEntity: mapping.targetEntity, error: err.reason }],
+              completedAt: new Date(),
+            },
+          });
+          continue;
+        }
         console.error(
           `[webhook-processor] Mapping error for integration ${integration.id}:`,
           err instanceof Error ? err.message : "Unknown error",

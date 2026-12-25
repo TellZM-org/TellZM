@@ -89,6 +89,8 @@ export type ChartSeries = {
   label: string;
   value: number;
   color?: string;
+  /** The person behind the label, when the label is a person's name. */
+  userId?: string;
 };
 
 export type BarChartData = { series: ChartSeries[] };
@@ -117,6 +119,8 @@ export type PivotTableData = {
   groupColumns: Array<{ key: string; label: string }>;
   rows: Array<Record<string, unknown>>;
   totals?: Record<string, number>;
+  /** Grouped by assignee: the people behind each text in the `assignee` column. */
+  people?: Record<string, string[]>;
 };
 
 export type StackedBarData = {

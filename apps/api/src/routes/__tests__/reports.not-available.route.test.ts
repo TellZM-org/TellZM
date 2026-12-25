@@ -1,28 +1,23 @@
 /**
  * R23 / T112 — stop offering what does not run.
  *
- * The three report-schedule routes and the asynchronous page-export route
- * have no real workers behind them (the page-export processor still returns
- * fabricated URLs; report schedules have no delivery worker at all), so the
- * contract (api-changes.md §1) says they answer 410 NOT_AVAILABLE until the
- * workers exist. These cases pin that: an entitled member gets 410 with the
- * NOT_AVAILABLE code — and the page-export request must not create a
- * PageExportJob row. The neighbouring live routes (GET /reports/:reportId,
- * GET /export-jobs/:jobId) are kept as controls proving the harness itself
- * reaches the real handlers.
+ * The asynchronous page-export route has no real worker behind it (its
+ * processor still returns fabricated URLs), so it answers 410 NOT_AVAILABLE
+ * until one exists (api-changes.md §1): an entitled member gets 410 and no
+ * PageExportJob row is written. GET /export-jobs/:jobId is the control that
+ * proves the harness reaches the real handlers. The report schedules that this
+ * file covered as well run since spec 084.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import Fastify from "fastify";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../../__tests__/setup.js";
 import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
-import reportsRoute from "../reports.route.js";
 import wikiRoute from "../wiki.route.js";
 
 let actingUserId = "";
 let ownerId = "";
 let workspaceId = "";
-let reportId = "";
 let pageId = "";
 
 async function buildApp(): Promise<FastifyInstance> {
@@ -31,7 +26,6 @@ async function buildApp(): Promise<FastifyInstance> {
   instance.addHook("onRequest", async (request) => {
     request.user = actingUserId ? await prisma.user.findUnique({ where: { id: actingUserId } }) : null;
   });
-  await instance.register(reportsRoute);
   await instance.register(wikiRoute);
   await instance.ready();
   return instance;
@@ -72,47 +66,10 @@ beforeEach(async () => {
   await prisma.workspaceMember.create({
     data: { workspaceId, userId: ownerId, role: "OWNER", roleId: memberRole.id, isActive: true },
   });
-  const report = await prisma.report.create({
-    data: { workspaceId, name: "R23 Report", createdById: ownerId },
-  });
-  reportId = report.id;
   const page = await prisma.page.create({
     data: { workspaceId, title: "R23 Page", ownerId },
   });
   pageId = page.id;
-});
-
-describe("report-schedule routes answer 410 NOT_AVAILABLE (R23)", () => {
-  it("PUT /reports/:reportId/schedule — 410 for an entitled member, no row written", async () => {
-    const res = await app.inject({
-      method: "PUT",
-      url: `/reports/${reportId}/schedule`,
-      payload: { frequency: "weekly", enabled: true },
-    });
-    expect(res.statusCode).toBe(410);
-    const body = res.json();
-    expect(body.success).toBe(false);
-    expect(body.error.code).toBe("NOT_AVAILABLE");
-    expect(await prisma.reportSchedule.findUnique({ where: { reportId } })).toBeNull();
-  });
-
-  it("GET /reports/:reportId/schedule — 410 for an entitled member", async () => {
-    const res = await app.inject({ method: "GET", url: `/reports/${reportId}/schedule` });
-    expect(res.statusCode).toBe(410);
-    expect(res.json().error.code).toBe("NOT_AVAILABLE");
-  });
-
-  it("DELETE /reports/:reportId/schedule — 410 for an entitled member", async () => {
-    const res = await app.inject({ method: "DELETE", url: `/reports/${reportId}/schedule` });
-    expect(res.statusCode).toBe(410);
-    expect(res.json().error.code).toBe("NOT_AVAILABLE");
-  });
-
-  it("control — GET /reports/:reportId still answers 200 (the 410s are per-route)", async () => {
-    const res = await app.inject({ method: "GET", url: `/reports/${reportId}` });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().data.id).toBe(reportId);
-  });
 });
 
 describe("asynchronous page export answers 410 NOT_AVAILABLE (R23)", () => {

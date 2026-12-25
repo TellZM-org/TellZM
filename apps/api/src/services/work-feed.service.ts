@@ -10,6 +10,7 @@
  * needing to know whether it's a "task", an "item", or a "stage".
  */
 import type { PrismaClient } from "@prisma/client";
+import { canOpen, getProjectAccess, taskWhere } from "./project-access/index.js";
 
 export type WorkItemType = "task" | "checklist_item" | "form_stage";
 
@@ -19,7 +20,7 @@ export type WorkItem = {
   title: string;
   /** Human-readable parent label, e.g. "Promotion Planning" or "Campaign launch — end-to-end". */
   parentName: string;
-  /** App URL the row's title links to for full detail. */
+  /** App URL the row's title links to for full detail. Empty when it is a project that is closed to the person. */
   parentHref: string;
   /** Unified status: waiting | ready | in_progress | done. */
   status: "waiting" | "ready" | "in_progress" | "done";
@@ -42,13 +43,13 @@ export async function getWorkFeed(
   userId: string,
 ): Promise<{ items: WorkItem[] }> {
   // ── 1. Project tasks
+  const access = await getProjectAccess(prisma, userId, workspaceId);
   const tasks = await prisma.task.findMany({
-    where: {
-      workspaceId,
+    where: taskWhere(access, { assigned: true }, {
       assigneeId: userId,
       deletedAt: null,
       status: { notIn: [...TASK_TERMINAL] },
-    },
+    }),
     select: {
       id: true,
       title: true,
@@ -65,8 +66,8 @@ export async function getWorkFeed(
     id: t.id,
     type: "task",
     title: t.title,
-    parentName: t.project?.name ?? "Project",
-    parentHref: t.project ? `/__ws__/projects/${t.project.slug}` : "",
+    parentName: t.project.name,
+    parentHref: canOpen(access, { projectId: t.project.id }) ? `/__ws__/projects/${t.project.slug}` : "",
     status: t.status === "in_progress" ? "in_progress" : "ready",
     dueAt: t.dueDate?.toISOString() ?? null,
     priority: t.priority,

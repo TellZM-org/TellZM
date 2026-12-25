@@ -159,16 +159,20 @@ export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: s
           <div className="flex flex-col items-center justify-center h-64 text-center">
             <RefreshCw size={48} className="text-text-muted/30 mb-4" />
             <h2 className="text-lg font-medium text-text mb-1">No routines yet</h2>
-            <p className="text-sm text-text-muted mb-4">
-              Create a routine to define recurring groups of tasks for your team.
-            </p>
-            <button
-              onClick={handleCreate}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors"
-            >
-              <Plus size={14} />
-              Create your first routine
-            </button>
+            {mayCreate && (
+              <>
+                <p className="text-sm text-text-muted mb-4">
+                  Create a routine to define recurring groups of tasks for your team.
+                </p>
+                <button
+                  onClick={handleCreate}
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors"
+                >
+                  <Plus size={14} />
+                  Create your first routine
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid gap-3">

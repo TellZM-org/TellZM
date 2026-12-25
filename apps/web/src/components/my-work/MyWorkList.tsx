@@ -10,6 +10,7 @@ import type {
   MyWorkGtdItem,
   MyWorkFormProcessInstanceItem,
 } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
 
 type Props = {
   items: MyWorkItem[];
@@ -43,7 +44,7 @@ function typeIcon(type: MyWorkItem["type"]) {
 function itemHref(item: MyWorkItem): string {
   switch (item.type) {
     case "task":
-      return `/${item.workspaceSlug}/projects/${item.projectSlug}`;
+      return taskPath(item.workspaceSlug, item.id);
     case "project":
       return `/${item.workspaceSlug}/projects/${item.slug}`;
     case "routine":

@@ -1,7 +1,10 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { ASSIGNEE_CANNOT_SEE, type TaskAccessVia } from "@axon/shared-types";
 import { api, ApiError } from "../lib/api-client";
+import { isClosedAnswer } from "../lib/closed-answer";
+import { useToast } from "../components/ui/Toast";
 import type { NextTo } from "../lib/dnd/dropPlace";
 
 type Task = {
@@ -25,6 +28,34 @@ type Task = {
   } | null;
   _count?: { subtasks: number; checklistItems: number };
 };
+
+export type TaskLinkEntry =
+  | { id: string; linkType: string; closed?: undefined; source?: { id: string; title: string }; target?: { id: string; title: string } }
+  | { id: string; linkType: string; closed: true };
+
+/** One task with everything its screen shows. */
+export type TaskDetailData = Task & {
+  /** "assignment": the project is closed to the person, who sees this task and those below it. */
+  access?: TaskAccessVia;
+  project?: {
+    id: string;
+    name: string;
+    processTemplateId: string | null;
+    fields?: Array<{ id: string; name: string; type: string; config: Record<string, unknown> | null; sortOrder: number; isRequired: boolean }>;
+    statuses?: Array<{ value: string; label: string }>;
+  };
+  subtasks?: Record<string, unknown>[];
+  checklistItems?: { id: string; title: string; isCompleted: boolean; isRecurring: boolean; sortOrder: number; mandatory?: boolean }[];
+  activityLog?: { id: string; type: string; before: unknown; after: unknown; actorId: string | null; createdAt: string }[];
+  links?: TaskLinkEntry[];
+  linkedFrom?: TaskLinkEntry[];
+  attachments?: { id: string; name: string; url: string; mimeType: string; sizeBytes: number }[];
+};
+
+/** The server's answer that the task is gone, or closed to this person. Asking again does not help. */
+export function isTaskUnavailable(error: unknown): boolean {
+  return isClosedAnswer(error);
+}
 
 export function useProjectTasks(
   projectId: string | undefined,
@@ -53,14 +84,9 @@ export function useProjectTasks(
 export function useTask(taskId: string | undefined) {
   return useQuery({
     queryKey: ["task", taskId],
-    queryFn: () => api.get<Task>(`/tasks/${taskId}`),
+    queryFn: () => api.get<TaskDetailData>(`/tasks/${taskId}`),
     enabled: !!taskId,
-    // Don't retry on 404 — a 404 means the task is gone (deleted or no longer
-    // accessible); retrying just delays the UI from recovering.
-    retry: (failureCount, err) => {
-      if (err instanceof ApiError && err.status === 404) return false;
-      return failureCount < 2;
-    },
+    retry: (failureCount, err) => !isTaskUnavailable(err) && failureCount < 2,
   });
 }
 
@@ -89,6 +115,7 @@ export function useCreateTask(projectId: string) {
 
 export function useUpdateTask() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   return useMutation({
     mutationFn: ({
       taskId,
@@ -125,7 +152,9 @@ export function useUpdateTask() {
       }
       return { previous };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (err, _vars, ctx) => {
+      // The screen takes the choice back: say why.
+      if (err instanceof ApiError && err.code === ASSIGNEE_CANNOT_SEE) toast("error", err.message);
       for (const [key, prev] of ctx?.previous ?? []) {
         qc.setQueryData(key as readonly unknown[], prev);
       }

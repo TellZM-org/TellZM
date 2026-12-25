@@ -21,7 +21,8 @@ export default async function portalRoute(fastify: FastifyInstance) {
   // the URL must belong to the portal in the URL (`belongs`) — otherwise a
   // member of portal B's workspace could revoke portal A's guest by id.
   // The page ids an invited guest gets are BODY data the guard cannot see —
-  // inviteGuest verifies they live in the portal's workspace (404 otherwise).
+  // inviteGuest verifies that they live in the portal's workspace and are open
+  // to the person who invites (404 otherwise).
   fastify.addHook(
     "preHandler",
     workspaceGuard({
@@ -60,7 +61,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
         if (isPlanError(result)) return sendPlanError(reply, result);
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       }
-      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "portal:created", { portal: result.data });
+      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "portal:created", { portalId: result.data.id });
       return reply.status(201).send(success(result.data));
     },
   );
@@ -70,7 +71,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/portals",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await portalService.listPortals(fastify.prisma, request.params.workspaceId);
+      const result = await portalService.listPortals(fastify.prisma, request.params.workspaceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -81,7 +82,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
     "/portals/:portalId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await portalService.getPortal(fastify.prisma, request.params.portalId);
+      const result = await portalService.getPortal(fastify.prisma, request.params.portalId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -92,7 +93,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
     "/portals/:portalId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await portalService.updatePortal(fastify.prisma, request.params.portalId, request.body as Parameters<typeof portalService.updatePortal>[2]);
+      const result = await portalService.updatePortal(fastify.prisma, request.params.portalId, request.user.id, request.body as Parameters<typeof portalService.updatePortal>[3]);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -143,7 +144,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
     "/portals/:portalId/guests",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await portalService.listGuests(fastify.prisma, request.params.portalId);
+      const result = await portalService.listGuests(fastify.prisma, request.params.portalId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

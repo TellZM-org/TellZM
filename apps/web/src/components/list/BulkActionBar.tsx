@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { UserPlus, CircleDot, AlertTriangle, Trash2, X, User } from 'lucide-react';
+import { PersonSees } from '../access/PersonSees';
 import { STATUS_COLUMNS, PRIORITY_COLUMNS } from '../../lib/group-by';
 
 type Member = {
@@ -12,6 +13,8 @@ type Member = {
 type BulkActionBarProps = {
   selectedCount: number;
   members: Member[];
+  projectId: string;
+  workspaceId: string | undefined;
   onSetStatus: (status: string) => void;
   onSetPriority: (priority: string) => void;
   onAssign: (assigneeId: string | null) => void;
@@ -24,6 +27,8 @@ type OpenMenu = 'status' | 'priority' | 'assign' | null;
 export function BulkActionBar({
   selectedCount,
   members,
+  projectId,
+  workspaceId,
   onSetStatus,
   onSetPriority,
   onAssign,
@@ -78,22 +83,16 @@ export function BulkActionBar({
               Unassigned
             </button>
             <div className="my-1 border-t border-border" />
-            {members.map((m) => (
-              <button
-                key={m.userId}
-                type="button"
-                onClick={() => {
-                  onAssign(m.userId);
-                  setMenu(null);
-                }}
-                className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-text hover:bg-surface-2 transition-colors"
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] font-medium text-white">
-                  {(m.user.name ?? m.user.email).charAt(0).toUpperCase()}
-                </span>
-                <span className="truncate">{m.user.name ?? m.user.email}</span>
-              </button>
-            ))}
+            <PersonSees
+              projectId={projectId}
+              workspaceId={workspaceId}
+              people={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email }))}
+              purpose={selectedCount === 1 ? 'task' : 'tasks'}
+              onChoose={(userId) => {
+                onAssign(userId);
+                setMenu(null);
+              }}
+            />
           </div>
         )}
       </div>

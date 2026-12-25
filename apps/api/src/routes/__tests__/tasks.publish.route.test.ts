@@ -18,7 +18,7 @@ vi.mock("../../services/workflow/events.js", () => ({
 const SENDER = "socket-of-the-sender";
 let world: TwoWorkspaceWorld;
 let app: FastifyInstance;
-let emitToWorkspace: ReturnType<typeof vi.fn>;
+let emitToProject: ReturnType<typeof vi.fn>;
 let taskId = "";
 
 beforeEach(async () => {
@@ -32,8 +32,8 @@ beforeEach(async () => {
   });
   taskId = task.id;
 
-  emitToWorkspace = vi.fn();
-  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToWorkspace } as never);
+  emitToProject = vi.fn();
+  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToProject } as never);
 
   app = Fastify();
   app.decorate("prisma", prisma);
@@ -57,8 +57,8 @@ describe("PATCH /tasks/:taskId", () => {
     });
     expect(res.statusCode, res.body).toBe(200);
 
-    const updated = emitToWorkspace.mock.calls.filter((c) => c[1] === "task:updated");
+    const updated = emitToProject.mock.calls.filter((c) => c[2] === "task:updated");
     expect(updated).toHaveLength(1);
-    expect(updated[0]).toEqual([world.a.workspace.id, "task:updated", { taskId, changes: { status: "done" } }, SENDER]);
+    expect(updated[0]).toEqual([world.a.workspace.id, { projectId: expect.any(String), taskIds: [taskId] }, "task:updated", { taskId, changes: { status: "done" } }, SENDER]);
   });
 });

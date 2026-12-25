@@ -35,6 +35,7 @@ import * as syncService from "../services/page/page-sync.service.js";
 import * as buttonService from "../services/page/page-button.service.js";
 import * as subscriptionService from "../services/page/page-subscription.service.js";
 import * as formService from "../services/page/page-form.service.js";
+import { emitAboutPage } from "../services/page/page-live.js";
 import { socketIdFrom } from "../lib/socket-id.js";
 import { requirePageFormat } from "../lib/page-format-guard.js";
 import { publishPageUpdated } from "../services/workflow/page-events.js";
@@ -54,6 +55,8 @@ function statusFor(code: string): number {
   if (code === "VALIDATION") return 400;
   return 400;
 }
+
+const pageOpens = permService.pageInUrlOpens();
 
 export default async function pagesRoute(fastify: FastifyInstance) {
   // ─── Tenancy guard — runs before EVERY route in this plugin (spec 078) ─────
@@ -89,6 +92,8 @@ export default async function pagesRoute(fastify: FastifyInstance) {
               submissionId: params.submissionId,
             })
           : Promise.resolve(true),
+      opens: async (prisma, params, userId) =>
+        (await pageOpens(prisma, params, userId)) && syncService.canonicalBlockInUrlOpens(prisma, params, userId),
       except: ["POST /pages/:pageId/restore"],
     }),
   );
@@ -123,7 +128,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       const result = await pageService.createPage(fastify.prisma, { ...data, ownerId: request.user.id });
       if (isPlanError(result)) return sendPlanError(reply, result);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "page:created", { page: result.data });
+      await emitAboutPage(fastify.prisma, result.data.id, "page:created");
       return reply.status(201).send(success(result.data));
     },
   );
@@ -133,7 +138,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "view");
     if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access to this page"));
-    const result = await pageService.getPage(fastify.prisma, request.params.pageId, { viewerId: request.user.id });
+    const result = await pageService.getPage(fastify.prisma, request.params.pageId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
@@ -149,8 +154,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       actorId: request.user.id,
     });
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-    const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId, changes: data });
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", { changes: Object.keys(data) });
     return reply.send(success(result.data));
   });
 
@@ -161,8 +165,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No edit access"));
     const result = await pageService.deletePage(fastify.prisma, request.params.pageId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-    const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:deleted", { pageId: request.params.pageId });
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:deleted");
     return reply.send(success(result.data));
   });
 
@@ -172,12 +175,9 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "edit");
     if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No edit access"));
     const data = validate(MovePageSchema, request.body);
-    // The actor id turns on movePage's destination gate: the destination named
-    // in the body must be a live page of the same workspace the caller can see.
     const result = await pageService.movePage(fastify.prisma, request.params.pageId, data, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-    const page = result.data;
-    fastify.socketService?.emitToWorkspace(page.workspaceId, "page:moved", { page });
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:moved");
     return reply.send(success(result.data));
   });
 
@@ -189,7 +189,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     const result = await pageService.duplicatePage(fastify.prisma, request.params.pageId, request.user.id);
     if (isPlanError(result)) return sendPlanError(reply, result);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-    fastify.socketService?.emitToWorkspace(result.data.workspaceId, "page:created", { page: result.data });
+    await emitAboutPage(fastify.prisma, result.data.id, "page:created");
     return reply.status(201).send(success(result.data));
   });
 
@@ -201,7 +201,10 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       // the plain page resolver 404s for everyone). This AnyState guard keeps
       // the active-membership floor; the handler's allowDeleted checkPageAccess
       // stays as the page-level right.
-      preHandler: workspaceGuard({ resolvers: { pageId: permService.resolvePageAnyState } }),
+      preHandler: workspaceGuard({
+        resolvers: { pageId: permService.resolvePageAnyState },
+        opens: permService.pageInUrlOpens({ allowDeleted: true }),
+      }),
     },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
@@ -209,9 +212,9 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       // page, so allowDeleted lets the membership check run against it.
       const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "edit", { allowDeleted: true });
       if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access"));
-      const result = await pageService.restorePage(fastify.prisma, request.params.pageId);
+      const result = await pageService.restorePage(fastify.prisma, request.params.pageId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-      fastify.socketService?.emitToWorkspace(result.data.workspaceId, "page:restored", { page: result.data });
+      await emitAboutPage(fastify.prisma, result.data.id, "page:restored");
       return reply.send(success(result.data));
     },
   );
@@ -238,7 +241,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     // Recompute backlinks after block change
     fireAndForget(backlinkService.recomputeBacklinks(fastify.prisma, request.params.pageId), "pages:recompute-backlinks");
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
     return reply.status(201).send(success(result.data));
@@ -260,7 +263,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       fireAndForget(backlinkService.recomputeBacklinks(fastify.prisma, request.params.pageId), "pages:recompute-backlinks");
       const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-      if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+      await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
       return reply.send(success(result.data));
@@ -279,7 +282,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       fireAndForget(backlinkService.recomputeBacklinks(fastify.prisma, request.params.pageId), "pages:recompute-backlinks");
       const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-      if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+      await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
       return reply.send(success(result.data));
@@ -295,7 +298,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     const result = await blockService.reorderBlocks(fastify.prisma, request.params.pageId, data.blocks, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
     return reply.send(success(result.data));
@@ -311,7 +314,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     fireAndForget(backlinkService.recomputeBacklinks(fastify.prisma, request.params.pageId), "pages:recompute-backlinks");
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
     return reply.send(success(result.data));
@@ -327,7 +330,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if ("error" in result) return reply.status(statusFor(result.error)).send(error(result.error, result.message, result.details));
     fireAndForget(backlinkService.recomputeBacklinks(fastify.prisma, request.params.pageId), "pages:recompute-backlinks");
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
     return reply.send(success(result.data));
@@ -382,7 +385,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "view");
     if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access"));
-    const result = await backlinkService.listBacklinks(fastify.prisma, request.params.pageId);
+    const result = await backlinkService.listBacklinks(fastify.prisma, request.params.pageId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
@@ -479,7 +482,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
     if (page) {
-      fastify.socketService?.emitToWorkspace(page.workspaceId, "page:comment_added", { pageId: request.params.pageId, comment: result.data });
+      await emitAboutPage(fastify.prisma, request.params.pageId, "page:comment_added");
       fireAndForget(emitEvent(fastify.prisma, page.workspaceId, "comment.added", { pageId: request.params.pageId, comment: result.data }), "pages:comment-added-event");
     }
     return reply.status(201).send(success(result.data));
@@ -544,7 +547,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     });
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-    if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: request.params.pageId }, socketIdFrom(request));
+    await emitAboutPage(fastify.prisma, request.params.pageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
     // M6 (spec 080, page.updated): the same write, debounced to one event per page per 5 minutes.
     if (page) await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: request.params.pageId, workspaceId: page.workspaceId }, request.user.id);
     return reply.status(201).send(success(result.data));
@@ -567,11 +570,11 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       for (const hostPageId of result.data.hostPageIds) {
         const page = await fastify.prisma.page.findUnique({ where: { id: hostPageId }, select: { workspaceId: true } });
         if (page) {
-          fastify.socketService?.emitToWorkspace(page.workspaceId, "page:updated", { pageId: hostPageId }, socketIdFrom(request));
+          await emitAboutPage(fastify.prisma, hostPageId, "page:updated", {}, { senderSocketId: socketIdFrom(request) });
           await publishPageUpdated(fastify.prisma, fastify.redis, { pageId: hostPageId, workspaceId: page.workspaceId }, request.user.id);
         }
       }
-      return reply.send(success(result.data));
+      return reply.send(success({ hostPageIds: result.data.readableHostPageIds }));
     },
   );
 
@@ -584,7 +587,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       if (!canonical) return reply.status(404).send(error("NOT_FOUND", "Block not found"));
       const hasAccess = await permService.checkPageAccess(fastify.prisma, canonical.pageId, request.user.id, "view");
       if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access"));
-      const result = await syncService.listHosts(fastify.prisma, request.params.canonicalBlockId);
+      const result = await syncService.listHosts(fastify.prisma, request.params.canonicalBlockId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -652,7 +655,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
         data: { resolved: true, resolvedById: request.user.id, resolvedAt: new Date() },
       });
       const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-      if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:comment_resolved", { pageId: request.params.pageId, commentId: request.params.commentId });
+      await emitAboutPage(fastify.prisma, request.params.pageId, "page:comment_resolved", { commentId: request.params.commentId });
       return reply.send(success({ commentId: updated.id, resolved: true }));
     },
   );
@@ -673,7 +676,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
         data: { resolved: false, resolvedById: null, resolvedAt: null },
       });
       const page = await fastify.prisma.page.findUnique({ where: { id: request.params.pageId }, select: { workspaceId: true } });
-      if (page) fastify.socketService?.emitToWorkspace(page.workspaceId, "page:comment_unresolved", { pageId: request.params.pageId, commentId: request.params.commentId });
+      await emitAboutPage(fastify.prisma, request.params.pageId, "page:comment_unresolved", { commentId: request.params.commentId });
       return reply.send(success({ commentId: updated.id, resolved: false }));
     },
   );

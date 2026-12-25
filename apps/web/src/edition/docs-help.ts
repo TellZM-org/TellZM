@@ -19,6 +19,18 @@ export const docsHelpSection: DocsHelpSection = {
       summary: "How invitations work, and how to send one again or withdraw it.",
     },
     {
+      title: "Who can see a project",
+      slug: "help/who-can-see-a-project",
+      file: "content/docs/help/who-can-see-a-project.md",
+      summary: "What the role setting View Projects opens, how to share one project, and what guests see.",
+    },
+    {
+      title: "The history of a report",
+      slug: "help/report-history",
+      file: "content/docs/help/report-history.md",
+      summary: "Save the figures of a report every day or week, see how they changed, and open a past day.",
+    },
+    {
       title: "Connecting an assistant",
       slug: "help/connecting-an-assistant",
       file: "content/docs/help/connecting-an-assistant.md",

@@ -2,12 +2,14 @@ import type { Prisma, PrismaClient, Workflow, WorkflowRule } from "@prisma/clien
 import type { ZodError } from "zod";
 import { workflowV2 } from "@axon/shared-types";
 import { listProjectStatuses, STANDARD_TASK_STATUSES } from "../project.service.js";
+import { canOpen, getPageAccess, getProjectAccess, pageWhere, type ProjectAccess } from "../project-access/index.js";
 import { cancelWaitingRuns } from "./waiting-runs.js";
 import { RULE_DELETED, RULE_OFF } from "./run-reasons.js";
 import {
   HEADER_VALUE_MAX,
   hostOfAddress,
   isStoredSecret,
+  maskHeaderSecrets,
   SAVED_HEADER_VALUE,
   sealHeaderValue,
 } from "../../lib/workflow/header-secrets.js";
@@ -24,7 +26,10 @@ import {
 //      their catalogue schemas, conditions, step structure, placeholders;
 //   5. the references: every id a rule names is collected, then checked with one
 //      lookup per kind, scoped to the workspace (and to the project, table or
-//      endpoint direction the field asks for).
+//      endpoint direction the field asks for). A project, and what lies in one,
+//      must also be open to the workflow's owner and to the person who saves
+//      (spec 086). A rule the save leaves as it is may keep what the saver cannot
+//      open: they can change the rest of the workflow, not that rule.
 // The configs written are the parsed ones, so keys the catalogue does not know are
 // dropped rather than stored.
 //
@@ -268,7 +273,18 @@ export async function writeWorkflowDefinition(db: Db, input: DefinitionWriteInpu
 
   // An omitted project keeps the current one; only an explicit null clears it.
   const projectId = save.projectId === undefined ? workflow.projectId : save.projectId;
-  const problem = await firstProblem(db, { workspaceId: workflow.workspaceId, projectId }, save.rules);
+  const problem = await firstProblem(
+    db,
+    {
+      workspaceId: workflow.workspaceId,
+      projectId,
+      ownerId: workflow.ownerId,
+      saverId: input.actorId,
+      kept: await keptRules(db, workflow, save),
+      sameProject: projectId === workflow.projectId,
+    },
+    save.rules,
+  );
   if (problem !== null) return refuse(problem);
 
   if (input.authorityCheck !== undefined) {
@@ -304,13 +320,48 @@ export async function writeWorkflowDefinition(db: Db, input: DefinitionWriteInpu
  */
 export async function checkDefinitionDraft(
   db: Db,
-  input: { workspaceId: string; projectId: string | null; save: unknown },
+  input: { workspaceId: string; projectId: string | null; ownerId: string; saverId: string; save: unknown },
 ): Promise<{ ok: true; rules: Rule[] } | { ok: false; problem: DefinitionProblem }> {
   const parsed = workflowV2.WorkflowDefinitionSaveSchema.safeParse(input.save);
   if (!parsed.success) return { ok: false, problem: shapeProblem(input.save, parsed.error) };
-  const problem = await firstProblem(db, { workspaceId: input.workspaceId, projectId: input.projectId }, parsed.data.rules);
+  const { workspaceId, projectId, ownerId, saverId } = input;
+  const problem = await firstProblem(db, { workspaceId, projectId, ownerId, saverId, kept: new Set(), sameProject: false }, parsed.data.rules);
   if (problem !== null) return { ok: false, problem };
   return { ok: true, rules: parsed.data.rules.map((rule) => normaliseRule(rule)) };
+}
+
+type RuleLogic = Pick<Rule, "trigger" | "conditions" | "steps" | "runOnWorkflowChanges">;
+
+function logicOf(rule: RuleLogic): string {
+  const { trigger, conditions, steps, runOnWorkflowChanges } = rule;
+  return canonicalJson({ trigger, conditions, steps, runOnWorkflowChanges });
+}
+
+/**
+ * The rules (by position) a save leaves as they are: the trigger, the conditions and the steps are the stored ones, in
+ * the same project. The name, the switch and the places on the canvas may differ.
+ */
+export async function keptRules(
+  db: PrismaClient | Db,
+  workflow: Pick<Workflow, "id" | "projectId">,
+  save: { projectId?: string | null; rules: readonly Rule[] },
+): Promise<ReadonlySet<number>> {
+  if (save.projectId !== undefined && save.projectId !== workflow.projectId) return new Set();
+  const rows = await db.workflowRule.findMany({
+    where: { workflowId: workflow.id, schemaVersion: 2 },
+    select: { id: true, trigger: true, conditions: true, steps: true, layout: true, isActive: true, runOnWorkflowChanges: true },
+  });
+  const stored = new Map<string, string>();
+  for (const { id, ...row } of rows) {
+    // Read as the detail shows it, which is what comes back in a save.
+    const parsed = workflowV2.RuleInputSchema.safeParse({ ...row, steps: maskHeaderSecrets(row.steps) });
+    if (parsed.success) stored.set(id, logicOf(normaliseRule(parsed.data)));
+  }
+  return new Set(
+    save.rules.flatMap((rule, index) =>
+      rule.id !== undefined && stored.get(rule.id) === logicOf(normaliseRule(rule)) ? [index] : [],
+    ),
+  );
 }
 
 type ResolvedSave = {
@@ -641,6 +692,12 @@ type Ctx = {
   workspaceId: string;
   /** The workflow's project after this save: the scope of a section, status or custom field that names none. */
   projectId: string | null;
+  ownerId: string;
+  saverId: string;
+  /** The rules the save leaves as they are: what they name is asked for the owner only. */
+  kept: ReadonlySet<number>;
+  /** The save leaves the workflow in its project. */
+  sameProject: boolean;
 };
 
 /**
@@ -784,6 +841,23 @@ function conditionIssue(
   return null;
 }
 
+/** A condition that compares a project or a section: the ids it names. */
+const PLACE_CONDITION = /^(?:task|before|after)\.(project|section)Id$/;
+
+function collectConditionRefs(refs: Ref[], at: Location, group: ConditionGroup): void {
+  for (const item of group.items) {
+    if (!("op" in item)) {
+      collectConditionRefs(refs, at, item);
+      continue;
+    }
+    const kind = PLACE_CONDITION.exec(item.field)?.[1];
+    if (kind !== "project" && kind !== "section") continue;
+    for (const id of idsOf(item.value)) {
+      refs.push({ kind, id, scope: null, at: { ...at, field: item.field }, ...messagesFor(kind) });
+    }
+  }
+}
+
 function templateProblem(
   fields: readonly FieldDescriptor[],
   config: Record<string, unknown>,
@@ -921,6 +995,7 @@ function syncRule(sync: Sync, ruleIndex: number, rule: Rule): DefinitionProblem 
   if (groupIssue !== undefined) return located(at, { field: "conditions", problem: groupIssue.problem });
   const conditionsIssue = conditionIssue(rule.conditions, offered, undefined);
   if (conditionsIssue !== null) return located(at, conditionsIssue);
+  collectConditionRefs(sync.refs, at, rule.conditions);
 
   const stepIssue = workflowV2.stepProblems(rule.steps)[0];
   if (stepIssue !== undefined) {
@@ -967,6 +1042,7 @@ function walkSteps(
     if (step.kind === "branch") {
       const groupIssue = conditionIssue(step.conditions, scope.offered, step.id);
       if (groupIssue !== null) return groupIssue;
+      collectConditionRefs(sync.refs, { ...at, stepId: step.id }, step.conditions);
       const thenIssue = walkSteps(sync, at, step.then, scope, known);
       if (thenIssue !== null) return thenIssue;
       const elseIssue = walkSteps(sync, at, step.else, scope, known);
@@ -1014,8 +1090,8 @@ function actionSync(sync: Sync, at: Location, step: ActionStep, scope: StepScope
   return templateIssue === null ? null : withStep(templateIssue, step.id);
 }
 
-/** The first problem of the synchronous checks, then of the references. */
-async function firstProblem(db: Db, ctx: Ctx, rules: readonly Rule[]): Promise<DefinitionProblem | null> {
+/** Every id a definition names, or the first problem of the synchronous checks. */
+function collectRefs(ctx: Ctx, rules: readonly Rule[]): { refs: Ref[]; problem: DefinitionProblem | null } {
   const refs: Ref[] = [];
   if (ctx.projectId !== null) {
     refs.push({
@@ -1031,14 +1107,88 @@ async function firstProblem(db: Db, ctx: Ctx, rules: readonly Rule[]): Promise<D
   for (const [ruleIndex, rule] of rules.entries()) {
     if (rule.id !== undefined) {
       if (seenRuleIds.has(rule.id)) {
-        return { ruleIndex, ruleId: rule.id, field: "id", problem: "this rule id is used by another rule" };
+        return { refs, problem: { ruleIndex, ruleId: rule.id, field: "id", problem: "this rule id is used by another rule" } };
       }
       seenRuleIds.add(rule.id);
     }
     const problem = syncRule({ ctx, refs }, ruleIndex, rule);
-    if (problem !== null) return problem;
+    if (problem !== null) return { refs, problem };
   }
-  return checkReferences(db, ctx, refs);
+  return { refs, problem: null };
+}
+
+/** The first problem of the synchronous checks, then of the references. */
+async function firstProblem(db: Db, ctx: Ctx, rules: readonly Rule[]): Promise<DefinitionProblem | null> {
+  const { refs, problem } = collectRefs(ctx, rules);
+  return problem ?? checkReferences(db, ctx, refs, rules.length);
+}
+
+// ─── What the owner and the saver can open (spec 086) ────────────────
+
+/** The kinds that are a project or lie in one. */
+const PLACE_KINDS: readonly RefKind[] = ["project", "section", "customField", "page"];
+
+type Opens = { projects: ProjectAccess; pageIds: ReadonlySet<string> };
+
+async function opensOf(db: PrismaClient | Db, workspaceId: string, userId: string, pageIds: readonly string[]): Promise<Opens> {
+  const projects = await getProjectAccess(db, userId, workspaceId);
+  if (pageIds.length === 0) return { projects, pageIds: new Set() };
+  const pages = await db.page.findMany({
+    where: pageWhere(await getPageAccess(db, userId, workspaceId), { id: { in: [...pageIds] } }),
+    select: { id: true },
+  });
+  return { projects, pageIds: new Set(pages.map((page) => page.id)) };
+}
+
+/** Finds the first person a named row is closed to: the saver counts first, so they learn nothing about it. */
+type ClosedTo = (ref: Ref, row: Row) => "saver" | "owner" | null;
+
+async function closedToFor(
+  db: PrismaClient | Db,
+  ctx: Ctx,
+  refs: readonly Ref[],
+  ruleCount: number,
+): Promise<ClosedTo> {
+  if (!refs.some((ref) => PLACE_KINDS.includes(ref.kind))) return () => null;
+  const pageIds = uniqueIds(refs, "page");
+  const owner = await opensOf(db, ctx.workspaceId, ctx.ownerId, pageIds);
+  const saver = ctx.saverId === ctx.ownerId ? owner : await opensOf(db, ctx.workspaceId, ctx.saverId, pageIds);
+  const opens = (person: Opens, ref: Ref, row: Row): boolean =>
+    ref.kind === "page" ? person.pageIds.has(ref.id) : canOpen(person.projects, { projectId: ref.kind === "project" ? ref.id : row.scope });
+  return (ref, row) => {
+    if (!PLACE_KINDS.includes(ref.kind)) return null;
+    // The workflow's own project is part of every rule: it stays unasked only when it and every rule stay as they are.
+    const kept = ref.at.ruleIndex === null ? ctx.sameProject && ctx.kept.size === ruleCount : ctx.kept.has(ref.at.ruleIndex);
+    if (!kept && !opens(saver, ref, row)) return "saver";
+    return opens(owner, ref, row) ? null : "owner";
+  };
+}
+
+function ownerCannotOpen(kind: RefKind): string {
+  return `the workflow's owner cannot open this ${kind === "page" ? "page" : "project"}`;
+}
+
+/**
+ * The first thing a stored definition names that is closed to its owner or to the person who copies it or hands it
+ * over. Only that is asked: something deleted since the last save does not stand in the way of a new owner.
+ */
+export async function closedReference(
+  prisma: PrismaClient,
+  input: { workspaceId: string; projectId: string | null; ownerId: string; saverId: string; rules: readonly Rule[] },
+): Promise<{ to: "saver" | "owner"; problem: DefinitionProblem } | null> {
+  const { rules, ...who } = input;
+  const ctx: Ctx = { ...who, kept: new Set(), sameProject: false };
+  const { refs } = collectRefs(ctx, rules);
+  const closedTo = await closedToFor(prisma, ctx, refs, rules.length);
+  for (const kind of PLACE_KINDS) {
+    const rows = await loadKind(prisma, kind, ctx.workspaceId, uniqueIds(refs, kind));
+    for (const ref of refs) {
+      const row = ref.kind === kind ? rows.get(ref.id) : undefined;
+      const to = row === undefined ? null : closedTo(ref, row);
+      if (to !== null) return { to, problem: { ...ref.at, problem: to === "saver" ? ref.notFound : ownerCannotOpen(kind) } };
+    }
+  }
+  return null;
 }
 
 // ─── Reference lookups: one query per kind ───────────────────────────
@@ -1055,7 +1205,7 @@ function uniqueIds(refs: readonly Ref[], kind: RefKind): string[] {
   return [...new Set(refs.filter((ref) => ref.kind === kind).map((ref) => ref.id))];
 }
 
-async function loadKind(db: Db, kind: RefKind, workspaceId: string, ids: readonly string[]): Promise<Map<string, Row>> {
+async function loadKind(db: PrismaClient | Db, kind: RefKind, workspaceId: string, ids: readonly string[]): Promise<Map<string, Row>> {
   const out = new Map<string, Row>();
   if (ids.length === 0) return out;
   const inIds = { in: [...ids] };
@@ -1198,7 +1348,7 @@ async function loadKind(db: Db, kind: RefKind, workspaceId: string, ids: readonl
  * Checks every reference with one lookup per kind (members and statuses have their
  * own). The first failing reference, in document order, is the problem reported.
  */
-async function checkReferences(db: Db, ctx: Ctx, refs: Ref[]): Promise<DefinitionProblem | null> {
+async function checkReferences(db: Db, ctx: Ctx, refs: Ref[], ruleCount: number): Promise<DefinitionProblem | null> {
   if (refs.length === 0) return null;
 
   const loaded = new Map<RefKind, Map<string, Row>>();
@@ -1230,9 +1380,13 @@ async function checkReferences(db: Db, ctx: Ctx, refs: Ref[]): Promise<Definitio
 
   const members = await loadMembers(db, ctx.workspaceId, uniqueIds(refs, "member"));
   const statuses = new StatusCache(db);
+  const closedTo = await closedToFor(db, ctx, refs, ruleCount);
 
   for (const ref of [...refs, ...derived]) {
-    const message = await refMessage(ref, loaded, members, statuses);
+    const row = loaded.get(ref.kind)?.get(ref.id);
+    const closed = row === undefined ? null : closedTo(ref, row);
+    if (closed === "saver") return { ...ref.at, problem: ref.notFound };
+    const message = await refMessage(ref, loaded, members, statuses) ?? (closed === "owner" ? ownerCannotOpen(ref.kind) : null);
     if (message !== null) {
       return { ...ref.at, problem: message };
     }

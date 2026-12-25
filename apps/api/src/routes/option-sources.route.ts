@@ -114,7 +114,7 @@ export default async function optionSourcesRoutes(fastify: FastifyInstance) {
         return reply.status(403).send(error("FORBIDDEN", "You do not have permission to do this"));
       }
       const result = await osService.resolveOptions(
-        fastify.prisma, request.params.sourceId, source.workspaceId,
+        fastify.prisma, request.params.sourceId, source.workspaceId, request.user.id,
         Object.keys(filters).length > 0 ? filters : undefined,
       );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));

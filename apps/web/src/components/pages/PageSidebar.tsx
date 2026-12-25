@@ -8,6 +8,7 @@ import {
   Copy, Trash2, FolderInput, Pencil, X, Loader2, Archive,
 } from "lucide-react";
 import { usePages, useCreatePage, useDeletePage, useMovePage } from "../../hooks/usePages";
+import { useIsGuest } from "../../hooks/useWorkspace";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import type { PageDTO } from "@axon/shared-types";
 
@@ -36,6 +37,7 @@ function PageTreeNode({
   const hasChildren = (page.childPages?.length ?? 0) > 0;
 
   const createPage = useCreatePage(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
   const deletePage = useDeletePage(workspaceId);
 
   const handleCreate = useCallback(
@@ -97,14 +99,16 @@ function PageTreeNode({
         </Link>
 
         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 flex-shrink-0">
-          <button
-            type="button"
-            onClick={handleCreate}
-            className="p-0.5 rounded hover:bg-surface-2 text-text-muted hover:text-text"
-            title="New sub-page"
-          >
-            <Plus size={12} />
-          </button>
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={handleCreate}
+              className="p-0.5 rounded hover:bg-surface-2 text-text-muted hover:text-text"
+              title="New sub-page"
+            >
+              <Plus size={12} />
+            </button>
+          )}
           <div className="relative">
             <button
               type="button"
@@ -118,9 +122,11 @@ function PageTreeNode({
                 <button type="button" className="flex items-center gap-2 w-full px-3 py-1 text-xs text-text hover:bg-surface-2" onClick={() => setShowMenu(false)}>
                   <Pencil size={12} /> Rename
                 </button>
-                <button type="button" className="flex items-center gap-2 w-full px-3 py-1 text-xs text-text hover:bg-surface-2" onClick={() => setShowMenu(false)}>
-                  <Copy size={12} /> Duplicate
-                </button>
+                {!isGuest && (
+                  <button type="button" className="flex items-center gap-2 w-full px-3 py-1 text-xs text-text hover:bg-surface-2" onClick={() => setShowMenu(false)}>
+                    <Copy size={12} /> Duplicate
+                  </button>
+                )}
                 <button
                   type="button"
                   className="flex items-center gap-2 w-full px-3 py-1 text-xs text-text hover:bg-surface-2"
@@ -318,6 +324,7 @@ export function PageSidebar({ workspaceId, workspaceSlug }: Props) {
   const companySlug = useCompanySlug();
   const { data: pages = [], isLoading } = usePages(workspaceId, { parentPageId: null, includeChildren: true });
   const createPage = useCreatePage(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   const router = useRouter();
@@ -358,14 +365,16 @@ export function PageSidebar({ workspaceId, workspaceSlug }: Props) {
           <FileText size={14} />
           Pages
         </button>
-        <button
-          type="button"
-          onClick={handleCreate}
-          className="p-0.5 rounded hover:bg-surface-2 text-text-muted hover:text-text"
-          title="New page"
-        >
-          <Plus size={14} />
-        </button>
+        {!isGuest && (
+          <button
+            type="button"
+            onClick={handleCreate}
+            className="p-0.5 rounded hover:bg-surface-2 text-text-muted hover:text-text"
+            title="New page"
+          >
+            <Plus size={14} />
+          </button>
+        )}
       </div>
 
       <div className="px-3 py-2 border-b border-border">

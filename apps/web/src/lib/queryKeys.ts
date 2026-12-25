@@ -52,5 +52,12 @@ export const qk = {
   billingPlans: () => ["billingPlans"] as const,
   exportJob: (jobId: string) => ["exportJob", jobId] as const,
   emailPreferences: () => ["emailPreferences"] as const,
+  /** The prefix of everything about the saved figures of a report (spec 084). */
+  reportHistory: (reportId: string) => ["reportHistory", reportId] as const,
+  reportSchedule: (reportId: string) => ["reportHistory", reportId, "schedule"] as const,
+  reportDays: (reportId: string) => ["reportHistory", reportId, "days"] as const,
+  reportDay: (reportId: string, day: string) => ["reportHistory", reportId, "day", day] as const,
+  reportTileHistory: (reportId: string, widgetId: string, from: string | null) =>
+    ["reportHistory", reportId, "tile", widgetId, from] as const,
   optionalServices: () => ["optionalServices"] as const,
 };

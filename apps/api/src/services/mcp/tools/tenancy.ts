@@ -17,33 +17,68 @@
  * Call the helper FIRST in a handler, before any service call, and pass the
  * caller-supplied id to the service only after the guard accepted it.
  */
+import { checkPageAccess } from "../../page/page-permission.service.js";
+import { tableOpens } from "../../base/table-access.js";
+import { openProject, openTask, type Purpose } from "../../project-access/index.js";
 import type { ToolContext } from "./types.js";
 
-/** Projects of the connection's workspace. */
+// ─── Projects, tasks and pages (spec 086) ────────────────────────────────────
+// Being in the connection's workspace is not enough for them: the person who connected the assistant must be able to
+// open them ("View Projects"). A closed one is "not found", like a missing id. A tool that writes is refused to guests.
+
+/** What the running tool does. Not set (outside the server): the stricter one. */
+function purposeOf(ctx: ToolContext): Purpose {
+  return ctx.purpose ?? "change";
+}
+
+async function projectOpens(ctx: ToolContext, projectId: string | null | undefined, missing: string, purpose = purposeOf(ctx)): Promise<void> {
+  if (!projectId) throw new Error(missing);
+  const opened = await openProject(ctx.prisma, projectId, ctx.connection.userId, purpose);
+  if ("project" in opened) {
+    if (opened.project.workspaceId === ctx.connection.workspaceId) return;
+  } else if (opened.error === "FORBIDDEN") throw new Error(`Forbidden: ${opened.message}`);
+  throw new Error(missing);
+}
+
+async function taskOpens(ctx: ToolContext, taskId: string | null | undefined, missing: string, purpose = purposeOf(ctx)): Promise<void> {
+  if (!taskId) throw new Error(missing);
+  const opened = await openTask(ctx.prisma, taskId, ctx.connection.userId, purpose);
+  if ("task" in opened) {
+    if (opened.task.workspaceId === ctx.connection.workspaceId) return;
+  } else if (opened.error === "FORBIDDEN") throw new Error(`Forbidden: ${opened.message}`);
+  throw new Error(missing);
+}
+
+/** A page of the connection's workspace that the person may read. `allowDeleted` is for tools that bring one back. */
+export async function assertPageOpens(
+  ctx: ToolContext,
+  pageId: string | null | undefined,
+  missing = "Page not found",
+  options: { allowDeleted?: boolean } = {},
+): Promise<void> {
+  const page = pageId
+    ? await ctx.prisma.page.findFirst({
+        where: { id: pageId, workspaceId: ctx.connection.workspaceId, ...(options.allowDeleted ? {} : { deletedAt: null }) },
+        select: { id: true },
+      })
+    : null;
+  if (!page || !(await checkPageAccess(ctx.prisma, page.id, ctx.connection.userId, "view", options))) throw new Error(missing);
+}
+
+/** Projects that are open to the person. */
 export async function assertProjectInWorkspace(ctx: ToolContext, projectId: string): Promise<void> {
-  const row = await ctx.prisma.project.findFirst({
-    where: { id: projectId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Project not found");
+  await projectOpens(ctx, projectId, "Project not found");
 }
 
-/** Sections of the connection's workspace (section → project → workspace). */
+/** Sections of an open project. */
 export async function assertSectionInWorkspace(ctx: ToolContext, sectionId: string): Promise<void> {
-  const row = await ctx.prisma.section.findFirst({
-    where: { id: sectionId, deletedAt: null, project: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Section not found");
+  const row = await ctx.prisma.section.findFirst({ where: { id: sectionId, deletedAt: null }, select: { projectId: true } });
+  await projectOpens(ctx, row?.projectId, "Section not found");
 }
 
-/** Tasks of the connection's workspace. */
+/** Tasks of an open project, or open by an assignment. */
 export async function assertTaskInWorkspace(ctx: ToolContext, taskId: string): Promise<void> {
-  const row = await ctx.prisma.task.findFirst({
-    where: { id: taskId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Task not found");
+  await taskOpens(ctx, taskId, "Task not found");
 }
 
 /** Reports of the connection's workspace. */
@@ -98,7 +133,7 @@ export async function assertCalendarEntityInWorkspace(
   const ws = ctx.connection.workspaceId;
   let found = false;
   if (entityType === "PROJECT") {
-    found = (await ctx.prisma.project.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
+    return projectOpens(ctx, entityId, "Entity not found");
   } else if (entityType === "PROCESS_INSTANCE") {
     found = (await ctx.prisma.formProcessInstance.count({ where: { id: entityId, workspaceId: ws } })) > 0;
   } else if (entityType === "GTD_ITEM") {
@@ -134,9 +169,9 @@ export async function assertWikiInWorkspace(ctx: ToolContext, wikiId: string): P
 export async function assertWikiPageInWorkspace(ctx: ToolContext, wikiPageId: string): Promise<void> {
   const row = await ctx.prisma.wikiPage.findFirst({
     where: { id: wikiPageId, wiki: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
+    select: { pageId: true },
   });
-  if (!row) throw new Error("Wiki page not found");
+  await assertPageOpens(ctx, row?.pageId, "Wiki page not found");
 }
 
 /** Forms of the connection's workspace. */
@@ -204,24 +239,21 @@ export async function assertProcessDraftInWorkspace(ctx: ToolContext, draftId: s
 
 /** Checklist items of the connection's workspace (item → task → workspace). */
 export async function assertChecklistItemInWorkspace(ctx: ToolContext, itemId: string): Promise<void> {
-  const row = await ctx.prisma.checklistItem.findFirst({
-    where: { id: itemId, deletedAt: null, task: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Checklist item not found");
+  const row = await ctx.prisma.checklistItem.findFirst({ where: { id: itemId, deletedAt: null }, select: { taskId: true } });
+  await taskOpens(ctx, row?.taskId, "Checklist item not found");
 }
 
 /**
- * Base records of the connection's workspace (record → table → workspace).
+ * Base records of the connection's workspace (record → table → workspace), in a table that is open to the person.
  * Used wherever a tool hands a record id to a service that looks it up by id
  * alone.
  */
 export async function assertBaseRecordInWorkspace(ctx: ToolContext, recordId: string): Promise<void> {
   const row = await ctx.prisma.baseRecord.findFirst({
     where: { id: recordId, deletedAt: null, table: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
+    select: { tableId: true },
   });
-  if (!row) throw new Error("Record not found");
+  if (!row || !(await tableOpens(ctx.prisma, ctx.connection.userId, row.tableId))) throw new Error("Record not found");
 }
 
 /**
@@ -277,9 +309,9 @@ export async function assertFormSourceEntityInWorkspace(
   const ws = ctx.connection.workspaceId;
   let found = false;
   if (sourceType === "page") {
-    found = (await ctx.prisma.page.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
+    return assertPageOpens(ctx, entityId, "Source entity not found");
   } else if (sourceType === "project") {
-    found = (await ctx.prisma.project.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
+    return projectOpens(ctx, entityId, "Source entity not found", "read");
   } else if (sourceType === "routine") {
     found = (await ctx.prisma.routine.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
   } else if (sourceType === "process") {
@@ -304,15 +336,14 @@ export async function assertBucketEntityInWorkspace(
 ): Promise<void> {
   const ws = ctx.connection.workspaceId;
   let found = false;
+  // One's own bucket: reading the thing is enough, also for a guest.
   if (entityType === "TASK") {
-    found = (await ctx.prisma.task.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
+    return taskOpens(ctx, entityId, "Entity not found", "read");
   } else if (entityType === "PROJECT") {
-    found = (await ctx.prisma.project.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
+    return projectOpens(ctx, entityId, "Entity not found", "read");
   } else if (entityType === "SECTION") {
-    found =
-      (await ctx.prisma.section.count({
-        where: { id: entityId, deletedAt: null, project: { workspaceId: ws } },
-      })) > 0;
+    const row = await ctx.prisma.section.findFirst({ where: { id: entityId, deletedAt: null }, select: { projectId: true } });
+    return projectOpens(ctx, row?.projectId, "Entity not found", "read");
   } else if (entityType === "ROUTINE") {
     found = (await ctx.prisma.routine.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
   }
@@ -349,11 +380,8 @@ export async function assertRoutineTaskInWorkspace(
 
 /** Process Templates (feature 031) of the connection's workspace. */
 export async function assertProcessInWorkspace(ctx: ToolContext, processTemplateId: string): Promise<void> {
-  const row = await ctx.prisma.processTemplate.findFirst({
-    where: { id: processTemplateId, workspaceId: ctx.connection.workspaceId },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Process template not found");
+  const row = await ctx.prisma.processTemplate.findUnique({ where: { id: processTemplateId }, select: { projectId: true } });
+  await projectOpens(ctx, row?.projectId, "Process template not found");
 }
 
 /** Process-checklist templates of the connection's workspace. */
@@ -385,44 +413,34 @@ export async function assertProcessChecklistRunItemInWorkspace(ctx: ToolContext,
 
 /** Project custom fields (columns) of the connection's workspace. */
 export async function assertProjectFieldInWorkspace(ctx: ToolContext, fieldId: string): Promise<void> {
-  const row = await ctx.prisma.customField.findFirst({
-    where: { id: fieldId, project: { workspaceId: ctx.connection.workspaceId, deletedAt: null } },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Field not found");
+  const row = await ctx.prisma.customField.findUnique({ where: { id: fieldId }, select: { projectId: true } });
+  await projectOpens(ctx, row?.projectId, "Field not found");
 }
 
 /** Task comments of the connection's workspace (comment → task → workspace). */
 export async function assertTaskCommentInWorkspace(ctx: ToolContext, commentId: string): Promise<void> {
-  const row = await ctx.prisma.comment.findFirst({
-    where: { id: commentId, task: { workspaceId: ctx.connection.workspaceId } },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Comment not found");
+  const row = await ctx.prisma.comment.findUnique({ where: { id: commentId }, select: { taskId: true } });
+  await taskOpens(ctx, row?.taskId, "Comment not found");
 }
 
 /** Attachments of the connection's workspace (direct task anchor, or via comment). */
 export async function assertAttachmentInWorkspace(ctx: ToolContext, attachmentId: string): Promise<void> {
-  const row = await ctx.prisma.attachment.findFirst({
-    where: {
-      id: attachmentId,
-      OR: [
-        { task: { workspaceId: ctx.connection.workspaceId } },
-        { comment: { task: { workspaceId: ctx.connection.workspaceId } } },
-      ],
-    },
-    select: { id: true },
+  const row = await ctx.prisma.attachment.findUnique({
+    where: { id: attachmentId },
+    select: { taskId: true, comment: { select: { taskId: true } } },
   });
-  if (!row) throw new Error("Attachment not found");
+  await taskOpens(ctx, row?.taskId ?? row?.comment?.taskId, "Attachment not found");
 }
 
 /** Whiteboards of the connection's workspace. */
 export async function assertWhiteboardInWorkspace(ctx: ToolContext, whiteboardId: string): Promise<void> {
   const row = await ctx.prisma.whiteboard.findFirst({
     where: { id: whiteboardId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-    select: { id: true },
+    select: { homePageId: true },
   });
   if (!row) throw new Error("Whiteboard not found");
+  // A board on a page follows its page.
+  if (row.homePageId) await assertPageOpens(ctx, row.homePageId, "Whiteboard not found");
 }
 
 /** Library folders (whiteboard or diagram hierarchy) of the connection's workspace. */
@@ -441,11 +459,7 @@ export async function assertWhiteboardFolderInWorkspace(
 
 /** Pages of the connection's workspace (shared helper for the diagrams module). */
 export async function assertPageInWorkspace(ctx: ToolContext, pageId: string): Promise<void> {
-  const row = await ctx.prisma.page.findFirst({
-    where: { id: pageId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!row) throw new Error("Page not found");
+  await assertPageOpens(ctx, pageId);
 }
 
 /** Tags of the connection's workspace. */
@@ -472,17 +486,11 @@ export async function assertCrossEntityTargetInWorkspace(
   entityType: string,
   entityId: string,
 ): Promise<void> {
-  const ws = ctx.connection.workspaceId;
-  let found = false;
-  if (entityType === "project") {
-    found = (await ctx.prisma.project.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
-  } else if (entityType === "task") {
-    found = (await ctx.prisma.task.count({ where: { id: entityId, workspaceId: ws, deletedAt: null } })) > 0;
-  } else if (entityType === "section") {
-    found =
-      (await ctx.prisma.section.count({
-        where: { id: entityId, deletedAt: null, project: { workspaceId: ws } },
-      })) > 0;
+  if (entityType === "project") return projectOpens(ctx, entityId, "Entity not found", "read");
+  if (entityType === "task") return taskOpens(ctx, entityId, "Entity not found", "read");
+  if (entityType === "section") {
+    const row = await ctx.prisma.section.findFirst({ where: { id: entityId, deletedAt: null }, select: { projectId: true } });
+    return projectOpens(ctx, row?.projectId, "Entity not found", "read");
   }
-  if (!found) throw new Error("Entity not found");
+  throw new Error("Entity not found");
 }

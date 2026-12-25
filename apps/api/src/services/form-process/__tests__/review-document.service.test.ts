@@ -257,7 +257,7 @@ describe("getReviewDocumentByInstance", () => {
   // returning ServiceError would bubble up as 500.
   it("returns null (not error) when no document exists", async () => {
     const { instance } = await seedMinimal();
-    const result = await getReviewDocumentByInstance(prisma, instance.id);
+    const result = await getReviewDocumentByInstance(prisma, instance.id, "test-user");
     expect(isServiceError(result)).toBe(false);
     if (isServiceError(result)) return;
     expect(result.data).toBeNull();
@@ -270,7 +270,7 @@ describe("getReviewDocumentByInstance", () => {
     const { instance } = await seedMinimal();
     await createReviewDocument(prisma, instance.id);
     await freezeReviewDocument(prisma, instance.id);
-    const result = await getReviewDocumentByInstance(prisma, instance.id);
+    const result = await getReviewDocumentByInstance(prisma, instance.id, "test-user");
     expect(isServiceError(result)).toBe(false);
     if (isServiceError(result)) return;
     expect(result.data?.status).toBe("frozen");

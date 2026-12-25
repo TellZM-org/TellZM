@@ -17,11 +17,9 @@
  * failure report (T101) makes the miss visible in logs and the error
  * reporter, on top of the monitor's missed-beat alert.
  */
-import { heartbeatQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { safeRequest } from "../lib/safe-fetch.js";
 
-export const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MAX_BYTES = 16 * 1024;
 
@@ -80,24 +78,6 @@ const worker = createWorker(
   },
 );
 
-// Schedule the repeatable beat. BullMQ dedupes via jobId, so restarting the
-// process re-registers the same schedule instead of duplicating it.
-void (async () => {
-  try {
-    await heartbeatQueue.add(
-      "heartbeat-tick",
-      { kind: "ping" },
-      {
-        jobId: "heartbeat-tick",
-        repeat: { every: HEARTBEAT_INTERVAL_MS },
-        removeOnComplete: 100,
-        removeOnFail: 100,
-      },
-    );
-  } catch (e) {
-    // eslint-disable-next-line no-console
-    console.error("[heartbeat] failed to schedule repeatable job:", e);
-  }
-})();
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

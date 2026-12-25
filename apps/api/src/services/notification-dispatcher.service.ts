@@ -22,6 +22,7 @@ import {
   type ChannelKey,
 } from "@axon/shared-types";
 import { queueEmailJob } from "./mail/queue.js";
+import { storedAbout, whoMayBeTold, type NotificationAbout } from "./notification-about.js";
 import { isMailAvailable } from "./mail/transport.js";
 import { getRealtimeSocketService } from "../lib/realtime-slot.js";
 import { shouldSendEmail } from "./email/suppression.service.js";
@@ -198,6 +199,8 @@ export type DispatchArgs = {
   userId: string;
   /** Workspace context for rule lookup. Pass `null` for system-level events. */
   workspaceId: string | null;
+  /** What it is about: a person who cannot open that is told nothing, on no channel (spec 086). */
+  about: NotificationAbout;
   title: string;
   body?: string;
   /** Free-form payload — written to Notification.data, included in webhook
@@ -230,6 +233,11 @@ export async function dispatchNotification(
   const typeDef = NOTIFICATION_TYPE_BY_KEY[args.typeKey];
   if (!typeDef) {
     result.channelsSkipped.push({ channel: "in_app", reason: `Unknown notification type '${args.typeKey}'` });
+    return result;
+  }
+
+  if (!(await whoMayBeTold(prisma, [args.userId], args.about)).has(args.userId)) {
+    result.channelsSkipped.push({ channel: "in_app", reason: "The person cannot open what this is about" });
     return result;
   }
 
@@ -393,7 +401,7 @@ const CHANNEL_SENDERS: Partial<Record<ChannelKey, ChannelSender>> = {
         type: args.typeKey,
         title: resolved.title,
         body: resolved.body ?? null,
-        data: (args.data ?? {}) as Prisma.InputJsonValue,
+        ...(await storedAbout(prisma, args.about, (args.data ?? {}) as Prisma.InputJsonObject)),
       },
     });
     // Spec 080 (T040): the recipient's open tabs learn of the row now, not on their next poll.
@@ -435,8 +443,8 @@ const CHANNEL_SENDERS: Partial<Record<ChannelKey, ChannelSender>> = {
       "send-email",
       // `userId` rides along so the worker's send-time suppression gate can
       // re-check opt-out for jobs that were queued before the user opted out
-      // (spec 078 phase 9).
-      { userId: args.userId, to, ...template },
+      // (spec 078 phase 9). `about` for the same reason: access can be gone by then (spec 086).
+      { userId: args.userId, to, about: args.about, ...template },
       {
         removeOnComplete: 100,
         removeOnFail: 100,

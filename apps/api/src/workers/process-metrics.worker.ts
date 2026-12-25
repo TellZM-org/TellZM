@@ -1,5 +1,4 @@
 import { prisma } from "@axon/db";
-import { processMetricsQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 
 /**
@@ -11,9 +10,6 @@ import { createWorker } from "../lib/worker-factory.js";
  * never lags by a day. See `specs/031-process-management/research.md`
  * §"Decision 4: Metric aggregation strategy".
  */
-
-
-const REPEAT_EVERY_MS = 24 * 60 * 60 * 1000; // 24h
 
 function startOfUTCDay(d: Date): Date {
   const x = new Date(d);
@@ -120,22 +116,6 @@ const worker = createWorker(
 
 // Failure reporting (job name, id, attempt) lives in the worker factory (T101).
 
-void (async () => {
-  try {
-    await processMetricsQueue.add(
-      "process-metrics-daily",
-      { kind: "daily-rollup" },
-      {
-        jobId: "process-metrics-daily",
-        repeat: { every: REPEAT_EVERY_MS },
-        removeOnComplete: 100,
-        removeOnFail: 100,
-      },
-    );
-  } catch (e) {
-    // eslint-disable-next-line no-console
-    console.error("[process-metrics] failed to schedule repeatable job:", e);
-  }
-})();
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

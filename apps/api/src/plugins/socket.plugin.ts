@@ -7,6 +7,8 @@ import { SocketService } from "../lib/socket-service.js";
 import { setRealtimeIo } from "../lib/realtime-io-slot.js";
 import { assertCallerIsDraftMember } from "../routes/process-instance-drafts.route.js";
 import { registerPageRoom, startPageRooms, type PageRoomOptions } from "./socket-page-room.js";
+import { startProjectRooms } from "./socket-project-rooms.js";
+import { setBoardAccessHook } from "../services/page/live/access-notify.js";
 import { extractAuthClaims, type AuthClaims } from "./auth.plugin.js";
 import { getPort } from "../edition/registry.js";
 import { demoSocketsEnabled, resolveToken } from "../edition/demo.js";
@@ -112,6 +114,8 @@ export type SocketPluginOptions = {
   pageRoom?: PageRoomOptions;
   /** How often live local sessions are re-checked (default 60 s). */
   localSessionSweepMs?: number;
+  /** How often the rooms of projects are compared with everybody's access (default 60 s). */
+  projectRoomSweepMs?: number;
   /** Tests only: each demo socket once its handlers are registered (spec 079 T070). */
   onDemoSocket?: (socket: Socket) => void;
   /** How long a socket's whiteboard access is trusted before it is checked again (default 30 s). */
@@ -178,6 +182,14 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
   setRealtimeIo(io);
   const socketService = new SocketService(io, fastify.log);
   const pageRooms = startPageRooms(fastify, io, socketService, opts.pageRoom);
+  const projectRooms = startProjectRooms(fastify, io, opts.projectRoomSweepMs);
+  setBoardAccessHook((changedUserId) => {
+    for (const socket of io.sockets.sockets.values()) {
+      if (changedUserId !== null && socket.data["userId"] !== changedUserId) continue;
+      const recheck: unknown = socket.data["recheckBoards"];
+      if (typeof recheck === "function") recheck();
+    }
+  });
   const localSessionSweepMs = opts.localSessionSweepMs ?? LOCAL_SESSION_SWEEP_MS;
   let sessionSweeper: NodeJS.Timeout | undefined;
   if (getPort("auth").localAccounts) {
@@ -381,6 +393,15 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     next();
   });
 
+  io.use(async (socket, next) => {
+    try {
+      await projectRooms.prepare(socket);
+    } catch {
+      return next(new Error("UNAVAILABLE"));
+    }
+    next();
+  });
+
   /**
    * Spec 079 T070 — a demo socket's whole surface. The page room, asked as a
    * demo caller (exempt from the company policy as on REST, its session
@@ -399,6 +420,7 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     void Promise.resolve(socket.join(`workspace:${workspaceId}`)).catch((err: unknown) =>
       fastify.log.warn({ err, socketId: socket.id }, "workspace room join failed"),
     );
+    projectRooms.join(socket);
     registerPageRoom(fastify, io, socket, { userId, workspaceId, caller: { kind: "demo", token }, name: String(socket.data["userName"] ?? "") });
     for (const [event, answer] of Object.entries(DEMO_REFUSED_ACKS)) {
       socket.on(event, (data: unknown, ack?: unknown) => {
@@ -428,6 +450,7 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     const rooms = [room, `user:${userId}`];
     if (getPort("auth").localAccounts && sessionId) rooms.push(sessionRoom(sessionId));
     const joined = Promise.resolve(socket.join(rooms));
+    projectRooms.join(socket);
     // Asked once more from inside the rooms: somebody removed, or signed out, between the first answer and the
     // join was not in a room yet when their connections were ended, and would stay.
     joined
@@ -444,12 +467,8 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     socket.to(room).emit("presence:update", { userId, view: "unknown" });
 
     // Handle presence ping
-    socket.on("presence:ping", (data: { view: string; taskId?: string | null }) => {
-      socket.to(room).emit("presence:update", {
-        userId,
-        view: data.view,
-        taskId: data.taskId ?? null,
-      });
+    socket.on("presence:ping", (data: { view: string }) => {
+      socket.to(room).emit("presence:update", { userId, view: data.view });
     });
 
     // Spec 079 — page rooms: the live, co-edited document of a page. Access is
@@ -609,12 +628,24 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
 
     // Not through `inOrder` (see above). One pass at a time.
     let rechecking = false;
+    let recheckAgain = false;
+    /** After a change of access: nothing known before it counts, also not in a pass that is under way. */
+    const recheckBoards = (): void => {
+      for (const id of joinedBoards) boardAccess.forget(id);
+      recheckAgain = rechecking;
+      if (!rechecking) runRecheck();
+    };
+    socket.data["recheckBoards"] = recheckBoards;
     const accessRecheck = setInterval(() => {
       if (!socket.connected) {
         clearInterval(accessRecheck);
         return;
       }
-      if (joinedBoards.size === 0 || rechecking) return;
+      if (!rechecking) runRecheck();
+    }, whiteboardAccessTtlMs);
+    accessRecheck.unref?.();
+    function runRecheck(): void {
+      if (joinedBoards.size === 0) return;
       rechecking = true;
       (async () => {
         for (const id of [...joinedBoards]) await joinedBoardAccess(id, { fresh: true });
@@ -624,9 +655,12 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
         })
         .finally(() => {
           rechecking = false;
+          if (recheckAgain) {
+            recheckAgain = false;
+            runRecheck();
+          }
         });
-    }, whiteboardAccessTtlMs);
-    accessRecheck.unref?.();
+    }
 
     socket.on("whiteboard:join", (data: { whiteboardId: string }, ack?: (ok: boolean) => void) => {
       inOrder(async () => {
@@ -929,6 +963,8 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     clearInterval(lockSweeper);
     if (sessionSweeper) clearInterval(sessionSweeper);
     pageRooms.stop();
+    projectRooms.stop();
+    setBoardAccessHook(null);
     servers.delete(io);
     setRealtimeIo(null);
     io.close();

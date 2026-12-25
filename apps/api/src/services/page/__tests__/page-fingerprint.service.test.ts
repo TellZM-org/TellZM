@@ -1,53 +1,36 @@
-import { describe, it, expect } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import { beforeEach, describe, it, expect } from "vitest";
+import { prisma } from "../../../__tests__/setup.js";
+import { accessWorld, type AccessWorld } from "../../project-access/__tests__/world.js";
 import {
   computeFingerprint,
   getPageFingerprints,
   MAX_FINGERPRINT_PAGES,
 } from "../page-fingerprint.service.js";
 
-type Page = { id: string; workspaceId: string; title: string; updatedAt: Date; contentVersion: number; deletedAt: Date | null };
+type Page = { id: string; updatedAt: Date; contentVersion: number; deletedAt: Date | null; workspaceId?: string; projectId?: string };
 type Block = { pageId: string; updatedAt: Date };
-
-function fakePrisma(pages: Page[], blocks: Block[], members = [{ workspaceId: "ws1", userId: "u1" }]) {
-  return {
-    workspaceMember: {
-      findUnique: async ({ where }: { where: { workspaceId_userId: { workspaceId: string; userId: string } } }) =>
-        members.find(
-          (m) => m.workspaceId === where.workspaceId_userId.workspaceId && m.userId === where.workspaceId_userId.userId,
-        ) ?? null,
-    },
-    page: {
-      findMany: async ({ where }: { where: { id: { in: string[] }; workspaceId: string } }) =>
-        pages
-          .filter((p) => where.id.in.includes(p.id) && p.workspaceId === where.workspaceId && p.deletedAt === null)
-          .map(({ id, title, updatedAt, contentVersion }) => ({ id, title, updatedAt, contentVersion })),
-    },
-    pageBlock: {
-      groupBy: async ({ where }: { where: { pageId: { in: string[] } } }) => {
-        const out = new Map<string, { pageId: string; _count: { _all: number }; _max: { updatedAt: Date | null } }>();
-        for (const b of blocks.filter((x) => where.pageId.in.includes(x.pageId))) {
-          const s = out.get(b.pageId) ?? { pageId: b.pageId, _count: { _all: 0 }, _max: { updatedAt: null } };
-          s._count._all += 1;
-          if (!s._max.updatedAt || b.updatedAt > s._max.updatedAt) s._max.updatedAt = b.updatedAt;
-          out.set(b.pageId, s);
-        }
-        return [...out.values()];
-      },
-    },
-  } as unknown as PrismaClient;
-}
 
 const T0 = new Date("2026-10-01T00:00:00Z");
 const T1 = new Date("2026-10-02T00:00:00Z");
 const T2 = new Date("2026-10-03T00:00:00Z");
 
+let w: AccessWorld;
+beforeEach(async () => {
+  w = await accessWorld();
+});
+
 function page(id: string, extra: Partial<Page> = {}): Page {
-  return { id, workspaceId: "ws1", title: `Title ${id}`, updatedAt: T0, contentVersion: 0, deletedAt: null, ...extra };
+  return { id, updatedAt: T0, contentVersion: 0, deletedAt: null, ...extra };
 }
 
-async function fp(pages: Page[], blocks: Block[], ids = ["p1"]) {
-  const r = await getPageFingerprints(fakePrisma(pages, blocks), "ws1", "u1", ids);
+/** The answer for a workspace that holds exactly these pages. */
+async function fp(pages: Page[], blocks: Block[], ids = ["p1"], userId = w.owner) {
+  await prisma.page.deleteMany({ where: { id: { in: pages.map((p) => p.id) } } });
+  for (const row of pages) await prisma.page.create({ data: { workspaceId: w.workspaceId, ownerId: w.owner, title: `Title ${row.id}`, ...row } });
+  for (const [position, row] of blocks.entries()) {
+    await prisma.pageBlock.create({ data: { ...row, type: "paragraph", content: {}, position, createdById: w.owner } });
+  }
+  const r = await getPageFingerprints(prisma, w.workspaceId, userId, ids);
   if ("error" in r) throw new Error(r.message);
   return r.data.items;
 }
@@ -91,28 +74,32 @@ describe("getPageFingerprints", () => {
     expect((a as { fingerprint: string }).fingerprint).toBe(computeFingerprint(T0, 0));
   });
 
-  it("marks deleted, unknown and other-workspace pages missing without saying which", async () => {
+  it("marks deleted, unknown, closed and other-workspace pages missing without saying which", async () => {
+    const elsewhere = await accessWorld();
+    const lena = await w.person("Lena", { view: "own" });
     const items = await fp(
-      [page("gone", { deletedAt: T1 }), page("other", { workspaceId: "ws2" })],
+      [
+        page("gone", { deletedAt: T1 }),
+        page("other", { workspaceId: elsewhere.workspaceId }),
+        page("closed", { projectId: await w.project() }),
+        page("mine", { projectId: await w.project([lena]) }),
+      ],
       [],
-      ["gone", "other", "nope"],
+      ["gone", "other", "nope", "closed", "mine"],
+      lena,
     );
-    expect(items).toEqual([
-      { pageId: "gone", missing: true },
-      { pageId: "other", missing: true },
-      { pageId: "nope", missing: true },
-    ]);
+    expect(items.slice(0, 4)).toEqual(["gone", "other", "nope", "closed"].map((pageId) => ({ pageId, missing: true })));
+    expect(items[4]).toMatchObject({ title: "Title mine" });
   });
 
   it("refuses a caller who is not a member of the workspace", async () => {
-    const r = await getPageFingerprints(fakePrisma([page("p1")], []), "ws1", "stranger", ["p1"]);
+    const r = await getPageFingerprints(prisma, w.workspaceId, await w.user("Stranger"), ["p1"]);
     expect(r).toMatchObject({ error: "FORBIDDEN" });
   });
 
   it("refuses an empty list and more than the limit", async () => {
-    const prisma = fakePrisma([], []);
-    expect(await getPageFingerprints(prisma, "ws1", "u1", [])).toMatchObject({ error: "VALIDATION_ERROR" });
+    expect(await getPageFingerprints(prisma, w.workspaceId, w.owner, [])).toMatchObject({ error: "VALIDATION_ERROR" });
     const tooMany = Array.from({ length: MAX_FINGERPRINT_PAGES + 1 }, (_, i) => `p${i}`);
-    expect(await getPageFingerprints(prisma, "ws1", "u1", tooMany)).toMatchObject({ error: "VALIDATION_ERROR" });
+    expect(await getPageFingerprints(prisma, w.workspaceId, w.owner, tooMany)).toMatchObject({ error: "VALIDATION_ERROR" });
   });
 });

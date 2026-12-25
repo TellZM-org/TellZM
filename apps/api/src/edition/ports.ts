@@ -12,6 +12,7 @@ import type {
 } from "@prisma/client";
 import type { DetailedError, ServiceResult } from "../lib/service-result.js";
 import type { ManifestEntry } from "../lib/access-manifest.js";
+import type { ScheduleDefinition } from "../lib/schedules.js";
 import type { EffectivePolicy, PolicyMode } from "../services/policy/policy-resolve.service.js";
 import type { AuthClaims } from "../plugins/auth.plugin.js";
 
@@ -34,6 +35,8 @@ export type EditionModule = {
   startWorkers?: () => Promise<void>;
   manifest?: Record<string, ManifestEntry>;
   publicPaths?: PublicPath[];
+  /** Repeating jobs of this module; registered with the core list before any worker starts. */
+  schedules?: readonly ScheduleDefinition[];
 };
 
 /** Prisma client or interactive transaction — safe for read/count plan enforcement paths. */
@@ -134,12 +137,15 @@ export type SeatCounts = {
   billable: number;
   members: number;
   guests: number;
+  /** Seats that open invitations hold. */
   pending: number;
 };
 
 export type SeatPreviewInput = {
   addUserIds?: string[];
   addEmails?: string[];
+  /** They come as guests: free up to the plan's allowance. */
+  asGuest?: boolean;
 };
 
 export type SeatChargeConfirmationDetails = {

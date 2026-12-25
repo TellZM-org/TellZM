@@ -19,7 +19,8 @@ export function PersonField({ value, mode, onChange, members }: PersonFieldProps
 
   if (mode === 'display') {
     if (!selected) {
-      return <span className="text-sm text-text-muted">—</span>;
+      // A guest's list of people does not hold everybody (spec 086).
+      return <span className="text-sm text-text-muted">{value ? 'Somebody' : '—'}</span>;
     }
     return (
       <div className="flex items-center gap-1.5">

@@ -1,13 +1,25 @@
-import type { PrismaClient } from "@prisma/client";
+import type { MemberRole, Prisma, PrismaClient, WorkspaceRole } from "@prisma/client";
 import { scheduleSeatSync } from "../edition/entitlements.js";
-import { normalizeCapabilities, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
-import { getEffectiveCapabilities } from "./permission-resolver.service.js";
+import { BUILT_IN_ROLE_DEFAULTS, SCOPE_ORDER, normalizeCapabilities, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
+import { getEffectiveCapabilities, hasCapability } from "./permission-resolver.service.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
 import { notifyUserAccessChanged } from "./page/live/access-notify.js";
+import { assertSeats } from "./workspace.service.js";
+import {
+  canOpen,
+  changeAccess,
+  getProjectAccess,
+  getProjectScope,
+  projectAccessChanged,
+  projectScopeOf,
+  projectWhere,
+  workspacesReachedByRole,
+  type ClosedByChange,
+} from "./project-access/index.js";
 
 const MAX_ROLES_PER_WORKSPACE = 50;
 
-async function logRoleAudit(
+export async function logRoleAudit(
   prisma: PrismaClient,
   workspaceId: string,
   actorId: string,
@@ -16,10 +28,14 @@ async function logRoleAudit(
     roleId?: string;
     targetType?: string;
     targetId?: string;
-    before?: Record<string, boolean> | null;
-    after?: Record<string, boolean> | null;
+    before?: Prisma.InputJsonObject | null;
+    after?: Prisma.InputJsonObject | null;
+    /** How many people lost projects by it, and how many projects (spec 086 FR-014). */
+    closed?: ClosedByChange;
   },
 ) {
+  const closed = opts.closed !== undefined && opts.closed.people > 0 ? { closed: opts.closed } : {};
+  const after = opts.after == null && opts.closed === undefined ? undefined : { ...opts.after, ...closed };
   await prisma.permissionAuditLog.create({
     data: {
       workspaceId,
@@ -33,9 +49,14 @@ async function logRoleAudit(
       targetType: opts.targetType,
       targetId: opts.targetId,
       before: opts.before ?? undefined,
-      after: opts.after ?? undefined,
+      after,
     },
   });
+}
+
+/** A role always says which projects it shows. Left out means none, as the editor shows it (spec 086). */
+function storedCapabilities(capabilities: CreateRoleInput["capabilities"]): Prisma.InputJsonObject {
+  return { view_projects: "none", ...normalizeCapabilities(capabilities) };
 }
 
 /** A stored role as the editor shows it: "own"/"team" of a whole-workspace view right reads "workspace". */
@@ -141,13 +162,13 @@ export async function createRole(
       name: data.name,
       description: data.description,
       isBuiltIn: false,
-      capabilities: normalizeCapabilities(data.capabilities),
+      capabilities: storedCapabilities(data.capabilities),
     },
   });
 
   await logRoleAudit(prisma, workspaceId, actorId, "role_created", {
     roleId: role.id,
-    after: data.capabilities as Record<string, boolean>,
+    after: storedCapabilities(data.capabilities),
   });
 
   return { data: role };
@@ -159,6 +180,7 @@ export async function updateRole(
   workspaceId: string,
   data: UpdateRoleInput,
   actorId: string,
+  confirmed?: string,
 ) {
   const role = await prisma.workspaceRole.findUnique({ where: { id: roleId } });
   if (!role || role.workspaceId !== workspaceId) {
@@ -170,8 +192,11 @@ export async function updateRole(
     return { error: "FORBIDDEN" as const, message: "Cannot modify the Owner role" };
   }
 
-  // If renaming, check uniqueness
   if (data.name && data.name !== role.name) {
+    // An invitation and the type of a membership find these roles by their name.
+    if (role.isBuiltIn) {
+      return { error: "FORBIDDEN" as const, message: "The name of a built-in role cannot be changed. Create a role of your own instead." };
+    }
     const existing = await prisma.workspaceRole.findUnique({
       where: { workspaceId_name: { workspaceId, name: data.name } },
     });
@@ -180,24 +205,27 @@ export async function updateRole(
     }
   }
 
-  const oldCapabilities = role.capabilities as Record<string, boolean> | null;
-
-  const updated = await prisma.workspaceRole.update({
-    where: { id: roleId },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.description !== undefined && { description: data.description }),
-      ...(data.capabilities !== undefined && { capabilities: normalizeCapabilities(data.capabilities) }),
-    },
-  });
+  const capabilities = data.capabilities === undefined ? undefined : storedCapabilities(data.capabilities);
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed }, (tx) =>
+    tx.workspaceRole.update({
+      where: { id: roleId },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.description !== undefined && { description: data.description }),
+        ...(capabilities !== undefined && { capabilities }),
+      },
+    }),
+  );
+  if ("error" in saved) return saved;
 
   await logRoleAudit(prisma, workspaceId, actorId, "role_updated", {
     roleId,
-    before: oldCapabilities,
-    after: data.capabilities as Record<string, boolean> | undefined ?? null,
+    before: role.capabilities as Prisma.InputJsonObject | null,
+    after: capabilities ?? null,
+    closed: saved.closed,
   });
 
-  return { data: updated };
+  return { data: saved.value };
 }
 
 export async function deleteRole(
@@ -205,6 +233,7 @@ export async function deleteRole(
   roleId: string,
   workspaceId: string,
   actorId: string,
+  confirmed?: string,
 ) {
   const role = await prisma.workspaceRole.findUnique({ where: { id: roleId } });
   if (!role || role.workspaceId !== workspaceId) {
@@ -215,36 +244,30 @@ export async function deleteRole(
     return { error: "FORBIDDEN" as const, message: "Cannot delete a built-in role" };
   }
 
-  // Find the "Member" built-in role to reassign orphaned members/teams
-  const memberRole = await prisma.workspaceRole.findUnique({
-    where: { workspaceId_name: { workspaceId, name: "Member" } },
-  });
+  // Find the "Member" built-in role to reassign orphaned members/teams. A guest stays a guest.
+  const [memberRole, guestRole] = await Promise.all(
+    [BUILT_IN_ROLE_DEFAULTS.MEMBER.name, BUILT_IN_ROLE_DEFAULTS.GUEST.name].map((name) =>
+      prisma.workspaceRole.findUnique({ where: { workspaceId_name: { workspaceId, name } } }),
+    ),
+  );
   if (!memberRole) {
     return { error: "INTERNAL" as const, message: "Built-in Member role not found" };
   }
 
-  const oldCapabilities = role.capabilities as Record<string, boolean> | null;
-
-  await prisma.$transaction(async (tx) => {
-    // Reassign workspace members using this role
-    await tx.workspaceMember.updateMany({
-      where: { roleId: roleId },
-      data: { roleId: memberRole.id },
-    });
-
-    // Reassign teams using this role
-    await tx.team.updateMany({
-      where: { roleId: roleId },
-      data: { roleId: memberRole.id },
-    });
-
-    // Delete the role
+  // People of an agency who hold the role work with it at the clients.
+  const alsoIn = await workspacesReachedByRole(prisma, roleId);
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed, alsoIn }, async (tx) => {
+    if (guestRole) await tx.workspaceMember.updateMany({ where: { roleId, role: "GUEST" }, data: { roleId: guestRole.id } });
+    await tx.workspaceMember.updateMany({ where: { roleId }, data: { roleId: memberRole.id } });
+    await tx.team.updateMany({ where: { roleId }, data: { roleId: memberRole.id } });
     await tx.workspaceRole.delete({ where: { id: roleId } });
   });
+  if ("error" in saved) return saved;
 
   await logRoleAudit(prisma, workspaceId, actorId, "role_deleted", {
     roleId,
-    before: oldCapabilities,
+    before: role.capabilities as Prisma.InputJsonObject | null,
+    closed: saved.closed,
   });
 
   const ws = await prisma.workspace.findUnique({
@@ -258,12 +281,34 @@ export async function deleteRole(
   return { data: { deleted: true } };
 }
 
+/**
+ * The built-in role Guest and the type GUEST go together (spec 086 R12). An owner stays the owner with every role, and an
+ * admin stays one with every role but Guest.
+ */
+function typeWithRole(current: MemberRole, role: WorkspaceRole): MemberRole {
+  if (current === "OWNER") return current;
+  if (role.isBuiltIn && role.name === BUILT_IN_ROLE_DEFAULTS.GUEST.name) return "GUEST";
+  return current === "ADMIN" ? "ADMIN" : "MEMBER";
+}
+
+/**
+ * Whoever sees only some projects cannot give a role that shows more, to themselves or to somebody else. Not for people
+ * who may change roles: they decide what each role shows.
+ */
+async function widerThanOwnRole(prisma: PrismaClient, workspaceId: string, actorId: string, role: WorkspaceRole) {
+  const own = await getProjectScope(prisma, actorId, workspaceId);
+  if (own !== null && SCOPE_ORDER[projectScopeOf(role.capabilities) ?? "none"] <= SCOPE_ORDER[own]) return null;
+  if (await hasCapability(prisma, actorId, workspaceId, "manage_roles")) return null;
+  return { error: "FORBIDDEN" as const, message: "This role shows more projects than your own. Ask an admin to assign it." };
+}
+
 export async function assignRoleToMember(
   prisma: PrismaClient,
   memberId: string,
   roleId: string,
   workspaceId: string,
   actorId: string,
+  confirmed: { confirmAccessLoss?: string; confirmSeatCharge?: boolean } = {},
 ) {
   // Verify the role belongs to this workspace
   const role = await prisma.workspaceRole.findUnique({ where: { id: roleId } });
@@ -276,13 +321,22 @@ export async function assignRoleToMember(
   if (!member || member.workspaceId !== workspaceId) {
     return { error: "NOT_FOUND" as const, message: "Member not found" };
   }
+  const tooWide = await widerThanOwnRole(prisma, workspaceId, actorId, role);
+  if (tooWide) return tooWide;
 
-  const updated = await prisma.workspaceMember.update({
-    where: { id: memberId },
-    data: { roleId },
-  });
+  const type = typeWithRole(member.role, role);
+  // A guest who becomes a member takes a seat. Somebody deactivated is asked about when they come back.
+  if (member.role === "GUEST" && type === "MEMBER" && (member.isActive || member.inviteTokenHash !== null)) {
+    const seat = await assertSeats(prisma, workspaceId, { addUserIds: [member.userId] }, actorId, confirmed.confirmSeatCharge);
+    if (!seat.ok) return seat.error;
+  }
 
-  notifyUserAccessChanged(updated.userId);
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed: confirmed.confirmAccessLoss }, (tx) =>
+    tx.workspaceMember.update({ where: { id: memberId }, data: { roleId, role: type } }),
+  );
+  if ("error" in saved) return saved;
+
+  notifyUserAccessChanged(member.userId);
 
   const ws = await prisma.workspace.findUnique({
     where: { id: workspaceId },
@@ -296,9 +350,14 @@ export async function assignRoleToMember(
     roleId,
     targetType: "member",
     targetId: memberId,
+    before: { roleId: member.roleId },
+    after: { roleId },
+    closed: saved.closed,
   });
 
-  return { data: updated };
+  // The hash and the projects of an open invitation stay in the database.
+  const { inviteTokenHash: _inviteTokenHash, inviteProjectIds: _inviteProjectIds, ...data } = saved.value;
+  return { data };
 }
 
 export async function assignRoleToTeam(
@@ -307,6 +366,7 @@ export async function assignRoleToTeam(
   roleId: string | null,
   workspaceId: string,
   actorId: string,
+  confirmed?: string,
 ) {
   const team = await prisma.team.findUnique({ where: { id: teamId } });
   if (!team || team.workspaceId !== workspaceId) {
@@ -318,20 +378,75 @@ export async function assignRoleToTeam(
     if (!role || role.workspaceId !== workspaceId) {
       return { error: "NOT_FOUND" as const, message: "Role not found" };
     }
+    const tooWide = await widerThanOwnRole(prisma, workspaceId, actorId, role);
+    if (tooWide) return tooWide;
   }
 
-  const updated = await prisma.team.update({
-    where: { id: teamId },
-    data: { roleId },
-  });
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed }, (tx) =>
+    tx.team.update({ where: { id: teamId }, data: { roleId } }),
+  );
+  if ("error" in saved) return saved;
 
   await logRoleAudit(prisma, workspaceId, actorId, "role_assigned_to_team", {
     roleId: roleId ?? undefined,
     targetType: "team",
     targetId: teamId,
+    before: { roleId: team.roleId },
+    after: { roleId },
+    closed: saved.closed,
   });
 
-  return { data: updated };
+  return { data: saved.value };
+}
+
+/** A role that somebody holds besides their own one: processes find people by it, and an agency's people work with it at clients. */
+export async function addPersonToRole(
+  prisma: PrismaClient,
+  workspaceId: string,
+  roleName: string,
+  userId: string,
+  actorId: string,
+) {
+  const role = await prisma.workspaceRole.findUnique({ where: { workspaceId_name: { workspaceId, name: roleName } } });
+  if (!role) return { error: "NOT_FOUND" as const, message: `Role '${roleName}' not found` };
+  await prisma.workspaceRoleMember.upsert({
+    where: { roleId_userId: { roleId: role.id, userId } },
+    update: {},
+    create: { workspaceId, roleId: role.id, userId },
+  });
+  await logRoleAudit(prisma, workspaceId, actorId, "role_person_added", {
+    roleId: role.id,
+    targetType: "user",
+    targetId: userId,
+  });
+  for (const id of await workspacesReachedByRole(prisma, role.id)) await projectAccessChanged({ workspaceId: id });
+  notifyUserAccessChanged(userId);
+  return { data: { roleName: role.name } };
+}
+
+export async function removePersonFromRole(
+  prisma: PrismaClient,
+  workspaceId: string,
+  roleName: string,
+  userId: string,
+  actorId: string,
+  confirmed?: string,
+) {
+  const role = await prisma.workspaceRole.findUnique({ where: { workspaceId_name: { workspaceId, name: roleName } } });
+  if (!role) return { error: "NOT_FOUND" as const, message: `Role '${roleName}' not found` };
+  const alsoIn = await workspacesReachedByRole(prisma, role.id);
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed, alsoIn }, (tx) =>
+    tx.workspaceRoleMember.deleteMany({ where: { roleId: role.id, userId } }),
+  );
+  if ("error" in saved) return saved;
+  await logRoleAudit(prisma, workspaceId, actorId, "role_person_removed", {
+    roleId: role.id,
+    targetType: "user",
+    targetId: userId,
+    closed: saved.closed,
+  });
+  notifyUserAccessChanged(userId);
+  return { data: { roleName: role.name } };
 }
 
 export async function getMyCapabilities(
@@ -339,13 +454,20 @@ export async function getMyCapabilities(
   userId: string,
   workspaceId: string,
 ) {
-  const result = await getEffectiveCapabilities(prisma, userId, workspaceId);
-  return { data: result };
+  const [result, access] = await Promise.all([
+    getEffectiveCapabilities(prisma, userId, workspaceId),
+    getProjectAccess(prisma, userId, workspaceId),
+  ]);
+  // For the texts on empty screens (spec 086): is there a project this person can open?
+  const open = await prisma.project.findFirst({ where: projectWhere(access), select: { id: true } });
+  return { data: { ...result, hasOpenProjects: open !== null } };
 }
 
+/** An entry about a project that the reader cannot open stays, without its id and values (spec 086). */
 export async function getPermissionAuditLog(
   prisma: PrismaClient,
   workspaceId: string,
+  readerId: string,
   filters: {
     actorId?: string;
     action?: string;
@@ -393,6 +515,13 @@ export async function getPermissionAuditLog(
     : [];
   const actorMap = new Map(actors.map((a) => [a.id, a]));
 
+  // An entry can outlive its project, so deleted projects count as well.
+  const access = await getProjectAccess(prisma, readerId, workspaceId, { withDeleted: true });
+  const isClosed = (e: (typeof entries)[number]): boolean => {
+    const projectId = e.resourceType === "PROJECT" ? e.resourceId : e.targetType === "project" ? e.targetId : null;
+    return projectId !== null && !canOpen(access, { projectId });
+  };
+
   const data = entries.map((e) => ({
     id: e.id,
     workspaceId: e.workspaceId,
@@ -410,6 +539,7 @@ export async function getPermissionAuditLog(
     before: e.before,
     after: e.after,
     createdAt: e.createdAt,
+    ...(isClosed(e) ? { resourceId: null, targetId: null, before: null, after: null, closed: true as const } : {}),
   }));
 
   return { data, meta: { total, page: Math.floor(offset / limit) + 1, pageSize: limit } };

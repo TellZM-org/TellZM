@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { confirmAccessLoss } from "../lib/access-loss";
 
 type Workspace = {
   id: string;
@@ -44,7 +45,15 @@ export function useWorkspaces() {
   });
 }
 
-type Me = { id: string; email: string; name: string | null };
+type Me = {
+  id: string;
+  email: string;
+  name: string | null;
+  timezone?: string | null;
+  createdAt?: string;
+  /** A visitor of the live demo, without an account. */
+  isDemoUser?: boolean;
+};
 
 export function useMe() {
   return useQuery<Me>({
@@ -57,6 +66,16 @@ export function useWorkspaceBySlug(slug: string | undefined) {
   const { data: workspaces, ...rest } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === slug);
   return { data: workspace, ...rest };
+}
+
+/**
+ * Is the person a guest of this workspace? A guest views projects and tasks and changes nothing (spec 086, FR-015), so
+ * screens leave out what would change them. False until known: the server refuses a guest in any case.
+ */
+export function useIsGuest(workspaceId: string | undefined): boolean {
+  const { data: me } = useMe();
+  const { data: members } = useWorkspaceMembers(workspaceId);
+  return members?.find((member) => member.userId === me?.id)?.role === "GUEST";
 }
 
 export function useWorkspaceMembers(workspaceId: string | undefined) {
@@ -84,7 +103,10 @@ export function useTransferWorkspaceOwnership(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (userId: string) =>
-      api.post<{ ok: boolean }>(`/workspaces/${workspaceId}/transfer-ownership`, { userId }),
+      // The former owner becomes an admin, and the role Admin can show fewer projects (spec 086).
+      confirmAccessLoss((confirmation) =>
+        api.post<{ ok: boolean }>(`/workspaces/${workspaceId}/transfer-ownership`, { userId, ...confirmation }),
+      ),
     onSuccess: () => {
       if (workspaceId) {
         void qc.invalidateQueries({ queryKey: ["members", workspaceId] });

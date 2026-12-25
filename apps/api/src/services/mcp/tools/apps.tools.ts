@@ -15,6 +15,7 @@ import * as componentService from "../../apps/component.service.js";
 import * as wireService from "../../apps/wire.service.js";
 import * as instanceService from "../../apps/instance.service.js";
 import * as templateService from "../../apps/template.service.js";
+import { appReader } from "../../apps/parts.js";
 import type {
   AppComponentKind,
   AppEditScope,
@@ -70,9 +71,10 @@ export function getAppsTools(): ToolDefinition[] {
         const caller = await resolveCallerRole(ctx);
         const result = await appService.getApp(ctx.prisma, appId, caller);
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+        const reader = await appReader(ctx.prisma, caller.userId, ctx.connection.workspaceId);
         const [components, wires] = await Promise.all([
-          componentService.listComponents(ctx.prisma, appId),
-          wireService.listWires(ctx.prisma, appId),
+          componentService.listComponents(ctx.prisma, appId, reader),
+          wireService.listWires(ctx.prisma, appId, reader),
         ]);
         return { app: result.data, components, wires };
       },

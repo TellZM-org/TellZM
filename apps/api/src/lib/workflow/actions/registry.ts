@@ -18,7 +18,7 @@ import type { RunContext } from "../context.js";
 /** What a step did. `succeeded` and `skipped` both count as ok for the run status. */
 export type StepOutcome = {
   status: "succeeded" | "failed" | "skipped";
-  /** A plain sentence for the run history. Set with `failed` and `skipped`. */
+  /** A plain sentence for the run history. Always with `failed` and `skipped`; with `succeeded` when somebody was left out. */
   plainReason?: string;
   details?: Record<string, unknown>;
   /** Values later steps can read as `steps.<stepId>.<key>`. */

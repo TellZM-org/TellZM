@@ -30,6 +30,8 @@ export type PermissionDTO = {
   level: PermissionLevel;
   subject: { id: string; name: string; type: "team" | "user" };
   resource: { id: string | null; name: string | null };
+  /** About a project that is closed to the reader (spec 086): the entry stays and does not say which one. */
+  closed?: true;
 };
 
 export type EffectivePermissionsDTO = {
@@ -51,6 +53,7 @@ export type PermissionAuditLogDTO = {
   createdAt: string;
   actor: { name: string | null; email: string };
   subject: { name: string; type: "team" | "user" };
+  closed?: true;
 };
 
 // Permission level ordinal values for comparison
@@ -261,9 +264,11 @@ export const BUILT_IN_ROLE_DEFAULTS = {
   },
   MEMBER: {
     name: "Member",
-    description: "Standard member. Can view assigned content and manage own work only.",
+    description: "Standard member. Sees every project, unless an admin limits \"View Projects\".",
     capabilities: {
-      view_projects: "team", create_projects: false, edit_projects: "own", delete_projects: "own",
+      // "workspace" by the owner's decision of 2026-12-24 (spec 086): new members see all projects, an admin
+      // limits the role later on purpose.
+      view_projects: "workspace", create_projects: false, edit_projects: "own", delete_projects: "own",
       create_tasks: true, edit_tasks: "own", delete_tasks: "own", manage_sections: "none",
       view_members: true, invite_members: false, manage_members: false, manage_teams: false,
       view_routines: "workspace", create_routines: false, manage_routines: "own",
@@ -288,7 +293,7 @@ export const BUILT_IN_ROLE_DEFAULTS = {
     name: "Guest",
     // Owner decision, 2026-12-20: a guest sees only what is shared with them, never the workspace's forms,
     // reports, routines, formulas or processes.
-    description: "View-only access to assigned content.",
+    description: "For people from outside. Sees only the projects they were added to and the tasks assigned to them, and changes nothing.",
     capabilities: {
       view_projects: "own", create_projects: false, edit_projects: "none", delete_projects: "none",
       create_tasks: false, edit_tasks: "none", delete_tasks: "none", manage_sections: "none",

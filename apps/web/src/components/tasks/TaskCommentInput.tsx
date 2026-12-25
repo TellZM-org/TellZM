@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { useProjectPeople } from "../../hooks/useProjectPeople";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { personNote } from "../access/PersonSees";
 import { useToast } from "../ui/Toast";
 import { buildTaskCommentBody } from "../../lib/task-comment-body";
 
@@ -24,6 +26,8 @@ function activeMentionQuery(text: string, caret: number): { start: number; query
 
 type Props = {
   workspaceId: string | undefined;
+  /** Absent when the project is closed to the person, who has only this task. */
+  projectId?: string;
   disabled?: boolean;
   initialText?: string;
   initialPicked?: Record<string, string>;
@@ -34,6 +38,7 @@ type Props = {
 
 export function TaskCommentInput({
   workspaceId,
+  projectId,
   disabled,
   initialText = "",
   initialPicked = {},
@@ -56,6 +61,7 @@ export function TaskCommentInput({
     [rawMembers],
   );
 
+  const sees = useProjectPeople(pickerOpen ? projectId : undefined);
   const mention = pickerOpen ? activeMentionQuery(text, caret) : null;
   const suggestions = useMemo(() => {
     if (!mention) return [];
@@ -123,6 +129,9 @@ export function TaskCommentInput({
                 }}
               >
                 {displayName(m)}
+                {personNote(sees.get(m.userId), "mention") && (
+                  <span className="block text-xs text-text-muted">{personNote(sees.get(m.userId), "mention")}</span>
+                )}
               </button>
             </li>
           ))}

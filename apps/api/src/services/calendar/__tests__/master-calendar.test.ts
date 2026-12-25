@@ -23,6 +23,9 @@ function stubPrisma(d: Stub): PrismaClient {
   const ws = d.workspace ?? { id: "ws1", timezone: "Asia/Riyadh" };
   return {
     workspace: { findUnique: async () => ws },
+    // The caller owns the workspace: every project is open. Closed ones: calendar.closed-project.test.ts.
+    // The people of the workspace, for the access rule: an owner sees every project.
+    $queryRaw: async () => [{ userId: "u1", role: "OWNER", roleId: null, capabilities: null }],
     task: {
       findMany: async () => d.tasks,
       groupBy: async () => d.taskGroupBy ?? [],
@@ -64,7 +67,7 @@ describe("queryRange — aggregation across all source kinds", () => {
       sourceId: "t1",
       title: "Submit budget",
       startDate: "2026-05-15",
-      link: "/projects/p1/tasks/t1",
+      link: "/tasks/t1",
     });
     expect(out.workspaceTimezone).toBe("Asia/Riyadh");
   });
@@ -130,6 +133,8 @@ describe("queryRange — aggregation across all source kinds", () => {
       formInstances: [
         {
           id: "fi1",
+          workspaceId: "ws1",
+          nodeStates: [],
           slaDeadline: D("2026-05-22"),
           templateId: "tpl1",
           template: { name: "Approve Budget" },

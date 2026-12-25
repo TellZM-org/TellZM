@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
 
 /**
  * A page's fingerprint changes whenever its content may have changed, without
@@ -54,8 +55,9 @@ export async function getPageFingerprints(
     return { error: "VALIDATION_ERROR", message: `At most ${MAX_FINGERPRINT_PAGES} pageIds per call` };
   }
 
+  // A page closed to the person reads as missing.
   const pages = await prisma.page.findMany({
-    where: { id: { in: ids }, workspaceId, deletedAt: null },
+    where: pageWhere(await getPageAccess(prisma, userId, workspaceId), { id: { in: ids }, deletedAt: null }),
     select: { id: true, title: true, updatedAt: true, contentVersion: true },
   });
   const found = new Set(pages.map((p) => p.id));

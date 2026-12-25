@@ -268,7 +268,7 @@ export function WhiteboardShareDialog({ whiteboard, open, onClose }: Props) {
                         const team = teams.find((t) => t.id === g.subjectId);
                         const label =
                           g.subjectType === "USER"
-                            ? member?.user.name ?? member?.user.email ?? g.subjectId
+                            ? member?.user.name ?? member?.user.email ?? "Somebody"
                             : g.subjectType === "TEAM"
                             ? team?.name ?? g.subjectId
                             : g.subjectId;

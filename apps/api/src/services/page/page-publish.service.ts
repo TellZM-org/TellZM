@@ -7,6 +7,8 @@ import type { WorkspaceResolver } from "../../lib/workspace-guard.js";
 import { clientAddress } from "../../lib/client-address.js";
 import { randomUUID } from "node:crypto";
 import { publishWorkflowEvents } from "../workflow/events.js";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
+import { checkPageAccess } from "./page-permission.service.js";
 import type {
   PublishedPageDTO,
   PublishedPageStatus,
@@ -34,6 +36,14 @@ const scryptAsync = promisify(scrypt);
  */
 export const resolvePublishedPageOrPage: WorkspaceResolver = async (prisma, id) =>
   (await resolvePublishedPage(prisma, id)) ?? resolvePage(prisma, id);
+
+/** `opens` of the guard, for the same two kinds of id: a publication belongs to people who may read its page. */
+export async function publicationInUrlOpens(prisma: PrismaClient, params: Record<string, string | undefined>, userId: string): Promise<boolean> {
+  const id = params["id"];
+  if (id === undefined) return true;
+  const row = await prisma.publishedPage.findUnique({ where: { id }, select: { pageId: true } });
+  return checkPageAccess(prisma, row?.pageId ?? id, userId, "view", { allowDeleted: true });
+}
 
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
@@ -104,7 +114,7 @@ export async function publishPage(
     where: { id: pageId, workspaceId, deletedAt: null },
     include: { blocks: { orderBy: BLOCK_LOAD_ORDER } },
   });
-  if (!page) return { error: "NOT_FOUND", message: "Page not found" };
+  if (!page || !(await checkPageAccess(prisma, pageId, userId, "view"))) return { error: "NOT_FOUND", message: "Page not found" };
 
   const existing = await prisma.publishedPage.findUnique({ where: { pageId } });
   if (existing) return { error: "CONFLICT", message: "Page is already published" };
@@ -951,9 +961,10 @@ export async function getPublishedPage(
 export async function listPublishedPages(
   prisma: PrismaClient,
   workspaceId: string,
+  userId: string,
 ): Promise<ServiceResult<PublishedPageDTO[]>> {
   const rows = await prisma.publishedPage.findMany({
-    where: { workspaceId },
+    where: { workspaceId, page: pageWhere(await getPageAccess(prisma, userId, workspaceId)) },
     orderBy: { createdAt: "desc" },
     include: PUBLISHED_WITH_PAGE,
   });

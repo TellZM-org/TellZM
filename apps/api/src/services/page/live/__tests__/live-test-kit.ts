@@ -147,8 +147,8 @@ export function makeDeps(redis: Redis, time: ManualTime, overrides: Partial<Live
     emitToPage: (pageId, event, payload) => {
       emitted.push({ pageId, event, payload });
     },
-    emitToWorkspace: (workspaceId, event, payload) => {
-      workspaceEmitted.push({ workspaceId, event, payload });
+    pageUpdated: ({ pageId, workspaceId }) => {
+      workspaceEmitted.push({ workspaceId, event: "page:updated", payload: { pageId } });
     },
     emitToSockets: (pageId, socketIds, event, payload) => {
       socketsEmitted.push({ pageId, socketIds, event, payload });

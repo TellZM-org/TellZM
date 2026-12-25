@@ -301,6 +301,7 @@ export const NOTIFICATION_TYPES: NotificationTypeDef[] = [
   // longer includes the capability (once per pause period), and to an
   // automation's owner when a run is refused by a numeric plan limit (once
   // a day, with the reason and the billing link). FR-036 / FR-037.
+  { key: "billing.discount_ending",          name: "Discount ending",         description: "The company's discount ends within 7 days; the notice names the full price.", category: "billing", defaultChannels: ["in_app", "email"] },
   { key: "billing.automation_paused",        name: "Automation paused",       description: "Paid automation stopped running because the company's plan no longer includes it.", category: "billing", defaultChannels: ["in_app", "email"] },
   { key: "billing.automation_limit_refused", name: "Automation hit a plan limit", description: "An automation run was refused by a plan limit; the owner is told why and where to upgrade.", category: "billing", defaultChannels: ["in_app", "email"] },
   // Legal (spec 078 T134, research R33) — sent to company owners when a new

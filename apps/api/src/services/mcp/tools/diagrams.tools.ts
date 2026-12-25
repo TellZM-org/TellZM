@@ -382,8 +382,6 @@ export function getDiagramsTools(): ToolDefinition[] {
           whiteboardId: created.whiteboard.id,
           workspaceId: ctx.connection.workspaceId,
           location: "library",
-          title: created.whiteboard.title,
-          ownerId: created.whiteboard.ownerId,
         });
         return created;
       },

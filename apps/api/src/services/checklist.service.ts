@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { CreateChecklistItemInput, UpdateChecklistItemInput } from "@axon/shared-types";
-import { verifyTaskAccess } from "./task-access.js";
+import { asMissing, openTask } from "./project-access/index.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { computeAppendSortOrder } from "../lib/sort-order.js";
 import type { ActionSource } from "../lib/workflow/actions/registry.js";
@@ -31,9 +31,8 @@ export async function createItem(
   data: CreateChecklistItemInput,
   opts: ChecklistWriteOptions = {},
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Task not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   if (!(await assertAssigneeMember(prisma, access.task.workspaceId, data.assigneeId))) {
     return { error: "NOT_FOUND" as const, message: "User not found" };
@@ -92,9 +91,8 @@ export async function updateItem(
     return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
   }
 
-  const access = await verifyTaskAccess(prisma, item.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, item.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Checklist item not found");
 
   if (!(await assertAssigneeMember(prisma, access.task.workspaceId, data.assigneeId))) {
     return { error: "NOT_FOUND" as const, message: "User not found" };
@@ -180,8 +178,8 @@ export async function deleteItem(
     return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
   }
 
-  const access = await verifyTaskAccess(prisma, item.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
+  const access = await openTask(prisma, item.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Checklist item not found");
 
   await prisma.checklistItem.update({ where: { id: itemId }, data: { deletedAt: new Date(), deletedById: userId } });
   await prisma.activityLog.create({
@@ -205,8 +203,8 @@ export async function flagItem(
     return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
   }
 
-  const access = await verifyTaskAccess(prisma, item.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
+  const access = await openTask(prisma, item.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Checklist item not found");
 
   const flag = await prisma.checklistFeedbackFlag.upsert({
     where: { checklistItemId_flaggedById: { checklistItemId: itemId, flaggedById: userId } },
@@ -238,8 +236,8 @@ export async function unflagItem(
     return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
   }
 
-  const access = await verifyTaskAccess(prisma, item.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Checklist item not found" };
+  const access = await openTask(prisma, item.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Checklist item not found");
 
   await prisma.checklistFeedbackFlag.deleteMany({
     where: { checklistItemId: itemId, flaggedById: userId },
@@ -261,8 +259,8 @@ export async function reorderItems(
   userId: string,
   items: { id: string; sortOrder: number }[],
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Task not found" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const existing = await prisma.checklistItem.findMany({
     where: { taskId, deletedAt: null },

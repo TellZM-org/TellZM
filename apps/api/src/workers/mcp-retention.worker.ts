@@ -1,8 +1,6 @@
 import type { Prisma, RunStatus } from "@prisma/client";
 import { prisma } from "@axon/db";
 import { reportError } from "../lib/instrument.js";
-import { fireAndForget } from "../lib/fire-and-forget.js";
-import { mcpRetentionQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 
 /**
@@ -36,8 +34,8 @@ import { createWorker } from "../lib/worker-factory.js";
  * big tables are deleted in batches. A failure on one table is reported and
  * does not stop the others.
  *
- * Schedule: the worker registers a repeatable job on the `mcp-retention`
- * queue that fires once every 24 hours.
+ * Schedule: every 24 hours on the `mcp-retention` queue. The schedule stands
+ * in lib/schedules.ts.
  */
 
 const RETENTION_DAYS = Number.parseInt(
@@ -50,7 +48,6 @@ const LOG_RETENTION_DAYS = Number.parseInt(
 );
 const BATCH_SIZE = 5_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REPEAT_EVERY_MS = 24 * 60 * 60 * 1000; // 24h
 const NOT_MATCHED_RUN_DAYS = 7;
 
 /** Days a NOT_MATCHED run is kept: min(7, LOG_RETENTION_DAYS) (fix round 26a). */
@@ -265,22 +262,6 @@ export async function runRetentionSweepNow(options: RetentionOptions = {}): Prom
 const worker = createWorker("mcp-retention", async () => runRetentionSweepNow());
 
 // Failure reporting (job name, id, attempt) lives in the worker factory (T101).
-
-// Schedule the repeatable job on boot. BullMQ dedupes via `jobId`, so
-// calling this on every process restart is safe — the same repeatable
-// template is reused rather than duplicated.
-fireAndForget(
-  mcpRetentionQueue.add(
-    "mcp-retention-daily",
-    { kind: "retention-sweep" },
-    {
-      jobId: "mcp-retention-daily",
-      repeat: { every: REPEAT_EVERY_MS },
-      removeOnComplete: 100,
-      removeOnFail: 100,
-    },
-  ),
-  "mcp-retention:boot-schedule",
-);
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

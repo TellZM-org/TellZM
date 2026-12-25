@@ -7,6 +7,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { insertTaskRow, type TaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
+import { openProject } from "../project-access/index.js";
 
 export type ConvertEntryToTaskInput = {
   spaceId: string;
@@ -56,17 +57,14 @@ export async function convertEntryToTask(
   const descField = entry.table.fields.find((f) => f.type === "long_text" && !f.isPrimary);
   const descriptionText = descField ? (values[descField.id] as string) ?? null : null;
 
-  // The target project must belong to THIS space's workspace. `projectId` comes from the
-  // body, so the tenancy hook cannot see it: without this a caller could drop tasks into
-  // another workspace's project.
-  const project = await prisma.project.findFirst({
-    where: { id: input.projectId, workspaceId: space.workspaceId, deletedAt: null },
-    select: { workspaceId: true },
-  });
-  if (!project) return { error: "NOT_FOUND", message: "Project not found" };
+  // `projectId` comes from the body: the project must be open to the person and belong to this space's workspace, or a
+  // caller could drop tasks into a project they do not see.
+  const opened = await openProject(prisma, input.projectId, input.userId, "change");
+  if ("error" in opened) return { error: "NOT_FOUND", message: "Project not found" };
+  if (opened.project.workspaceId !== space.workspaceId) return { error: "NOT_FOUND", message: "Project not found" };
   if (input.sectionId) {
     const section = await prisma.section.findFirst({
-      where: { id: input.sectionId, projectId: input.projectId },
+      where: { id: input.sectionId, projectId: input.projectId, deletedAt: null },
       select: { id: true },
     });
     if (!section) return { error: "NOT_FOUND", message: "Section not found" };
@@ -81,7 +79,7 @@ export async function convertEntryToTask(
       description: descriptionText ? descriptionText : undefined,
       projectId: input.projectId,
       sectionId: input.sectionId ?? null,
-      workspaceId: project.workspaceId,
+      workspaceId: space.workspaceId,
       creatorId: input.userId,
       priority: "NONE",
       status: "todo",

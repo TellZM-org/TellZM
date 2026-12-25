@@ -26,9 +26,8 @@
  * password, credential, hash, signature, apikey, privatekey) — see the
  * report of excluded columns on the task.
  */
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { BLOCK_LOAD_ORDER } from "../page/block-order.js";
-import type { Readable } from "node:stream";
 import { ZipArchive } from "archiver";
 import type { PrismaClient } from "@prisma/client";
 import type { ExportJobDTO, ExportScope, ExportStatus } from "@axon/shared-types";
@@ -276,6 +275,14 @@ type ModelFile = {
   read: (prisma: PrismaClient) => Promise<unknown[]>;
 };
 
+/** A model with too many rows for memory: read page by page, in the order of the ids. */
+type LargeModelFile = {
+  file: string;
+  readPage: (prisma: PrismaClient, afterId: string, take: number) => Promise<Array<{ id: string }>>;
+};
+
+const EXPORT_PAGE_SIZE = 500;
+
 /**
  * One JSON file per model, in the workspace-duplication traversal order:
  * roles → members → teams → projects → tables → pages → cross-links, then
@@ -368,6 +375,9 @@ function workspaceModelFiles(workspaceId: string): ModelFile[] {
     },
     { file: "whiteboards.json", read: (p) => p.whiteboard.findMany({ where: notDeleted }) },
     { file: "attachments.json", read: (p) => p.attachment.findMany({ where: notDeleted }) },
+    { file: "reports.json", read: (p) => p.report.findMany({ where: notDeleted }) },
+    { file: "report-widgets.json", read: (p) => p.reportWidget.findMany({ where: { report: notDeleted } }) },
+    { file: "report-schedules.json", read: (p) => p.reportSchedule.findMany({ where: { report: notDeleted } }) },
   ];
 }
 
@@ -430,6 +440,31 @@ function localSignInFiles(userId: string): ModelFile[] {
   ];
 }
 
+/**
+ * Saved figures of reports (spec 084) with every figure in them, hidden ones too: only owners and admins can start or
+ * download a workspace export, and they see all projects.
+ */
+function workspaceLargeModelFiles(workspaceId: string): LargeModelFile[] {
+  const report = { workspaceId, deletedAt: null };
+  const orderBy = { id: "asc" } as const;
+  return [
+    {
+      file: "report-snapshots.json",
+      readPage: (p, afterId, take) => p.reportSnapshot.findMany({ where: { report, id: { gt: afterId } }, orderBy, take }),
+    },
+    {
+      file: "report-snapshot-tiles.json",
+      readPage: (p, afterId, take) =>
+        p.reportSnapshotTile.findMany({ where: { snapshot: { report }, id: { gt: afterId } }, orderBy, take }),
+    },
+    {
+      file: "report-snapshot-scopes.json",
+      readPage: (p, afterId, take) =>
+        p.reportSnapshotScope.findMany({ where: { workspaceId, id: { gt: afterId } }, orderBy, take }),
+    },
+  ];
+}
+
 function safeEntryName(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "file";
 }
@@ -441,6 +476,27 @@ async function appendModels(prisma: PrismaClient, files: ModelFile[], archive: Z
   for (const model of files) {
     const rows = scrubRows(await model.read(prisma));
     archive.append(JSON.stringify(rows, null, 2), { name: `models/${model.file}` });
+  }
+}
+
+async function* jsonOfPages(prisma: PrismaClient, model: LargeModelFile): AsyncGenerator<string> {
+  let afterId = "";
+  let separator = "[\n";
+  for (;;) {
+    const rows = await model.readPage(prisma, afterId, EXPORT_PAGE_SIZE);
+    for (const row of scrubRows(rows)) {
+      yield separator + JSON.stringify(row);
+      separator = ",\n";
+    }
+    if (rows.length < EXPORT_PAGE_SIZE) break;
+    afterId = rows.at(-1)!.id;
+  }
+  yield separator === "[\n" ? "[]" : "\n]";
+}
+
+async function appendLargeModels(prisma: PrismaClient, files: LargeModelFile[], archive: ZipArchiver): Promise<void> {
+  for (const model of files) {
+    await appendAndWait(archive, Readable.from(jsonOfPages(prisma, model), { objectMode: false }), `models/${model.file}`);
   }
 }
 
@@ -471,7 +527,7 @@ type FilesOutcome = { included: number; leftOut: LeftOutFile[] };
  * the wait, `append` only queues: a loop over every attachment would read
  * all of them into memory before the first byte reaches the store.
  */
-function appendAndWait(archive: ZipArchiver, body: Buffer, name: string): Promise<void> {
+function appendAndWait(archive: ZipArchiver, body: Buffer | Readable, name: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const onEntry = (entry: { name: string }) => {
       if (entry.name !== name) return;
@@ -556,6 +612,7 @@ async function writeArchive(
   let files: FilesOutcome = { included: 0, leftOut: [] };
   if (scope === "WORKSPACE") {
     await appendModels(prisma, workspaceModelFiles(targetId), archive);
+    await appendLargeModels(prisma, workspaceLargeModelFiles(targetId), archive);
     await appendPagesAsMarkdown(prisma, targetId, archive);
     files = await appendAttachmentFiles(prisma, targetId, archive);
   } else {

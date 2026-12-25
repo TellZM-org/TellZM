@@ -38,6 +38,7 @@ describe("webhook worker — delivery accounting (T225)", () => {
   const hits = new Map<string, number>();
 
   let workspaceId: string;
+  let userId: string;
   let endpointId: string;
 
   beforeAll(async () => {
@@ -76,6 +77,7 @@ describe("webhook worker — delivery accounting (T225)", () => {
       },
     });
     workspaceId = ws.id;
+    userId = user.id;
   });
 
   afterEach(async () => {
@@ -102,6 +104,7 @@ describe("webhook worker — delivery accounting (T225)", () => {
         isInbound: false,
         isActive: true,
         failureCount: data.failureCount ?? 0,
+        createdById: userId,
       },
     });
     endpointId = ep.id;
@@ -184,7 +187,7 @@ describe("webhook worker — delivery accounting (T225)", () => {
 
     await expect(
       deliverEvent(prisma, id, {
-        event: "invoice.paid",
+        event: "form.submitted",
         workspaceId,
         emittedAt: new Date().toISOString(),
         attemptNumber: 1,

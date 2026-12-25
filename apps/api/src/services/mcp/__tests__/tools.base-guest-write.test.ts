@@ -14,8 +14,9 @@ import {
 /**
  * Spec 078 T223 — owner decision 2026-12-13: a workspace GUEST may not write
  * data-table records. The REST routes refuse via requireRecordAccess
- * (minRole MEMBER); the assistant tools must refuse the same way. Reads stay
- * open to any active member including a guest.
+ * (minRole MEMBER); the assistant tools must refuse the same way. Since
+ * 2026-12-24 a table is closed to guests altogether, except the one of a
+ * space (services/base/table-access.ts), so the write rule is tested there.
  *
  * The connection under test is a guest WITH MCP access (use_mcp_tools granted
  * through a custom role) — the built-in Guest role never reaches the tool
@@ -142,8 +143,14 @@ describe("MCP base tools — a workspace GUEST may not write records (owner deci
   it("refuses create/update/upsert/bulk/delete and manage_record_links writes with FORBIDDEN, keeps reads, and leaves rows unchanged", async () => {
     const fx = await seed();
     const guest = await connect(fx.world.a.guest.id, fx.world.a.workspace.id);
+    const space = await prisma.space.create({
+      data: { workspaceId: fx.world.a.workspace.id, tableId: fx.tableId, name: "S", slug: `s-${fx.tableId}`, createdById: fx.world.a.owner.id },
+    });
+    await prisma.spaceRole.create({
+      data: { spaceId: space.id, subjectType: "user", subjectId: fx.world.a.member.id, role: "manager" },
+    });
 
-    // Reads stay open to a guest
+    // Reads of the space's table stay open to a guest
     const read = await call(guest, "get_base_record", { recordId: fx.recordId });
     expect(read.isError, asText(read).slice(0, 200)).toBeFalsy();
     const list = await call(guest, "list_base_records", { sourceKind: "custom", sourceId: fx.tableId });
@@ -197,6 +204,43 @@ describe("MCP base tools — a workspace GUEST may not write records (owner deci
     ).toEqual(json({ [fx.nameFieldId]: "one" }));
     expect(await prisma.baseRecordLink.count({ where: { id: link.id } })).toBe(1);
 
+    await guest.close();
+    await member.close();
+  });
+
+  it("closes every table tool to a guest, for a table outside a space", async () => {
+    const fx = await seed();
+    await prisma.baseView.create({
+      data: {
+        workspaceId: fx.world.a.workspace.id, sourceKind: "custom", sourceId: fx.tableId, name: "Closed view",
+        type: "table", privacy: "workspace", createdById: fx.world.a.owner.id, config: json({}),
+      },
+    });
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["get_base_table", { tableId: fx.tableId }],
+      ["list_base_records", { sourceKind: "custom", sourceId: fx.tableId }],
+      ["query_base_records", { sourceKind: "custom", sourceId: fx.tableId, filter: { op: "and", children: [] } }],
+      ["search_base_records", { tableId: fx.tableId, query: "one" }],
+      ["get_base_record", { recordId: fx.recordId }],
+      ["list_base_views", { sourceId: fx.tableId }],
+      ["export_base_table", { tableId: fx.tableId }],
+      ["manage_record_links", { action: "list", recordId: fx.recordId }],
+      ["create_base_record", { tableId: fx.tableId, values: { [fx.nameFieldId]: "x" } }],
+      ["update_base_record", { recordId: fx.recordId, values: { [fx.nameFieldId]: "x" } }],
+      ["delete_base_record", { recordId: fx.recordId }],
+      ["create_base_table", { name: "Mine" }],
+    ];
+    const guest = await connect(fx.world.a.guest.id, fx.world.a.workspace.id);
+    const member = await connect(fx.world.a.member.id, fx.world.a.workspace.id);
+    for (const [name, args] of calls) {
+      const refused = await call(guest, name, args);
+      expect(refused.isError, `${name}: ${asText(refused).slice(0, 200)}`).toBe(true);
+      expect(asText(refused)).not.toMatch(/GuestWrite T|Closed view|"one"/);
+      const allowed = await call(member, name, args);
+      expect(allowed.isError, `CONTROL ${name}: ${asText(allowed).slice(0, 200)}`).toBeFalsy();
+    }
+    expect(asText(await call(guest, "list_base_tables", {}))).not.toContain(fx.tableId);
+    expect(asText(await call(member, "list_base_tables", {}))).toContain(fx.tableId);
     await guest.close();
     await member.close();
   });

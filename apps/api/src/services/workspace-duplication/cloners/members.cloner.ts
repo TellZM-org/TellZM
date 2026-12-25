@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import type { ClonerModule } from "../types.js";
 import { cloners } from "../run.js";
+import { roleInCopy } from "./roles.cloner.js";
 
 // Members rule (spec §8.5):
 //   skip:        only the duplicator becomes OWNER
@@ -11,11 +12,16 @@ const mod: ClonerModule = {
   name: "members",
   async create(tx, req, registry, newWorkspaceId, report) {
     const t = tx as Prisma.TransactionClient;
+    const workspaces = { sourceId: req.sourceWorkspaceId, copyId: newWorkspaceId };
+    const asOwner = async () => ({
+      role: "OWNER" as const,
+      roleId: await roleInCopy(t, registry, workspaces, { role: "OWNER", roleId: null }),
+    });
 
     if (req.entities.members === "skip") {
       // Caller becomes OWNER of the new workspace
       await t.workspaceMember.create({
-        data: { workspaceId: newWorkspaceId, userId: req.actorId, role: "OWNER", isActive: true },
+        data: { workspaceId: newWorkspaceId, userId: req.actorId, isActive: true, ...(await asOwner()) },
       });
       return;
     }
@@ -53,14 +59,13 @@ const mod: ClonerModule = {
         report.skippedMembers.push({ userId: sm.userId, reason: "not_in_target_company" });
         continue;
       }
-      const newRoleId = sm.roleId ? registry.get(sm.roleId) : null;
       await t.workspaceMember.create({
         data: {
           workspaceId: newWorkspaceId,
           userId: sm.userId,
           role: sm.role,
           isActive: sm.isActive,
-          roleId: newRoleId ?? null,
+          roleId: await roleInCopy(t, registry, workspaces, sm),
         },
       });
     }
@@ -71,12 +76,12 @@ const mod: ClonerModule = {
     });
     if (!actorAlready) {
       await t.workspaceMember.create({
-        data: { workspaceId: newWorkspaceId, userId: req.actorId, role: "OWNER", isActive: true },
+        data: { workspaceId: newWorkspaceId, userId: req.actorId, isActive: true, ...(await asOwner()) },
       });
     } else if (actorAlready.role !== "OWNER") {
       await t.workspaceMember.update({
         where: { id: actorAlready.id },
-        data: { role: "OWNER" },
+        data: await asOwner(),
       });
     }
   },

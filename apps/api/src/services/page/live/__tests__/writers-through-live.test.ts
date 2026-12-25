@@ -91,10 +91,15 @@ async function typingKept(live: LiveDoc, pageId: string, blockId: string) {
 let currentKit: Kit | null = null;
 
 /** A page whose owner is an active member of its workspace (the whiteboard services check membership). */
+/** The person is a member, as the access rule asks. */
+async function memberWorkspace() {
+  const ws = await seedWorkspace();
+  await prisma.workspaceMember.create({ data: { workspaceId: ws.workspace.id, userId: ws.user.id, role: "OWNER" } });
+  return ws;
+}
+
 async function memberPage(texts: string[]) {
-  const seeded = await seedPage(texts);
-  await prisma.workspaceMember.create({ data: { workspaceId: seeded.workspace.id, userId: seeded.user.id, role: "OWNER" } });
-  return seeded;
+  return seedPage(texts, await memberWorkspace());
 }
 
 function kitFor(): Kit {
@@ -339,7 +344,7 @@ describe("whiteboards anchored on a live page", () => {
 
 describe("synced blocks on live pages", () => {
   it("a sync reference inserts its host block through the host page's document", async () => {
-    const ws = await seedWorkspace();
+    const ws = await memberWorkspace();
     const source = await seedPage(["canonical text"], ws);
     const host = await seedPage(TEXTS, ws);
     const kit = kitFor();
@@ -358,7 +363,7 @@ describe("synced blocks on live pages", () => {
   });
 
   it("T104: a sync reference whose host block is pending gets its reference row once the block is stored", async () => {
-    const ws = await seedWorkspace();
+    const ws = await memberWorkspace();
     const source = await seedPage(["canonical text"], ws);
     const host = await seedPage(TEXTS, ws);
     const kit = makeDeps(redis, time, { pendingWriteWaitMs: 200 });
@@ -380,7 +385,7 @@ describe("synced blocks on live pages", () => {
   });
 
   it("T104: a sync reference whose pending host block never gets stored makes no reference, and says so", async () => {
-    const ws = await seedWorkspace();
+    const ws = await memberWorkspace();
     const source = await seedPage(["canonical text"], ws);
     const host = await seedPage(TEXTS, ws);
     const kit = makeDeps(redis, time, { pendingWriteWaitMs: 200 });
@@ -399,7 +404,7 @@ describe("synced blocks on live pages", () => {
   });
 
   it("T104: a host page that cannot be written is logged, the others are written", async () => {
-    const ws = await seedWorkspace();
+    const ws = await memberWorkspace();
     const source = await seedPage(["alpha one", "source two"], ws);
     const host = await seedPage(TEXTS, ws);
     const other = await seedPage(TEXTS, ws);
@@ -420,7 +425,7 @@ describe("synced blocks on live pages", () => {
   });
 
   it("updating the canonical block writes the canonical page and every host page through their documents", async () => {
-    const ws = await seedWorkspace();
+    const ws = await memberWorkspace();
     const source = await seedPage(["alpha one", "source two"], ws);
     const host = await seedPage(TEXTS, ws);
     const ref = await syncService.insertSyncRef(prisma, { hostPageId: host.page.id, canonicalBlockId: source.blockIds[1]!, userId: ws.user.id });
@@ -528,7 +533,7 @@ describe("a read of a live page (fix round 2 of phase 7, I-B: a read writes noth
     const emitted = kit.emitted.length;
     const workspaceEmitted = kit.workspaceEmitted.length;
     for (let i = 0; i < 5; i++) {
-      const read = await pageService.getPage(prisma, page.id, { viewerId: user.id });
+      const read = await pageService.getPage(prisma, page.id, user.id);
       if (!("data" in read)) throw new Error(read.message);
       expect(read.data.contentVersion).toBe(version);
     }

@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { getCompanyRole } from "../../lib/company-access.js";
+import { getProjectAccess } from "../project-access/index.js";
 import type { DuplicateRequest } from "./types.js";
 
-export type DuplicationAuthz = "ok" | "not_found" | "forbidden";
+export type DuplicationAuthz = "ok" | "not_found" | "forbidden" | "projects_closed";
+
+export const PROJECTS_CLOSED_MESSAGE =
+  "You can only duplicate a workspace when you can see all its projects: the copy would open them to you";
 
 /**
  * The queue job id for a duplication request, derived from the actor and the
@@ -20,7 +24,9 @@ export function duplicationJobId(actorId: string, idempotencyKey: string): strin
  * membership of the source workspace), a non-admin of the target company and
  * a soft-deleted target company all get "not_found" so the caller cannot
  * confirm those entities exist; only a plain member gets the more precise
- * "forbidden".
+ * "forbidden". An owner or admin who does not see every project gets
+ * "projects_closed": the copy holds all of them and belongs to whoever made it
+ * (spec 086, R19).
  */
 export async function authorizeDuplication(
   prisma: PrismaClient,
@@ -48,7 +54,8 @@ export async function authorizeDuplication(
   const companyRole = await getCompanyRole(prisma, params.targetCompanyId, params.actorId);
   if (!companyRole || (companyRole !== "OWNER" && companyRole !== "ADMIN")) return "not_found";
 
-  return "ok";
+  const access = await getProjectAccess(prisma, params.actorId, params.sourceWorkspaceId);
+  return access.all ? "ok" : "projects_closed";
 }
 
 export function isJobActor(

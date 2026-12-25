@@ -3,6 +3,10 @@ import type { ComponentType, MouseEvent } from "react";
 export type SeatChargeDetails = {
   seatsAdded: number;
   unitAmount: number | null;
+  /** What these seats add per billing period with the running discount; absent or null without one. */
+  discountedAmount?: number | null;
+  /** The discount starts with the next payment; the rest of this period costs the full price. */
+  discountFromNextPayment?: boolean;
   currency: string;
   interval: string;
 };
@@ -21,6 +25,8 @@ export type SeatConfirmProps = {
   error: string | null;
   onConfirm: () => void;
   onCancel: () => void;
+  /** What the person is asked. Unset: about an invitation. */
+  question?: string;
   confirmLabel?: string;
   pendingLabel?: string;
 };

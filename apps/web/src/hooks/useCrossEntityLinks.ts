@@ -13,24 +13,10 @@ type CrossEntityLink = {
   createdAt: string;
 };
 
-type LinkWithEntity = {
-  link: CrossEntityLink;
-  entity: { id: string; name: string; type: string };
-};
-
 type LinkWithRecord = {
   link: CrossEntityLink;
   record: { id: string; displayName: string; tableName: string; tableId: string; fieldId: string };
 };
-
-export function useCrossEntityLinksByRecord(recordId: string | undefined, fieldId: string | undefined) {
-  return useQuery({
-    queryKey: ["crossEntityLinks", "record", recordId, fieldId],
-    queryFn: () =>
-      api.get<LinkWithEntity[]>(`/cross-entity-links?recordId=${recordId}&fieldId=${fieldId}`),
-    enabled: !!recordId && !!fieldId,
-  });
-}
 
 export function useCrossEntityLinksByEntity(entityType: string | undefined, entityId: string | undefined, workspaceId: string | undefined) {
   return useQuery({

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect, useId } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Shield,
@@ -27,6 +28,8 @@ import {
   capabilityToScope,
 } from "@axon/shared-types";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { changeErrorText } from "../../lib/access-loss";
+import { PROJECT_ACCESS_HELP, PROJECT_SCOPE_WORDS, assignedTasksNote } from "../../lib/project-scope-words";
 
 type RoleEditorProps = {
   workspaceId: string;
@@ -97,6 +100,23 @@ const SCOPE_LABELS: Record<CapabilityScope, string> = {
   workspace: "Workspace",
 };
 
+/** "View Projects" asks who was added to a project, not who made it, so it says so in its own words. */
+function scopeLabel(cap: Capability, scope: CapabilityScope): string {
+  return cap === "view_projects" ? PROJECT_SCOPE_WORDS[scope] : SCOPE_LABELS[scope];
+}
+
+function ViewProjectsNote({ id, scope }: { id: string; scope: CapabilityScope }) {
+  const note = assignedTasksNote(scope);
+  return (
+    <p id={id} className="px-2 pb-2 text-xs text-text-muted">
+      {note && `${note} `}
+      <Link href={PROJECT_ACCESS_HELP} target="_blank" className="text-accent hover:text-accent-hover">
+        Who can see a project
+      </Link>
+    </p>
+  );
+}
+
 const EMPTY_CAPS: Capabilities = Object.fromEntries(
   CAPABILITY_NAMES.map((c) => [c, SCOPED_CAPABILITIES.has(c) ? ("none" as const) : false]),
 ) as Capabilities;
@@ -113,6 +133,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
   const companySlug = useCompanySlug();
   const router = useRouter();
   const isEdit = !!roleId;
+  const viewProjectsNoteId = useId();
   const { data: existingRole, isLoading: roleLoading } = useRole(workspaceId, roleId);
   const createMutation = useCreateRole(workspaceId);
   const updateMutation = useUpdateRole(workspaceId);
@@ -135,7 +156,9 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
     }
   }, [isEdit, existingRole, seeded]);
 
-  const isOwnerRole = isEdit && existingRole?.isBuiltIn && existingRole.name === "Owner";
+  // Invitations find the built-in roles by their name, so the server keeps it.
+  const isBuiltIn = isEdit && existingRole?.isBuiltIn === true;
+  const isOwnerRole = isBuiltIn && existingRole.name === "Owner";
 
   const toggleCategory = (label: string) => {
     setExpandedCategories((prev) => {
@@ -167,7 +190,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
 
     if (isEdit && roleId) {
       const patch: UpdateRoleInput = {
-        name: name.trim(),
+        ...(isBuiltIn ? {} : { name: name.trim() }),
         ...(description.trim() ? { description: description.trim() } : {}),
         capabilities,
       };
@@ -175,7 +198,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
         { roleId, patch },
         {
           onSuccess: () => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/settings/roles`),
-          onError: (err) => setError(err instanceof Error ? err.message : "Failed to update role."),
+          onError: (err) => setError(changeErrorText(err, "Failed to update role.")),
         },
       );
     } else {
@@ -251,23 +274,37 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
             <div><span className="font-medium text-text">Team</span> — Content in your teams</div>
             <div><span className="font-medium text-text">Workspace</span> — All content</div>
           </div>
+          <p className="mt-2 text-xs text-text-muted">
+            For View Projects, it counts who was added to a project. Its choices say what they open.
+          </p>
         </div>
 
         {/* Name & Description */}
         <div className="rounded-lg border border-border bg-surface p-5 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-text-muted mb-1.5">Role name</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={isOwnerRole}
-              placeholder="e.g. Project Lead"
-              className="w-full px-3 py-2 rounded-md border border-border bg-surface-2 text-text text-sm placeholder-text-muted focus:outline-none focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed"
-            />
+            {isBuiltIn ? (
+              <>
+                <p className="text-xs font-medium text-text-muted mb-1.5">Role name</p>
+                <p className="text-sm text-text">{name}</p>
+                <p className="mt-1 text-xs text-text-muted">The name of a built-in role cannot be changed.</p>
+              </>
+            ) : (
+              <>
+                <label htmlFor="role-name" className="block text-xs font-medium text-text-muted mb-1.5">Role name</label>
+                <input
+                  id="role-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Project Lead"
+                  className="w-full px-3 py-2 rounded-md border border-border bg-surface-2 text-text text-sm placeholder-text-muted focus:outline-none focus:border-accent"
+                />
+              </>
+            )}
           </div>
           <div>
-            <label className="block text-xs font-medium text-text-muted mb-1.5">Description</label>
+            <label htmlFor="role-description" className="block text-xs font-medium text-text-muted mb-1.5">Description</label>
             <textarea
+              id="role-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               disabled={isOwnerRole}
@@ -308,27 +345,32 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
                   <div className="border-t border-border px-4 py-2 space-y-1">
                     {category.capabilities.map((cap) =>
                       isScoped(cap) ? (
-                        <div
-                          key={cap}
-                          className={`flex items-center justify-between py-2 px-2 rounded-md transition-colors ${
-                            isOwnerRole ? "opacity-50" : ""
-                          }`}
-                        >
-                          <span className="text-sm text-text">{capabilityLabel(cap)}</span>
-                          <select
-                            value={capabilityToScope(capabilities[cap])}
-                            onChange={(e) => setCap(cap, e.target.value as CapabilityScope)}
-                            disabled={isOwnerRole}
-                            aria-label={`${capabilityLabel(cap)} scope`}
-                            className="px-2 py-1 text-xs rounded border border-border bg-surface-2 text-text focus:outline-none focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed"
+                        <Fragment key={cap}>
+                          <div
+                            className={`flex items-center justify-between py-2 px-2 rounded-md transition-colors ${
+                              isOwnerRole ? "opacity-50" : ""
+                            }`}
                           >
-                            {scopeChoices(cap).map((scope) => (
-                              <option key={scope} value={scope}>
-                                {SCOPE_LABELS[scope]}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                            <span className="text-sm text-text">{capabilityLabel(cap)}</span>
+                            <select
+                              value={capabilityToScope(capabilities[cap])}
+                              onChange={(e) => setCap(cap, e.target.value as CapabilityScope)}
+                              disabled={isOwnerRole}
+                              aria-label={`${capabilityLabel(cap)} scope`}
+                              aria-describedby={cap === "view_projects" ? viewProjectsNoteId : undefined}
+                              className="px-2 py-1 text-xs rounded border border-border bg-surface-2 text-text focus:outline-none focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {scopeChoices(cap).map((scope) => (
+                                <option key={scope} value={scope}>
+                                  {scopeLabel(cap, scope)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {cap === "view_projects" && (
+                            <ViewProjectsNote id={viewProjectsNoteId} scope={capabilityToScope(capabilities[cap])} />
+                          )}
+                        </Fragment>
                       ) : (
                         <label
                           key={cap}

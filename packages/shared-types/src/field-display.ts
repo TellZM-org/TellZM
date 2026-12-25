@@ -2,7 +2,7 @@ import type { BaseField } from "./base.js";
 import { optionLabel, selectOptions } from "./base-view-rows.js";
 
 export type FieldDisplayContext = {
-  /** userId → display name (e-mail when there is no name). */
+  /** userId → display name (e-mail when there is no name). A guest's list does not hold everybody (spec 086). */
   userLabels?: Record<string, string>;
   /** `<relationFieldId>:<targetRecordId>` → label */
   relationLabels?: Record<string, string>;
@@ -37,7 +37,7 @@ export function formatFieldDisplayText(
           ? v
           : null;
     if (!uid) return "";
-    return ctx.userLabels?.[uid] ?? uid;
+    return ctx.userLabels?.[uid] ?? "Somebody";
   }
   if (t === "relation") {
     const resolve = (id: unknown): string => {

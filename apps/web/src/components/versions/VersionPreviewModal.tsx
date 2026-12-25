@@ -55,7 +55,7 @@ export function VersionPreviewModal() {
     <div className="fixed inset-0 z-50 bg-bg flex flex-col">
       <header className="flex items-center justify-between px-6 py-3 border-b border-border">
         <h2 className="text-text">
-          {snap ? <>Version v{snap.sequence} preview</> : "Loading…"}
+          {snap ? <>Version v{snap.sequence} preview</> : payload.isLoading ? "Loading…" : "Version preview"}
         </h2>
         <div className="flex gap-2">
           <button

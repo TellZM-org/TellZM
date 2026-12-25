@@ -11,9 +11,11 @@ import {
   Calendar,
   GripVertical,
 } from 'lucide-react';
+import { PersonSees } from '../access/PersonSees';
 import { FieldRenderer } from '../tasks/fields/FieldRenderer';
 import { ChecklistQuickAction } from '../tasks/ChecklistQuickAction';
 import { STATUS_COLUMNS, PRIORITY_COLUMNS } from '../../lib/group-by';
+import { useViewOnly } from "../access/ViewOnly";
 
 export type CustomFieldDef = {
   id: string;
@@ -191,6 +193,7 @@ export function TaskRow({
   const isDone = status === 'done';
   const StatusIcon = isDone ? CheckCircle2 : Circle;
 
+  const isViewOnly = useViewOnly();
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleValue, setTitleValue] = useState(title);
   const [popover, setPopover] = useState<Popover>(null);
@@ -241,13 +244,15 @@ export function TaskRow({
 
       {/* Checkbox */}
       <div className="flex w-8 shrink-0 items-center justify-center">
-        <input
-          type="checkbox"
-          checked={isSelected}
-          onChange={onSelect}
-          className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-          onClick={(e) => e.stopPropagation()}
-        />
+        {!isViewOnly && (
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={onSelect}
+            className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
       </div>
 
       {/* Expand arrow */}
@@ -270,6 +275,7 @@ export function TaskRow({
       <button
         ref={statusRef}
         type="button"
+        disabled={isViewOnly}
         onClick={(e) => {
           e.stopPropagation();
           setPopover(popover === 'status' ? null : 'status');
@@ -333,12 +339,12 @@ export function TaskRow({
             onClick={onOpen}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              setTitleEditing(true);
+              if (!isViewOnly) setTitleEditing(true);
             }}
             className={`text-sm cursor-pointer truncate ${
               isDone ? 'line-through text-text-muted' : 'text-text hover:underline'
             }`}
-            title="Click to open, double-click to rename"
+            title={isViewOnly ? "Click to open" : "Click to open, double-click to rename"}
           >
             {title || <span className="text-text-muted italic">Untitled</span>}
           </div>
@@ -351,6 +357,7 @@ export function TaskRow({
           <button
             ref={priorityRef}
             type="button"
+            disabled={isViewOnly}
             onClick={(e) => {
               e.stopPropagation();
               setPopover(popover === 'priority' ? null : 'priority');
@@ -390,6 +397,7 @@ export function TaskRow({
           <button
             ref={assigneeRef}
             type="button"
+            disabled={isViewOnly}
             onClick={(e) => {
               e.stopPropagation();
               setPopover(popover === 'assignee' ? null : 'assignee');
@@ -421,22 +429,16 @@ export function TaskRow({
                 Unassigned
               </button>
               <div className="my-1 border-t border-border" />
-              {members.map((m) => (
-                <button
-                  key={m.userId}
-                  type="button"
-                  onClick={() => {
-                    onUpdate({ assigneeId: m.userId });
-                    setPopover(null);
-                  }}
-                  className="flex items-center gap-2 w-full px-3 py-1.5 text-xs text-text hover:bg-surface-2 transition-colors"
-                >
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-[10px] font-medium text-white">
-                    {(m.user.name ?? m.user.email).charAt(0).toUpperCase()}
-                  </span>
-                  <span className="truncate">{m.user.name ?? m.user.email}</span>
-                </button>
-              ))}
+              <PersonSees
+                projectId={task['projectId'] as string | undefined}
+                workspaceId={task['workspaceId'] as string | undefined}
+                people={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email }))}
+                purpose="task"
+                onChoose={(userId) => {
+                  onUpdate({ assigneeId: userId });
+                  setPopover(null);
+                }}
+              />
             </DropdownPortal>
           )}
         </>
@@ -449,6 +451,7 @@ export function TaskRow({
             type="date"
             value={dueDate ? dueDate.substring(0, 10) : ''}
             onChange={(e) => onUpdate({ dueDate: e.target.value || null })}
+            disabled={isViewOnly}
             onClick={(e) => e.stopPropagation()}
             className="w-full bg-transparent border-0 text-xs text-text-muted outline-none focus:text-text [color-scheme:dark] cursor-pointer"
           />
@@ -507,7 +510,7 @@ export function TaskRow({
           >
             <div
               className="w-full"
-              onClick={() => !isEditing && setEditingCfId(cf.id)}
+              onClick={() => !isEditing && !isViewOnly && setEditingCfId(cf.id)}
               onBlur={() => setEditingCfId(null)}
             >
               <FieldRenderer

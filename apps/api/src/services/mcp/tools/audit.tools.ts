@@ -8,6 +8,10 @@
  * All read-only. The scope is split off from per-domain reads so an assistant
  * can be granted audit visibility without write-anything power.
  */
+import type { Prisma } from "@prisma/client";
+import { getProjectAccess, hideClosed, taskWhere } from "../../project-access/index.js";
+import { listInvocations } from "../audit.js";
+import { tableOpens } from "../../base/table-access.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg } from "./types.js";
 
@@ -24,7 +28,7 @@ export function getAuditTools(): ToolDefinition[] {
     {
       name: "list_workspace_activity",
       description:
-        "Read task-level activity-log entries across the connected workspace. Each row records a state change (status, assignee, due-date, comment, etc.) with before/after JSON snapshots when applicable. Filters: actorId, taskId, type (e.g. 'task.created', 'task.status_changed'), since (ISO timestamp). Returns newest-first.",
+        "Read task-level activity-log entries across the connected workspace. Each row records a state change (status, assignee, due-date, comment, etc.) with before/after JSON snapshots when applicable. Filters: actorId, taskId, type (e.g. 'task.created', 'task.status_changed'), since (ISO timestamp). Entries about a project the user cannot open come without content (closed: true). Returns newest-first.",
       requiredScope: "audit.read",
       inputSchema: {
         type: "object",
@@ -44,16 +48,18 @@ export function getAuditTools(): ToolDefinition[] {
         const type = stringArg(args, "type");
         const since = stringArg(args, "since");
 
-        const where: Record<string, unknown> = {
-          task: { project: { workspaceId: ctx.connection.workspaceId } },
+        const { userId, workspaceId } = ctx.connection;
+        const access = await getProjectAccess(ctx.prisma, userId, workspaceId);
+        const where: Prisma.ActivityLogWhereInput = {
+          // One closed task answers like one that does not exist. In the list of all, its entries stay without content.
+          task: taskId ? taskWhere(access, { assigned: true }, { id: taskId }) : { workspaceId },
         };
-        if (actorId) where["actorId"] = actorId;
-        if (taskId) where["taskId"] = taskId;
-        if (type) where["type"] = type;
+        if (actorId) where.actorId = actorId;
+        if (type) where.type = type;
         if (since) {
           const d = new Date(since);
           if (Number.isNaN(d.getTime())) throw new Error("since must be a valid ISO timestamp");
-          where["createdAt"] = { gte: d };
+          where.createdAt = { gte: d };
         }
 
         const rows = await ctx.prisma.activityLog.findMany({
@@ -68,9 +74,21 @@ export function getAuditTools(): ToolDefinition[] {
             before: true,
             after: true,
             createdAt: true,
+            task: { select: { projectId: true } },
           },
         });
-        return { items: rows, total: rows.length, limit };
+        const nothing = { before: null, after: null };
+        const items = hideClosed(
+          access,
+          rows,
+          (row) => ({ projectId: row.task.projectId, taskId: row.taskId }),
+          (row) => ({ ...row, ...nothing, taskId: null, closed: true }),
+        ).map(({ task: _task, ...row }) => ({
+          ...row,
+          // From which project to which: one of them can be closed to the reader.
+          ...(row.type === "moved_project" && !access.all ? nothing : {}),
+        }));
+        return { items, total: items.length, limit };
       },
     },
 
@@ -104,14 +122,14 @@ export function getAuditTools(): ToolDefinition[] {
             where: { id: tableId, workspaceId: ctx.connection.workspaceId },
             select: { id: true },
           });
-          if (!t) throw new Error("Table not found");
+          if (!t || !(await tableOpens(ctx.prisma, ctx.connection.userId, tableId))) throw new Error("Table not found");
         }
         if (recordId) {
           const r = await ctx.prisma.baseRecord.findFirst({
             where: { id: recordId },
             include: { table: { select: { workspaceId: true } } },
           });
-          if (!r || r.table.workspaceId !== ctx.connection.workspaceId) {
+          if (!r || r.table.workspaceId !== ctx.connection.workspaceId || !(await tableOpens(ctx.prisma, ctx.connection.userId, r.tableId))) {
             throw new Error("Record not found");
           }
         }
@@ -146,7 +164,7 @@ export function getAuditTools(): ToolDefinition[] {
     {
       name: "list_mcp_invocations",
       description:
-        "Read the MCP-tool-invocation audit trail for this workspace — every tool call from every connected assistant, with toolName, paramsSummary, resultStatus (ok|error|insufficient_scope), errorCode, and durationMs. Filters: toolName, resultStatus, connectionId, assistantVendor, since. Returns newest-first.",
+        "Read the MCP-tool-invocation audit trail for this workspace — every tool call from every connected assistant, with toolName, paramsSummary, resultStatus (ok|error|insufficient_scope), errorCode, and durationMs. Filters: toolName, resultStatus, connectionId, assistantVendor, since. Parameters about projects the user cannot open are left out. Returns newest-first.",
       requiredScope: "audit.read",
       inputSchema: {
         type: "object",
@@ -168,35 +186,19 @@ export function getAuditTools(): ToolDefinition[] {
         const assistantVendor = stringArg(args, "assistantVendor");
         const since = stringArg(args, "since");
 
-        const where: Record<string, unknown> = { workspaceId: ctx.connection.workspaceId };
-        if (toolName) where["toolName"] = toolName;
-        if (resultStatus) where["resultStatus"] = resultStatus;
-        if (connectionId) where["connectionId"] = connectionId;
-        if (assistantVendor) where["assistantVendor"] = assistantVendor;
+        const where: Prisma.MCPToolInvocationWhereInput = { workspaceId: ctx.connection.workspaceId };
+        if (toolName) where.toolName = toolName;
+        if (resultStatus) where.resultStatus = resultStatus;
+        if (connectionId) where.connectionId = connectionId;
+        if (assistantVendor) where.assistantVendor = assistantVendor;
         if (since) {
           const d = new Date(since);
           if (Number.isNaN(d.getTime())) throw new Error("since must be a valid ISO timestamp");
-          where["createdAt"] = { gte: d };
+          where.createdAt = { gte: d };
         }
 
-        const rows = await ctx.prisma.mCPToolInvocation.findMany({
-          where,
-          orderBy: { createdAt: "desc" },
-          take: limit,
-          select: {
-            id: true,
-            connectionId: true,
-            userId: true,
-            assistantVendor: true,
-            toolName: true,
-            paramsSummary: true,
-            resultStatus: true,
-            errorCode: true,
-            durationMs: true,
-            createdAt: true,
-          },
-        });
-        return { items: rows, total: rows.length, limit };
+        const items = await listInvocations(ctx.prisma, ctx.connection.userId, where, limit);
+        return { items, total: items.length, limit };
       },
     },
   ];

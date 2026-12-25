@@ -1,32 +1,14 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { CreateProjectViewInput, UpdateProjectViewInput } from "@axon/shared-types";
-
-async function verifyProjectMembership(prisma: PrismaClient, projectId: string, userId: string) {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!project) return null;
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: project.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return null;
-
-  return { project, member };
-}
+import { asMissing, openProject } from "./project-access/index.js";
 
 export async function listViews(
   prisma: PrismaClient,
   projectId: string,
   userId: string,
 ) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Project not found" };
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return access;
 
   const views = await prisma.projectView.findMany({
     where: { projectId },
@@ -42,9 +24,8 @@ export async function createView(
   userId: string,
   data: CreateProjectViewInput,
 ) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Project not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   // If this view is set as default, unset other defaults
   if (data.isDefault) {
@@ -83,9 +64,8 @@ export async function updateView(
     return { error: "NOT_FOUND" as const, message: "View not found" };
   }
 
-  const access = await verifyProjectMembership(prisma, view.projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "View not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openProject(prisma, view.projectId, userId, "change");
+  if ("error" in access) return asMissing(access, "View not found");
 
   // If setting as default, unset other defaults
   if (data.isDefault) {

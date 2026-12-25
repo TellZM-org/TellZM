@@ -1,8 +1,9 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ExternalRecord } from "../../integrations/base/adapter.js";
-import { insertTaskRow, patchTaskRow, sameTaskValue } from "../../services/task.service.js";
+import { assigneeRefusal, insertTaskRow, patchTaskRow, sameTaskValue } from "../../services/task.service.js";
 import { publishTaskChange } from "../../services/task-events.js";
 import { publishRecordWrite } from "../../services/base/base-record.service.js";
+import { canOpen, projectWhere, type ProjectAccess } from "../../services/project-access/index.js";
 import type { WorkflowEvent } from "../../services/workflow/events.js";
 
 type FilterCondition = {
@@ -114,6 +115,14 @@ function applyTransforms(
   return result;
 }
 
+/** The task fields a mapping may fill, as offered in FieldMappingBuilder.tsx. */
+const TASK_FIELDS: ReadonlySet<string> = new Set([
+  "title", "description", "status", "priority", "dueDate", "startDate", "assigneeId", "projectId",
+]);
+
+/** Who a record is written by, and what it may reach: the open projects of the integration's creator (spec 086). */
+export type MappingPerson = { userId: string; access: ProjectAccess };
+
 /**
  * `collect` is given by a bulk caller (the sync worker): the workflow events of the table writes go
  * into it, and the caller publishes the whole batch once (contracts/events.md rule 2). Without it,
@@ -124,9 +133,11 @@ export async function applyMapping(
   mapping: MappingConfig,
   prisma: PrismaClient,
   workspaceId: string,
-  userId: string,
+  by: MappingPerson,
   collect?: WorkflowEvent[],
 ): Promise<Record<string, unknown> | null> {
+  const { userId, access } = by;
+
   // 1. Filter: evaluate conditions
   const conditions = mapping.filterConditions;
   if (conditions && Array.isArray(conditions) && conditions.length > 0) {
@@ -158,16 +169,17 @@ export async function applyMapping(
 
   // Review R3 (spec 078 T076, F2): a mapped projectId arriving through the
   // field map / record must be a project of the integration's workspace —
-  // never a cross-workspace FK.
+  // never a cross-workspace FK — and open to the integration's creator. A
+  // closed one gets the reason of a missing one.
   const mappedProjectId = mapped["projectId"];
   if (typeof mappedProjectId === "string" && mappedProjectId.length > 0) {
     const project = await prisma.project.findFirst({
-      where: { id: mappedProjectId, workspaceId },
+      where: projectWhere(access, { id: mappedProjectId }),
       select: { id: true },
     });
     if (!project) {
       throw new MappingError(
-        "Mapped projectId is not a project of the integration's workspace — record skipped.",
+        "The project of this record does not exist in this workspace, or the integration's creator cannot open it — record skipped.",
       );
     }
   }
@@ -180,6 +192,16 @@ export async function applyMapping(
   }
   if (targetEntity === "base_table") {
     return await applyToBaseTable(externalRecord, mapped, mapping.config ?? null, prisma, workspaceId, userId, collect);
+  }
+
+  // Only what the mapping dialog offers: any other column (the workspace, the creator) would let a record move or
+  // change a task past every check.
+  for (const field of Object.keys(mapped)) if (!TASK_FIELDS.has(field)) delete mapped[field];
+  // The other service often sends a login name. The record is worth more than its assignee.
+  const assigneeId = mapped["assigneeId"];
+  if (assigneeId !== undefined && assigneeId !== null) {
+    const usable = typeof assigneeId === "string" && assigneeId !== "" && (await assigneeRefusal(prisma, workspaceId, assigneeId)) === null;
+    if (!usable) delete mapped["assigneeId"];
   }
 
   // Search for existing task
@@ -206,6 +228,10 @@ export async function applyMapping(
   };
 
   if (existingTask) {
+    if (!canOpen(access, { projectId: existingTask.projectId, taskId: existingTask.id })) {
+      throw new MappingError("The integration's creator cannot open the task this record belongs to — record skipped.");
+    }
+
     // Update existing task
     const updateData: Record<string, unknown> = { ...mapped };
     // projectId is a relation field on TaskUpdateInput — a raw id from the
@@ -240,16 +266,18 @@ export async function applyMapping(
     return { ...mapped, id: existingTask.id, action: "updated" };
   }
 
-  // Create new task — need a projectId from the mapping or first project in workspace
+  // Create new task — need a projectId from the mapping, or the first project the creator can open
   const projectId = mapped["projectId"] as string | undefined;
   let targetProjectId = projectId;
 
   if (!targetProjectId) {
     const firstProject = await prisma.project.findFirst({
-      where: { workspaceId, status: "ACTIVE" },
+      where: projectWhere(access, { status: "ACTIVE" }),
       select: { id: true },
     });
-    if (!firstProject) return null;
+    if (!firstProject) {
+      throw new MappingError("The integration's creator can open no active project of this workspace — record skipped.");
+    }
     targetProjectId = firstProject.id;
   }
 

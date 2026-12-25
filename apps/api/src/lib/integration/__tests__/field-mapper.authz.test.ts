@@ -21,6 +21,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../__tests__/setup.js";
+import { getProjectAccess } from "../../../services/project-access/index.js";
 import { applyMapping, MappingError } from "../field-mapper.js";
 import type { ExternalRecord } from "../../../integrations/base/adapter.js";
 import { publishTaskChange } from "../../../services/task-events.js";
@@ -60,6 +61,8 @@ type World = {
 };
 
 let w: World;
+
+const by = async (userId: string) => ({ userId, access: await getProjectAccess(prisma, userId, w.bWorkspaceId) });
 
 beforeEach(async () => {
   const s = sfx();
@@ -156,7 +159,7 @@ describe("applyMapping → base_table (foreign target must be skipped)", () => {
       },
       prisma,
       w.bWorkspaceId, // what the worker passes: the INTEGRATION's workspace
-      w.attackerId,
+      await by(w.attackerId),
     ).catch((e: unknown) => e);
 
     expect(err, `expected a MappingError, got ${JSON.stringify(err)}`).toBeInstanceOf(MappingError);
@@ -178,7 +181,7 @@ describe("applyMapping → base_table (foreign target must be skipped)", () => {
       },
       prisma,
       w.bWorkspaceId,
-      w.attackerId,
+      await by(w.attackerId),
     );
     expect(result).not.toBeNull();
     expect((result as Record<string, unknown>)["action"]).toBe("inserted");
@@ -202,7 +205,7 @@ describe("applyMapping → routine (foreign target must be skipped)", () => {
       },
       prisma,
       w.bWorkspaceId,
-      w.attackerId,
+      await by(w.attackerId),
     ).catch((e: unknown) => e);
 
     expect(err, `expected a MappingError, got ${JSON.stringify(err)}`).toBeInstanceOf(MappingError);
@@ -224,7 +227,7 @@ describe("applyMapping → routine (foreign target must be skipped)", () => {
       },
       prisma,
       w.bWorkspaceId,
-      w.attackerId,
+      await by(w.attackerId),
     );
     expect(result).not.toBeNull();
     expect((result as Record<string, unknown>)["routineRunId"]).toBe(w.bRoutineRunId);
@@ -248,7 +251,7 @@ describe("applyMapping → task (foreign projectId must be refused)", () => {
       },
       prisma,
       w.bWorkspaceId,
-      w.attackerId,
+      await by(w.attackerId),
     ).catch((e: unknown) => e);
 
     expect(err, `expected a MappingError, got ${JSON.stringify(err)}`).toBeInstanceOf(MappingError);
@@ -267,13 +270,43 @@ describe("applyMapping → task (foreign projectId must be refused)", () => {
       },
       prisma,
       w.bWorkspaceId,
-      w.attackerId,
+      await by(w.attackerId),
     );
     expect(result).not.toBeNull();
     expect((result as Record<string, unknown>)["action"]).toBe("created");
     const tasks = await prisma.task.findMany({ where: { projectId: w.bProjectId } });
     expect(tasks).toHaveLength(1);
     expect(tasks[0]?.workspaceId).toBe(w.bWorkspaceId);
+  });
+});
+
+describe("applyMapping → task (only the fields the dialog offers)", () => {
+  const sync = async (fields: Record<string, unknown>, fieldMap: Record<string, string>) =>
+    applyMapping(
+      { id: "ext-fields", entity: "items", fields, rawPayload: {} },
+      { filterConditions: null, transformRules: null, fieldMap, targetEntity: "task", config: null },
+      prisma,
+      w.bWorkspaceId,
+      await by(w.attackerId),
+    );
+
+  it("a record cannot move its task to another workspace or change who made it", async () => {
+    await sync({ p: w.bProjectId, t: "First" }, { p: "projectId", t: "title" });
+    await sync(
+      { ws: w.aWorkspaceId, who: w.victimId, gone: new Date().toISOString(), t: "Second" },
+      { ws: "workspaceId", who: "creatorId", gone: "deletedAt", t: "title" },
+    );
+    const tasks = await prisma.task.findMany({ where: { title: { in: ["First", "Second"] } } });
+    expect(tasks).toMatchObject([
+      { title: "Second", workspaceId: w.bWorkspaceId, projectId: w.bProjectId, creatorId: w.attackerId, deletedAt: null },
+    ]);
+  });
+
+  it("a record cannot give a task to somebody outside the workspace, or to a login name; the rest of it still arrives", async () => {
+    const map = { p: "projectId", t: "title", a: "assigneeId" };
+    for (const [title, a] of [["First", w.victimId], ["Second", "octocat"], ["Third", ""]]) await sync({ p: w.bProjectId, t: title, a }, map);
+    const tasks = await prisma.task.findMany({ where: { workspaceId: w.bWorkspaceId }, select: { title: true, assigneeId: true } });
+    expect(tasks).toEqual([{ title: "Third", assigneeId: null }]);
   });
 });
 
@@ -295,17 +328,17 @@ describe("applyMapping → task destination publishes what it changes (spec 080 
 
   it("a created task is published once, as a created change", async () => {
     vi.mocked(publishTaskChange).mockClear();
-    const result = await applyMapping(record("First"), mapping, prisma, w.bWorkspaceId, w.attackerId);
+    const result = await applyMapping(record("First"), mapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     expect((result as Record<string, unknown>)["action"]).toBe("created");
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
     expect(vi.mocked(publishTaskChange).mock.calls[0]?.[1].kind).toBe("created");
   });
 
   it("a sync that changes a field publishes one updated change naming that field", async () => {
-    await applyMapping(record("Before"), mapping, prisma, w.bWorkspaceId, w.attackerId);
+    await applyMapping(record("Before"), mapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     vi.mocked(publishTaskChange).mockClear();
 
-    const result = await applyMapping(record("After"), mapping, prisma, w.bWorkspaceId, w.attackerId);
+    const result = await applyMapping(record("After"), mapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     expect((result as Record<string, unknown>)["action"]).toBe("updated");
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
     const change = vi.mocked(publishTaskChange).mock.calls[0]?.[1];
@@ -314,10 +347,10 @@ describe("applyMapping → task destination publishes what it changes (spec 080 
   });
 
   it("a sync that changes nothing writes the row but publishes nothing", async () => {
-    await applyMapping(record("Same"), mapping, prisma, w.bWorkspaceId, w.attackerId);
+    await applyMapping(record("Same"), mapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     vi.mocked(publishTaskChange).mockClear();
 
-    const result = await applyMapping(record("Same"), mapping, prisma, w.bWorkspaceId, w.attackerId);
+    const result = await applyMapping(record("Same"), mapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     expect((result as Record<string, unknown>)["action"]).toBe("updated");
     expect(publishTaskChange).not.toHaveBeenCalled();
   });
@@ -343,11 +376,11 @@ describe("applyMapping → task destination publishes what it changes (spec 080 
     });
     vi.mocked(publishTaskChange).mockClear();
 
-    await applyMapping(dueRecord("2026-12-01T00:00:00.000Z"), dueMapping, prisma, w.bWorkspaceId, w.attackerId);
+    await applyMapping(dueRecord("2026-12-01T00:00:00.000Z"), dueMapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     expect(publishTaskChange).not.toHaveBeenCalled();
 
     // Control: a date that really moved is published, naming the field.
-    await applyMapping(dueRecord("2026-12-02T00:00:00.000Z"), dueMapping, prisma, w.bWorkspaceId, w.attackerId);
+    await applyMapping(dueRecord("2026-12-02T00:00:00.000Z"), dueMapping, prisma, w.bWorkspaceId, await by(w.attackerId));
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
     const change = vi.mocked(publishTaskChange).mock.calls[0]?.[1];
     if (change?.kind === "updated") expect(change.changed).toEqual(["dueDate"]);

@@ -19,9 +19,18 @@ vi.mock("../task-events.js", async (importOriginal) => {
   return { ...actual, publishTaskChange: vi.fn(none), publishTaskChanges: vi.fn(none) };
 });
 
-vi.mock("../task-access.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../task-access.js")>();
-  return { ...actual, verifyTaskAccess: vi.fn(async () => ({ member: { role: "MEMBER" } })) };
+vi.mock("../project-access/index.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../project-access/index.js")>();
+  const member = { role: "MEMBER" };
+  return {
+    ...actual,
+    openTask: vi.fn(async () => ({ member })),
+    openProject: vi.fn(async (_db: unknown, id: string) =>
+      id === "foreign-project"
+        ? { error: "NOT_FOUND", message: "Project not found" }
+        : { project: { id, workspaceId: "ws1" }, member },
+    ),
+  };
 });
 
 vi.mock("../../edition/entitlements.js", async (importOriginal) => {
@@ -388,7 +397,6 @@ describe("cloneTemplate publishes the tasks it copies after its transaction comm
     };
     const db = {
       processTemplate: { findUnique: vi.fn(async () => cloneSource()) },
-      workspaceMember: { findUnique: vi.fn(async () => ({ role: "OWNER" })) },
       $transaction: vi.fn(async (fn: (client: Row) => Promise<unknown>) => fn(tx)),
     } as unknown as PrismaClient;
 

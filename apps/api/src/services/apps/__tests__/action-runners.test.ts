@@ -6,8 +6,7 @@
 
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import type { WorkflowContext } from "@axon/shared-types";
-import { executeAction } from "../../../lib/workflow/action-executor.js";
+import { executeAction, type ExecutorContext } from "../../../lib/workflow/action-executor.js";
 import { seedCanonicalWorkspace } from "../../../__tests__/fixtures.js";
 
 const prisma = new PrismaClient();
@@ -28,8 +27,9 @@ const stubQueues = {
   workflowRules: { add: async () => undefined } as never,
 };
 
-function ctx(payload: Record<string, unknown> = {}): WorkflowContext {
+function ctx(payload: Record<string, unknown> = {}): ExecutorContext {
   return {
+    about: { workspaceId: TEST_WORKSPACE },
     task: {},
     workspace: { id: TEST_WORKSPACE, name: "Test workspace" },
     trigger: { type: "form.submitted", payload },

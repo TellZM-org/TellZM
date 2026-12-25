@@ -2,22 +2,22 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { Search, FileText, Folder, LayoutGrid, Zap, Users, X, Workflow, HelpCircle } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { taskPath } from "@axon/shared-types";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { HELP_LINKS } from "../../lib/help-links";
 import { assignLocation } from "../../lib/navigate";
 import { safeLinkHref } from "../../lib/public-page";
 import { api } from "../../lib/api-client";
+import { openRecentItems, rememberItem, type RecentItem } from "../../lib/recent-items";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useIsGuest, useMe } from "../../hooks/useWorkspace";
+import { useNoProjectsText } from "../access/NoProjects";
 import { DialogContent } from "../ui/DialogContent";
 
-type SearchResult = {
-  id: string;
-  type: "task" | "project" | "page" | "template" | "action" | "member" | "form-process-instance" | "help";
-  title: string;
-  subtitle?: string;
-  url: string;
-};
+type SearchResult = RecentItem;
 
 type Props = {
   workspaceSlug: string;
@@ -71,37 +71,35 @@ function wsPrefix(companySlug: string, workspaceSlug: string): string {
   return `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}`;
 }
 
-const RECENT_KEY = "axon-recent-items";
-
-function getRecent(): SearchResult[] {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY);
-    return raw ? (JSON.parse(raw) as SearchResult[]).slice(0, 5) : [];
-  } catch {
-    return [];
-  }
-}
-
-function getDefaultResults(): SearchResult[] {
-  const recent = getRecent();
-  const recentIds = new Set(recent.map((r) => r.id));
-  return [...recent, ...HELP_RESULTS.filter((h) => !recentIds.has(h.id))];
-}
-
-function addRecent(item: SearchResult) {
-  const current = getRecent().filter((r) => r.id !== item.id);
-  localStorage.setItem(RECENT_KEY, JSON.stringify([item, ...current].slice(0, 5)));
-}
-
 export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
   const router = useRouter();
   const companySlug = useCompanySlug();
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  // Every opening asks again which of the remembered entries are open to the person.
+  const [opening, setOpening] = useState(0);
+  const { data: me } = useMe();
+  const { mayCreateProjects, hasOpenProjects, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
+  const noProjects = useNoProjectsText(workspaceId);
+  const mayCreateProject = !isRightsKnown || mayCreateProjects;
+  const mayCreateTask = !isGuest && hasOpenProjects !== false;
+  const { data: recent } = useQuery({
+    queryKey: ["recent-items", me?.id, workspaceId, opening],
+    queryFn: () => openRecentItems(me?.id ?? "", workspaceId ?? ""),
+    enabled: isOpen && !!me && !!workspaceId,
+    gcTime: 0,
+  });
   const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const recentItems = recent ?? [];
+  const shown = query.trim()
+    ? results
+    : [...recentItems, ...HELP_RESULTS.filter((help) => !recentItems.some((item) => item.id === help.id))];
+  const activeIndex = Math.max(0, shown.findIndex((result) => result.id === activeId));
 
   // Keyboard shortcut
   useEffect(() => {
@@ -117,22 +115,19 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
 
   const matchLocalResults = useCallback((q: string): SearchResult[] => {
     const trimmed = q.trim();
-    if (!trimmed) return getDefaultResults();
+    if (!trimmed) return [];
     const lower = trimmed.toLowerCase();
-    const matchingActions = ACTIONS.filter((a) => a.title.toLowerCase().includes(lower));
+    const matchingActions = ACTIONS.filter(
+      (a) =>
+        a.title.toLowerCase().includes(lower) &&
+        (a.id !== "action-new-project" || mayCreateProject) &&
+        (a.id !== "action-create-task" || mayCreateTask),
+    );
     return [...matchingActions, ...matchHelpResults(trimmed)];
-  }, []);
+  }, [mayCreateProject, mayCreateTask]);
 
   // Search
   const doSearch = useCallback(async (q: string, isStale: () => boolean) => {
-    if (!q.trim()) {
-      if (!isStale()) {
-        setResults(getDefaultResults());
-        setActiveIndex(0);
-      }
-      return;
-    }
-
     const items: SearchResult[] = [];
     const prefix = wsPrefix(companySlug, workspaceSlug);
 
@@ -167,7 +162,7 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
             type: "task",
             title: t.title,
             subtitle: "Task",
-            url: `${prefix}/projects/${t.projectId}/board?taskId=${t.id}`,
+            url: taskPath(workspaceSlug, t.id, companySlug),
           });
         }
       }
@@ -214,7 +209,7 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
 
     if (!isStale()) {
       setResults(items);
-      setActiveIndex(0);
+      setActiveId(null);
     }
   }, [workspaceId, workspaceSlug, companySlug, matchLocalResults]);
 
@@ -223,7 +218,7 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
     if (!isOpen) return;
     let cancelled = false;
     setResults(matchLocalResults(query));
-    setActiveIndex(0);
+    setActiveId(null);
     if (timerRef.current) clearTimeout(timerRef.current);
     if (!query.trim()) return;
     timerRef.current = setTimeout(() => void doSearch(query, () => cancelled), 200);
@@ -237,14 +232,14 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
   useEffect(() => {
     if (isOpen) {
       setQuery("");
-      setResults(getDefaultResults());
-      setActiveIndex(0);
+      setOpening((n) => n + 1);
+      setActiveId(null);
       setTimeout(() => inputRef.current?.focus(), 50);
     }
   }, [isOpen]);
 
   const selectResult = (result: SearchResult) => {
-    addRecent(result);
+    if (me && workspaceId) rememberItem(me.id, workspaceId, result);
     setIsOpen(false);
     // An action is one of this file's constants, so its own address is used
     // (two are relative, as they always were). Every other address — search
@@ -268,13 +263,13 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((i) => (results.length === 0 ? 0 : Math.min(i + 1, results.length - 1)));
+      setActiveId(shown[Math.min(activeIndex + 1, shown.length - 1)]?.id ?? null);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && results[activeIndex]) {
+      setActiveId(shown[Math.max(activeIndex - 1, 0)]?.id ?? null);
+    } else if (e.key === "Enter" && shown[activeIndex]) {
       e.preventDefault();
-      selectResult(results[activeIndex]);
+      selectResult(shown[activeIndex]);
     }
   };
 
@@ -309,13 +304,18 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
           </div>
 
           <div className="max-h-[320px] overflow-y-auto">
-            {results.length === 0 && query && (
+            {noProjects && (
+              <p className="px-4 py-2.5 text-xs text-text-muted border-b border-border">
+                <span className="font-medium text-text">{noProjects.title}.</span> {noProjects.text}
+              </p>
+            )}
+            {shown.length === 0 && query && (
               <div className="py-8 text-center text-sm text-[var(--color-text-muted)]">No results</div>
             )}
-            {results.length === 0 && !query && (
+            {shown.length === 0 && !query && (
               <div className="py-8 text-center text-sm text-[var(--color-text-muted)]">Type to search or use recent items</div>
             )}
-            {results.map((result, i) => {
+            {shown.map((result, i) => {
               const Icon = ICON_MAP[result.type];
               return (
                 <button

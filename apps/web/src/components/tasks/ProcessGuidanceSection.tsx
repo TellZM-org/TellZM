@@ -20,6 +20,7 @@ import {
   type TemplateLink,
   type DecisionTree,
 } from "../../hooks/useTaskGuidance";
+import { useViewOnly } from "../access/ViewOnly";
 import { TiptapEditor } from "../blocks/TiptapEditor";
 
 type ChecklistItemMini = { id: string; title: string };
@@ -30,6 +31,7 @@ type ProcessGuidanceSectionProps = {
 };
 
 export function ProcessGuidanceSection({ taskId, checklistItems = [] }: ProcessGuidanceSectionProps) {
+  const isViewOnly = useViewOnly();
   const { data: response, isLoading } = useTaskGuidance(taskId);
   const updateMutation = useUpdateTaskGuidance(taskId);
   const [expanded, setExpanded] = useState(false);
@@ -77,7 +79,7 @@ export function ProcessGuidanceSection({ taskId, checklistItems = [] }: ProcessG
     );
   }, [guidance]);
 
-  if (isLoading) return null;
+  if (isLoading || (isViewOnly && !hasContent)) return null;
 
   return (
     <div className="px-4 py-3 border-b border-border">
@@ -112,12 +114,13 @@ export function ProcessGuidanceSection({ taskId, checklistItems = [] }: ProcessG
       </button>
 
       {expanded && (
-        <div className="space-y-4 mt-2">
+        <div key={isViewOnly ? "view" : "edit"} className="space-y-4 mt-2">
           <FieldGroup icon={<BookOpen size={11} />} label="RECIPE">
             <div className="border border-border rounded bg-bg">
               <TiptapEditor
                 content={guidance.recipe ?? null}
                 onUpdate={(json) => update({ recipe: json })}
+                editable={!isViewOnly}
                 placeholder="Step-by-step instructions for this task..."
               />
             </div>
@@ -128,6 +131,7 @@ export function ProcessGuidanceSection({ taskId, checklistItems = [] }: ProcessG
               <TiptapEditor
                 content={guidance.quickNotes ?? null}
                 onUpdate={(json) => update({ quickNotes: json })}
+                editable={!isViewOnly}
                 placeholder="Why we do this · common mistakes · tips..."
               />
             </div>
@@ -179,6 +183,7 @@ export function TemplateLinksField({
   links: TemplateLink[];
   onChange: (next: TemplateLink[]) => void;
 }) {
+  const isViewOnly = useViewOnly();
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
@@ -205,16 +210,18 @@ export function TemplateLinksField({
             >
               {link.label}
             </StoredLink>
-            <button
-              onClick={() => remove(i)}
-              className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-            >
-              <X size={12} />
-            </button>
+            {!isViewOnly && (
+              <button
+                onClick={() => remove(i)}
+                className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+              >
+                <X size={12} />
+              </button>
+            )}
           </div>
         ))}
       </div>
-      {adding ? (
+      {isViewOnly ? null : adding ? (
         <div className="flex flex-col gap-1 mt-1.5">
           <input
             value={label}
@@ -271,6 +278,7 @@ function DecisionTreeField({
   onPickBranch: (id: string | null) => void;
   onChange: (next: DecisionTree | null) => void;
 }) {
+  const isViewOnly = useViewOnly();
   const [editing, setEditing] = useState(false);
   const branches = tree?.branches ?? [];
 
@@ -322,6 +330,8 @@ function DecisionTreeField({
       .filter(Boolean) as ChecklistItemMini[];
   }, [localBranchPick, branches, checklistItems]);
 
+  if (isViewOnly && branches.length === 0) return null;
+
   return (
     <FieldGroup icon={<GitBranch size={11} />} label="DECISION TREE">
       {branches.length === 0 && !editing ? (
@@ -354,12 +364,14 @@ function DecisionTreeField({
                   {b.label}
                 </button>
               ))}
-              <button
-                onClick={() => setEditing(true)}
-                className="px-2 py-1 text-xs text-text-muted hover:text-text"
-              >
-                Edit
-              </button>
+              {!isViewOnly && (
+                <button
+                  onClick={() => setEditing(true)}
+                  className="px-2 py-1 text-xs text-text-muted hover:text-text"
+                >
+                  Edit
+                </button>
+              )}
             </div>
           )}
 

@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { SpaceRoleDTO } from "@axon/shared-types";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
+import { seesPerson, withoutAddress, type VisiblePeople } from "../visible-people.service.js";
 
 const ROLE_HIERARCHY: Record<string, number> = {
   viewer: 1,
@@ -163,7 +164,7 @@ export async function setRole(
     update: { role: input.role },
   });
 
-  const subjectName = await resolveSubjectName(prisma, input.subjectType, input.subjectId);
+  const subjectName = await resolveSubjectName(prisma, input.subjectType, input.subjectId, { all: true });
 
   return {
     data: {
@@ -190,6 +191,7 @@ export async function removeRole(
 export async function listRoles(
   prisma: PrismaClient,
   spaceId: string,
+  visible: VisiblePeople,
 ): Promise<ServiceResult<SpaceRoleDTO[]>> {
   const roles = await prisma.spaceRole.findMany({
     where: { spaceId },
@@ -198,7 +200,8 @@ export async function listRoles(
 
   const dtos: SpaceRoleDTO[] = [];
   for (const r of roles) {
-    const subjectName = await resolveSubjectName(prisma, r.subjectType, r.subjectId);
+    if (r.subjectType === "user" && !seesPerson(visible, r.subjectId)) continue;
+    const subjectName = await resolveSubjectName(prisma, r.subjectType, r.subjectId, visible);
     dtos.push({
       id: r.id,
       spaceId: r.spaceId,
@@ -216,10 +219,13 @@ async function resolveSubjectName(
   prisma: PrismaClient,
   subjectType: string,
   subjectId: string,
+  visible: VisiblePeople,
 ): Promise<string> {
   if (subjectType === "user") {
-    const user = await prisma.user.findUnique({ where: { id: subjectId }, select: { name: true, email: true } });
-    return user?.name ?? user?.email ?? "Unknown";
+    const user = await prisma.user.findUnique({ where: { id: subjectId }, select: { id: true, name: true, email: true } });
+    if (!user) return "Unknown";
+    const { name, email } = withoutAddress(visible, user);
+    return name ?? email;
   }
   if (subjectType === "team") {
     const team = await prisma.team.findUnique({ where: { id: subjectId }, select: { name: true } });

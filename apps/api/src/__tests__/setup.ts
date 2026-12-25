@@ -69,6 +69,8 @@ const ROOT_TABLES: readonly string[] = [
   "User",
   "Company",
   "EmailSuppression",
+  // Spec 085: clears the coupons of an offer too; they refer only to it.
+  "Offer",
   // Spec 079: no foreign keys, so nothing reaches it from the roots above.
   "PageBlockLegacy",
   // Feature 081: no foreign keys either (the installation's own rows).

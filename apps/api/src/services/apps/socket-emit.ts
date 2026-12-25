@@ -1,7 +1,8 @@
 // Typed Socket.io emission helper for the Composable Apps feature (056).
 //
-// All app events are workspace-scoped (per research decision 8) — broadcast
-// to `workspace:{workspaceId}` room. No per-app rooms in v1.
+// All app events go to the whole workspace, so they carry ids only (spec 086):
+// a component or an entry can bear the name of a project that is closed to
+// some. No per-app rooms in v1.
 
 import type { SocketService } from "../../lib/socket-service.js";
 import type {

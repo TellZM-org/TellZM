@@ -48,8 +48,10 @@ export type AppComponent = {
   id: string;
   appId: string;
   kind: AppComponentKind;
-  primitiveId: string;
-  label: string;
+  /** Null for a project or page that is closed to the person (spec 086). */
+  primitiveId: string | null;
+  label: string | null;
+  closed?: true;
   sortOrder: number;
   config: Record<string, unknown>;
   createdByApp: boolean;
@@ -71,6 +73,8 @@ export type AppWire = {
   isPrimaryActionWire: boolean;
   sortOrder: number;
   enabled: boolean;
+  /** The settings name a project or page that is closed to the person, so they are left out. */
+  closed?: true;
   createdAt: string;
   updatedAt: string;
 };
@@ -80,7 +84,9 @@ export type AppInstanceStatus = "active" | "archived" | "completed";
 export type AppInstanceRecord = {
   id: string;
   appId: string;
-  name: string;
+  /** Null when its project or page is closed to the person: the record is usually named like it. */
+  name: string | null;
+  closed?: true;
   status: AppInstanceStatus;
   formSubmissionId: string | null;
   projectId: string | null;
@@ -93,6 +99,16 @@ export type AppInstanceRecord = {
   updatedAt: string;
   archivedAt: string | null;
   deletedAt: string | null;
+};
+
+/** A project or page that stayed although it should be deleted with the app or record. A closed one is not named. */
+export type AppKeptPart = { kind: "PROJECT" | "PAGE"; id: string } | { kind: "PROJECT" | "PAGE"; id: null; closed: true };
+
+export type AppDeleteResult = {
+  id: string;
+  deletedAt: string;
+  deletedPrimitives: Array<{ kind: string; id: string }>;
+  keptPrimitives: AppKeptPart[];
 };
 
 export type AppPermission = {

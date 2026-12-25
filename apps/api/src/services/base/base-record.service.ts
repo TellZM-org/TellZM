@@ -21,6 +21,8 @@ import { validateValue, fieldFromDb } from "./field-types.js";
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
 import { runRules } from "./base-table-rules.service.js";
 import { touchTableVersion } from "./table-version.js";
+import { openTableIds } from "./table-access.js";
+import { followsProject } from "../linked-entity.service.js";
 
 const MAX_VALUES_PAYLOAD_BYTES = 256 * 1024;
 
@@ -110,6 +112,11 @@ function toRecord(row: RecordRow): BaseRecord {
   const { __quarantine, ...rest } = values as Record<string, FieldValue> & {
     __quarantine?: Record<string, FieldValue>;
   };
+  // Records are also read without a person (shared views, data APIs). The project or page a form was opened from is not
+  // named here (spec 086); the list of submissions asks for the viewer. A process run can bear the name of its project,
+  // so its name is left to the run itself.
+  const known = !followsProject(row.sourceType ?? "");
+  const named = known && row.sourceType !== "form_process";
   return {
     id: row.id,
     tableId: row.tableId,
@@ -117,8 +124,8 @@ function toRecord(row: RecordRow): BaseRecord {
     __quarantine: __quarantine ?? undefined,
     createdById: row.createdById,
     sourceType: row.sourceType ?? null,
-    sourceEntityId: row.sourceEntityId ?? null,
-    sourceEntityName: row.sourceEntityName ?? null,
+    sourceEntityId: known ? (row.sourceEntityId ?? null) : null,
+    sourceEntityName: named ? (row.sourceEntityName ?? null) : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
@@ -1024,6 +1031,8 @@ export async function listInverseLinks(
   input: {
     targetRecordId: string;
     targetTableId: string;
+    /** Records of a table that is closed to this person are left out. */
+    viewerId: string;
     fromFieldId?: string; // optional — scope to one specific relation field
     limit?: number;
   },
@@ -1046,12 +1055,14 @@ export async function listInverseLinks(
     include: { table: true },
   });
 
-  const matching = relationFields.filter((f) => {
+  const pointing = relationFields.filter((f) => {
     const cfg = f.config as { type?: string; targetTableId?: string };
     if (cfg?.type !== "relation" || cfg.targetTableId !== input.targetTableId) return false;
     if (input.fromFieldId && f.id !== input.fromFieldId) return false;
     return true;
   });
+  const open = await openTableIds(prisma, input.viewerId, pointing.map((f) => f.tableId));
+  const matching = pointing.filter((f) => open.has(f.tableId));
 
   const groups: Array<{
     fromTableId: string;

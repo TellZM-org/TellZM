@@ -29,6 +29,8 @@ import { PAGE_DOCUMENT_BODY_MAX_BYTES } from "@axon/shared-types";
 import { startThrottleFlusher } from "./services/data-table-api/data-table-api-throttle-aggregator.js";
 import { parseUrlEncodedForm } from "./lib/urlencoded-form-parser.js";
 import { setSnapshotEmitter } from "./services/entity-snapshot/entity-snapshot.service.js";
+import { emitAboutPage } from "./services/page/page-live.js";
+import { emitAboutBoard, placeOfBoard } from "./services/diagram/board-live.js";
 import { setRealtimeSocketService } from "./lib/realtime-slot.js";
 import rateLimitPlugin from "./plugins/rate-limit.plugin.js";
 import adminAuthPlugin from "./plugins/admin-auth.plugin.js";
@@ -36,6 +38,8 @@ import permissionPlugin from "./plugins/permission.plugin.js";
 import projectSlugResolverPlugin from "./plugins/project-slug-resolver.plugin.js";
 import { registerHealthRoutes } from "./lib/health.js";
 import { closeAllWorkers } from "./lib/worker-factory.js";
+import { startBackgroundWork, type BackgroundWork } from "./lib/start-background-work.js";
+import { reconcileSchedules } from "./services/schedules/reconcile.service.js";
 import { fireAndForget } from "./lib/fire-and-forget.js";
 import { closeAllQueues } from "./lib/queues.js";
 import { registerRoutes } from "./routes/register-routes.js";
@@ -51,10 +55,6 @@ if (loadedEdition.modules.some((mod) => mod.name === "community")) {
   const { checkInstallation } = await import("./services/installation-state.service.js");
   await checkInstallation();
 }
-
-// A worker takes jobs as soon as its module loads, and jobs ask the edition for plan limits. So the
-// workers load here, after the edition, and never through a static import at the top of this file.
-await import("./workers/start.js");
 
 // 5 MB body cap so the inline attachment audit-log payload (base64-encoded
 // files up to ~2 MB plus envelope) fits comfortably. Default is 1 MB.
@@ -174,8 +174,21 @@ setSnapshotEmitter((event, room, payload) => {
     fastify.log.warn({ event, room }, "[entity-snapshot] non-workspace room — skipping emit");
     return;
   }
+  const about = `snapshot:${event.slice("snapshot:".length)}` as const;
+  // A version of a page is heard by the people who can open its project.
+  const { entityType, entityId, ...rest } = payload as { entityType?: string; entityId?: string };
+  if (entityType === "PAGE" && entityId) {
+    void emitAboutPage(fastify.prisma, entityId, about, { entityType, entityId, ...rest });
+    return;
+  }
+  // So is one of a board on a page.
+  if ((entityType === "WHITEBOARD" || entityType === "DIAGRAM") && entityId) {
+    void placeOfBoard(fastify.prisma, socketService, entityId)
+      .then((place) => emitAboutBoard(socketService, about, place, { entityType, entityId, ...rest }));
+    return;
+  }
   const workspaceId = room.slice("workspace:".length);
-  socketService.emitToWorkspace(workspaceId, event, payload);
+  socketService.emitToWorkspace(workspaceId, about, payload);
 });
 
 // Wire the realtime slot (spec 080 T020, R5). Services, the billing workers and
@@ -204,9 +217,26 @@ registerHealthRoutes(fastify);
 const port = Number(process.env["PORT"] ?? 4000);
 const host = process.env["HOST"] ?? "0.0.0.0";
 
+// The workers load in here, after the edition and once the schedules are in line (lib/start-background-work.ts).
+// The listen below does not wait for them.
+let backgroundWork: BackgroundWork | undefined;
+
 const start = async () => {
   try {
-    await loadedEdition.startWorkers();
+    const background = startBackgroundWork({
+      reconcile: (scope) => reconcileSchedules(fastify.prisma, { scope }),
+      loadCoreWorkers: () => import("./workers/start.js"),
+      startEditionWorkers: () => loadedEdition.startWorkers(),
+      report: (err) => Sentry.captureException(err, { tags: { kind: "background-work" } }),
+      times: { firstRetryMs: 1000, maxRetryMs: 60_000, secondPassMs: 10 * 60_000 },
+    });
+    background.started.catch(async (err: unknown) => {
+      // A worker that cannot load ends the program, as a failed import did before.
+      fastify.log.error(err);
+      await Sentry.flush(2000).catch(() => undefined);
+      process.exit(1);
+    });
+    backgroundWork = background;
     await fastify.listen({ port, host });
     void import("./services/data-table-api/data-table-api-warmup.js")
       .then(({ warmupDataTableApis }) => warmupDataTableApis(fastify.prisma))
@@ -267,10 +297,28 @@ const shutdown = async (signal: string, exitCode = 0): Promise<void> => {
   // The tabs go now, not after the workers: they reconnect to the next process (T084).
   closeSocketTransports();
   stepDone("socket connections");
+  // Before the workers close, so a worker that loads during this shutdown is closed too. Five seconds at most.
+  const backgroundStarted = Date.now();
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      backgroundWork?.stop() ?? Promise.resolve(),
+      new Promise<void>((resolve) => {
+        stopTimer = setTimeout(resolve, 5000);
+      }),
+    ]);
+  } catch (err) {
+    fastify.log.error({ err }, "Background work stop failed — continuing shutdown");
+  } finally {
+    clearTimeout(stopTimer);
+  }
+  const backgroundMs = Date.now() - backgroundStarted;
+  stepDone("background work");
   try {
     // Every BullMQ worker registered by lib/worker-factory.ts closes here, all
-    // at once, within the 25-second drain point (T104).
-    await closeAllWorkers(25000);
+    // at once, within the 25-second drain point (T104). The stop above has
+    // used part of that time, so the total does not grow.
+    await closeAllWorkers(25000 - backgroundMs);
   } catch (err) {
     fastify.log.error({ err }, "Worker drain failed — continuing shutdown");
   }

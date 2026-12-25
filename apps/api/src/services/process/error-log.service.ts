@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
-import { verifyTaskAccess } from "../task-access.js";
+import { getProjectAccess, openTask, taskWhere } from "../project-access/index.js";
+import { openProcess } from "./open-process.js";
 import { patchTaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
 
@@ -19,9 +20,8 @@ export async function reopenTaskWithReason(
   reasonCategory: ErrorReasonCategory | undefined,
   reasonNote: string | undefined,
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
     where: { id: taskId },
@@ -117,24 +117,15 @@ export async function listErrorLogs(
   userId: string,
   filters: { since?: Date; until?: Date; category?: ErrorReasonCategory; limit?: number; offset?: number } = {},
 ) {
-  const template = await prisma.processTemplate.findUnique({
-    where: { id: templateId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: template.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return { error: "NOT_FOUND" as const, message: "Process template not found" };
+  const opened = await openProcess(prisma, templateId, userId, "read");
+  if ("error" in opened) return opened;
+  const access = await getProjectAccess(prisma, userId, opened.process.workspaceId);
 
   const rows = await prisma.processErrorLog.findMany({
     where: {
       processTemplateId: templateId,
+      // Errors of tasks in open runs only.
+      task: taskWhere(access, { assigned: false }),
       ...(filters.since && { createdAt: { gte: filters.since } }),
       ...(filters.until && { createdAt: { ...(filters.since && { gte: filters.since }), lte: filters.until } }),
       ...(filters.category && { reasonCategory: filters.category }),

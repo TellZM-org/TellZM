@@ -6,6 +6,7 @@ import {
   WorkspaceInviteSchema,
   ReactivateMemberSchema,
   TransferWorkspaceOwnershipSchema,
+  ConfirmAccessLossSchema,
   IDENTITY_NOT_EDITABLE,
   SEAT_CHARGE_CONFIRMATION_REQUIRED,
   INVITE_NEEDS_ADMIN,
@@ -19,6 +20,7 @@ import {
   resolveWorkspaceInviteUrlForResponse,
 } from "../services/workspace-invite-delivery.service.js";
 import { recordInvitationLinkCreated } from "../lib/invitation-link-audit.js";
+import { isAccessLoss } from "../services/project-access/index.js";
 import { validate } from "../lib/validate.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
 import { requireCapability } from "../lib/require-capability.js";
@@ -308,7 +310,9 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
               ? 403
               : inviteResult.error === SEAT_CHARGE_CONFIRMATION_REQUIRED
                 ? 409
-                : 400;
+                : inviteResult.error === "NOT_FOUND"
+                  ? 404
+                  : 400;
       // SEAT_CHARGE_CONFIRMATION_REQUIRED carries the cost details the client
       // re-sends the invite with (contracts/api-changes.md, story 2).
       const details = "details" in inviteResult ? inviteResult.details : undefined;
@@ -386,7 +390,9 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
         request.params.workspaceId,
         request.user.id,
         data.userId,
+        validate(ConfirmAccessLossSchema, request.body).confirmAccessLoss,
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if ("error" in result) {
         const status =
           result.error === "NOT_FOUND" ? 404 :

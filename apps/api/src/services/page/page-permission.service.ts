@@ -1,7 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PagePermissionDTO } from "@axon/shared-types";
-import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
+import { factsOf, loadAccessSnapshot, opensProject } from "../project-access/index.js";
 import { notifyPageAccessChanged } from "./live/access-notify.js";
 
 const LEVEL_HIERARCHY: Record<string, number> = {
@@ -11,6 +11,7 @@ const LEVEL_HIERARCHY: Record<string, number> = {
   full: 3,
   admin: 3, // alias
 };
+const NO_ACCESS = -1;
 
 type PermissionRow = Prisma.PagePermissionGetPayload<{
   include: { grantedBy: { select: { name: true } } };
@@ -31,6 +32,61 @@ function permToDTO(row: PermissionRow): PagePermissionDTO {
 
 // ─── Check Access ───────────────────────────────────────────
 
+/**
+ * What each of these people may do with a page, as a level of LEVEL_HIERARCHY. People who may not open it are missing.
+ *
+ * Only active members of the page's live workspace have access at all (spec 078 R5). A page of a project follows the
+ * project (spec 086 R15): while the project is closed to a person, only a share of the page itself opens it, with the
+ * person, one of their teams or the whole workspace. The author and admins have no exception there. Otherwise the author,
+ * owners and admins may do everything, and every member may read.
+ */
+async function pageLevels(
+  prisma: PrismaClient,
+  pageId: string,
+  userIds: readonly string[],
+  live: { deletedAt?: null },
+): Promise<Map<string, number>> {
+  const levels = new Map<string, number>();
+  const page = await prisma.page.findFirst({
+    where: { id: pageId, ...live },
+    select: { workspaceId: true, ownerId: true, projectId: true },
+  });
+  if (!page) return levels;
+
+  // A page stays when its project is deleted; whoever could open the project keeps it.
+  const [snapshot, shares] = await Promise.all([
+    loadAccessSnapshot(prisma, page.workspaceId, { userIds, withDeletedProjects: true }),
+    prisma.pagePermission.findMany({ where: { pageId }, select: { subjectType: true, subjectId: true, level: true } }),
+  ]);
+  const teamIds = shares.filter((share) => share.subjectType === "team").map((share) => share.subjectId);
+  const inTeams =
+    teamIds.length === 0
+      ? []
+      : await prisma.teamMember.findMany({
+          where: { teamId: { in: teamIds }, userId: { in: [...userIds] } },
+          select: { teamId: true, userId: true },
+        });
+
+  for (const userId of new Set(userIds)) {
+    const facts = factsOf(snapshot, userId);
+    const type = snapshot.people.get(userId)?.type;
+    if (facts === null || type === undefined) continue;
+    let level = NO_ACCESS;
+    if (page.projectId === null || opensProject(facts, page.projectId)) {
+      level = page.ownerId === userId || type === "OWNER" || type === "ADMIN" ? LEVEL_HIERARCHY["full"]! : LEVEL_HIERARCHY["view"]!;
+    }
+    for (const share of shares) {
+      const reaches =
+        (share.subjectType === "user" && share.subjectId === userId) ||
+        (share.subjectType === "workspace" && share.subjectId === page.workspaceId) ||
+        (share.subjectType === "team" && inTeams.some((row) => row.teamId === share.subjectId && row.userId === userId));
+      if (reaches) level = Math.max(level, LEVEL_HIERARCHY[share.level] ?? NO_ACCESS);
+    }
+    if (level > NO_ACCESS) levels.set(userId, level);
+  }
+  return levels;
+}
+
 export async function checkPageAccess(
   prisma: PrismaClient,
   pageId: string,
@@ -41,67 +97,14 @@ export async function checkPageAccess(
   // `allowDeleted` lets callers that legitimately act on a soft-deleted page
   // (e.g. restore) still run the full membership/permission check; default
   // keeps the deletedAt:null filter so every existing caller is unchanged.
-  const page = await prisma.page.findFirst({
-    where: { id: pageId, ...(opts?.allowDeleted ? {} : { deletedAt: null }) },
-    select: { workspaceId: true, ownerId: true },
-  });
-  if (!page) return false;
+  const levels = await pageLevels(prisma, pageId, [userId], opts?.allowDeleted ? {} : { deletedAt: null });
+  return (levels.get(userId) ?? NO_ACCESS) >= LEVEL_HIERARCHY[minLevel]!;
+}
 
-  // Owner shortcut — only while the owner is an ACTIVE member of the page's
-  // LIVE workspace (spec 078 R5): a deactivated owner, an owner whose
-  // membership was removed, or an owner of a soft-deleted workspace holds no
-  // page access here.
-  if (page.ownerId === userId && (await isActiveWorkspaceMember(prisma, page.workspaceId, userId))) {
-    return true;
-  }
-
-  // Workspace admin/owner bypass
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: page.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return false;
-  if (member.role === "OWNER" || member.role === "ADMIN") return true;
-
-  // Check explicit PagePermission for user
-  const userPerm = await prisma.pagePermission.findFirst({
-    where: { pageId, subjectType: "user", subjectId: userId },
-  });
-  if (userPerm && (LEVEL_HIERARCHY[userPerm.level] ?? -1) >= (LEVEL_HIERARCHY[minLevel] ?? 0)) {
-    return true;
-  }
-
-  // Check workspace-level permission
-  const workspacePerm = await prisma.pagePermission.findFirst({
-    where: { pageId, subjectType: "workspace", subjectId: page.workspaceId },
-  });
-  if (workspacePerm && (LEVEL_HIERARCHY[workspacePerm.level] ?? -1) >= (LEVEL_HIERARCHY[minLevel] ?? 0)) {
-    return true;
-  }
-
-  // Check team-level permissions
-  const teams = await prisma.teamMember.findMany({
-    where: { userId },
-    select: { teamId: true },
-  });
-  if (teams.length > 0) {
-    const teamIds = teams.map((t) => t.teamId);
-    const teamPerm = await prisma.pagePermission.findFirst({
-      where: { pageId, subjectType: "team", subjectId: { in: teamIds } },
-      orderBy: { level: "desc" },
-    });
-    if (teamPerm && (LEVEL_HIERARCHY[teamPerm.level] ?? -1) >= (LEVEL_HIERARCHY[minLevel] ?? 0)) {
-      return true;
-    }
-  }
-
-  // For workspace members with no explicit permission, grant view access by default
-  if (minLevel === "view") return true;
-
-  return false;
+/** Which of these people can read the page: for messages about it. */
+export async function whoCanReadPage(prisma: PrismaClient, pageId: string, userIds: readonly string[]): Promise<Set<string>> {
+  if (userIds.length === 0) return new Set();
+  return new Set((await pageLevels(prisma, pageId, userIds, { deletedAt: null })).keys());
 }
 
 // ─── Grant Permission ───────────────────────────────────────
@@ -222,6 +225,12 @@ export async function listPermissions(
 }
 
 // ─── Guard helpers (spec 078) ───────────────────────────────
+
+/** `opens` of the workspace guard: a page the person cannot read answers like a missing one (spec 086 R15). */
+export function pageInUrlOpens(opts?: { allowDeleted?: boolean }) {
+  return async (prisma: PrismaClient, params: Record<string, string | undefined>, userId: string): Promise<boolean> =>
+    params["pageId"] === undefined || checkPageAccess(prisma, params["pageId"], userId, "view", opts);
+}
 
 /**
  * Workspace resolver for the restore route: a soft-deleted page still resolves

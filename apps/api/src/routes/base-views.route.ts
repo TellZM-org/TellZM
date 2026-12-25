@@ -6,6 +6,7 @@ import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
 import { workspaceGuard, resolveBaseView } from "../lib/workspace-guard.js";
 import * as viewService from "../services/base/base-view.service.js";
+import { tableInUrlOpens } from "../services/base/table-access.js";
 
 const SourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("custom"), id: z.string().min(1) }),
@@ -86,6 +87,7 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { viewId: resolveBaseView },
+      opens: tableInUrlOpens,
       rights: {
         "POST /workspaces/:workspaceId/base-views": { minRole: "MEMBER" },
         "PATCH /base-views/:viewId": { minRole: "MEMBER" },
@@ -139,7 +141,7 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
       // Private at creation — emit only to creator
       fastify.socketService?.emitToUser(request.user.id, "base:view_updated", {
         workspaceId: request.params.workspaceId,
-        view: result.data,
+        viewId: result.data.id,
       });
       return reply.status(201).send(success(result.data));
     },
@@ -165,12 +167,12 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
       if (result.data.privacy === "workspace") {
         fastify.socketService?.emitToWorkspace(result.data.workspaceId, "base:view_updated", {
           workspaceId: result.data.workspaceId,
-          view: result.data,
+          viewId: result.data.id,
         });
       } else {
         fastify.socketService?.emitToUser(result.data.createdById, "base:view_updated", {
           workspaceId: result.data.workspaceId,
-          view: result.data,
+          viewId: result.data.id,
         });
       }
       return reply.send(success(result.data));
@@ -186,7 +188,7 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       fastify.socketService?.emitToUser(request.user.id, "base:view_updated", {
         workspaceId: result.data.workspaceId,
-        view: result.data,
+        viewId: result.data.id,
       });
       return reply.status(201).send(success(result.data));
     },
@@ -300,6 +302,7 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
       // additionally restricts restore to the view's creator.
       preHandler: workspaceGuard({
         resolvers: { viewId: viewService.resolveBaseViewAnyState },
+        opens: tableInUrlOpens,
         rights: { "POST /base-views/:viewId/restore": { minRole: "MEMBER" } },
       }),
     },

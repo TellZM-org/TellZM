@@ -6,6 +6,7 @@ import { API_URL, getAuthHeader } from "../../lib/api-client";
 import { StoredLink } from "../ui/StoredLink";
 import { safeAttachmentHref } from "../../lib/public-page";
 import { notifyPlanLimitFromApi } from "@edition/client-events";
+import { useViewOnly } from "../access/ViewOnly";
 
 type Attachment = {
   id: string;
@@ -30,6 +31,7 @@ function formatSize(bytes: number): string {
 }
 
 export function AttachmentSection({ taskId, attachments: initialAttachments, onDelete }: AttachmentSectionProps) {
+  const isViewOnly = useViewOnly();
   const [isDragOver, setIsDragOver] = useState(false);
   const [items, setItems] = useState<Attachment[]>(initialAttachments ?? []);
   const [uploading, setUploading] = useState(false);
@@ -99,7 +101,7 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (!taskId) return;
+    if (!taskId || isViewOnly) return;
     const file = e.dataTransfer.files?.[0];
     if (file) void upload(file);
   };
@@ -140,7 +142,7 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
     <div
       className="px-4 py-3 border-b border-border relative"
       onDragOver={(e) => {
-        if (!taskId) return;
+        if (!taskId || isViewOnly) return;
         e.preventDefault();
         setIsDragOver(true);
       }}
@@ -157,7 +159,7 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
         <Paperclip size={14} className="text-text-muted" />
         <span className="text-sm font-medium text-text">Attachments</span>
         <span className="text-xs text-text-muted">({items.length})</span>
-        {taskId && (
+        {taskId && !isViewOnly && (
           <button
             onClick={() => inputRef.current?.click()}
             disabled={uploading}
@@ -204,17 +206,20 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
               <StoredLink href={att.url} kind="attachment" unsafe="none" title={`Download ${att.name}`} className="text-text-muted hover:text-text">
                 <Download size={14} />
               </StoredLink>
-              <button
-                onClick={() => handleDelete(att.id)}
-                className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-              >
-                <X size={14} />
-              </button>
+              {!isViewOnly && (
+                <button
+                  onClick={() => handleDelete(att.id)}
+                  className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+                  aria-label={`Delete ${att.name}`}
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
           ))}
         </div>
       ) : (
-        <p className="text-xs text-text-muted">{taskId ? "Drag files here or click Upload" : "No attachments"}</p>
+        <p className="text-xs text-text-muted">{taskId && !isViewOnly ? "Drag files here or click Upload" : "No attachments"}</p>
       )}
     </div>
   );

@@ -73,6 +73,7 @@ export async function notifyAutomationLimitRefusedDaily(
           typeKey: "billing.automation_limit_refused",
           userId,
           workspaceId: null,
+          about: null,
           title: `A ${refusal.automationKind} run hit its plan limit`,
           body: `"${refusal.automationName}" was refused: ${refusal.reason} Manage the plan from the billing page.`,
           data: {

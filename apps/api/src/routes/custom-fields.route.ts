@@ -9,7 +9,7 @@ export default async function customFieldsRoute(fastify: FastifyInstance) {
   fastify.get<{ Params: { projectId: string } }>("/projects/:projectId/custom-fields", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const result = await cfService.getFieldsForProject(fastify.prisma, request.params.projectId, request.user.id);
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return reply.status(result.error === "NOT_FOUND" ? 404 : 403).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
 
@@ -17,7 +17,7 @@ export default async function customFieldsRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const data = validate(CreateCustomFieldSchema, request.body);
     const result = await cfService.createField(fastify.prisma, request.params.projectId, request.user.id, data);
-    if (isServiceError(result)) return reply.status(403).send(error(result.error, result.message));
+    if (isServiceError(result)) return reply.status(result.error === "NOT_FOUND" ? 404 : 403).send(error(result.error, result.message));
     return reply.status(201).send(success(result.data));
   });
 

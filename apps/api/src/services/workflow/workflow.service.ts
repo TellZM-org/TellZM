@@ -5,6 +5,9 @@ import { reportError } from "../../lib/instrument.js";
 import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
 import { hasCapability } from "../permission-resolver.service.js";
 import {
+  closedReference,
+  describeProblem,
+  keptRules,
   nextScheduledRunFor,
   refreshScheduledRuns,
   writeWorkflowDefinition,
@@ -29,6 +32,7 @@ import {
   type NamedWorkflowRef,
   type StoredVersion,
 } from "./approval.service.js";
+import { canOpen, getProjectAccess, openProject } from "../project-access/index.js";
 import { isPendingInvite } from "../invite.service.js";
 import { maskHeaderSecrets } from "../../lib/workflow/header-secrets.js";
 import { assertCanTurnOnRules, definitionTurnOnRefusal, markWorkflowTurnedOn } from "./usage.service.js";
@@ -75,10 +79,9 @@ export type WorkflowPermissions = {
 /** The latest run of a rule, as the summary shows it (T064): its status and when it started. */
 export type RuleLastRun = { status: workflowV2.RunListStatus; startedAt: Date };
 
-/** A stored run status as the API shows it: a run still in progress is RUNNING, an old SKIPPED is NOT_MATCHED. */
+/** A stored run status as the API shows it: a run still in progress is RUNNING. */
 export function listStatusOf(status: string): workflowV2.RunListStatus {
   if (status === "PENDING" || status === "RUNNING") return "RUNNING";
-  if (status === "SKIPPED") return "NOT_MATCHED";
   return isRunStatus(status) ? status : "RUNNING";
 }
 
@@ -190,14 +193,6 @@ async function permissionsFor(prisma: PrismaClient, access: WorkflowAccess, user
 export async function workspaceOfWorkflow(prisma: PrismaClient, workflowId: string): Promise<string | null> {
   const row = await prisma.workflow.findUnique({ where: { id: workflowId }, select: { workspaceId: true } });
   return row?.workspaceId ?? null;
-}
-
-async function projectInWorkspace(prisma: PrismaClient, projectId: string, workspaceId: string): Promise<boolean> {
-  const row = await prisma.project.findFirst({
-    where: { id: projectId, workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  return row !== null;
 }
 
 // ─── Detail and summary ──────────────────────────────────────────────
@@ -336,6 +331,13 @@ export async function listWorkflows(
   if (member === null) return { error: "FORBIDDEN", message: "Not a workspace member" };
   if (member.role === "GUEST") return { error: "FORBIDDEN", message: "Insufficient permissions" };
 
+  // A closed project has no workflows to show, like a missing one. In the whole list a workflow of a closed project
+  // stays: its row holds the project's id and no name.
+  if (filter.projectId !== undefined) {
+    const access = await getProjectAccess(prisma, userId, workspaceId);
+    if (!canOpen(access, { projectId: filter.projectId })) return { data: [] };
+  }
+
   const where: Prisma.WorkflowWhereInput = { workspaceId };
   if (filter.projectId !== undefined) where.projectId = filter.projectId;
   if (filter.q !== undefined && filter.q !== "") {
@@ -391,8 +393,10 @@ export async function createWorkflow(
     recipe = built.definition;
   }
   const projectId = recipe?.projectId ?? body.projectId ?? null;
-  if (projectId !== null && !(await projectInWorkspace(prisma, projectId, workspaceId))) {
-    return { error: "NOT_FOUND", message: "Project not found" };
+  if (projectId !== null) {
+    const opened = await openProject(prisma, projectId, userId, "change");
+    if ("error" in opened) return opened;
+    if (opened.project.workspaceId !== workspaceId) return { error: "NOT_FOUND", message: "Project not found" };
   }
 
   // No workflow-count limit (contracts/api.md). Always created off.
@@ -483,6 +487,14 @@ export async function duplicateWorkflow(
   if (rules === null) {
     return { error: "WORKFLOW_NEEDS_CONVERSION", message: "A rule of this workflow needs converting before it can be copied" };
   }
+  const closed = await closedReference(prisma, {
+    workspaceId: source.workspaceId,
+    projectId: source.projectId,
+    ownerId: userId,
+    saverId: userId,
+    rules,
+  });
+  if (closed !== null) return { error: "VALIDATION", message: describeProblem(closed.problem), details: closed.problem };
 
   const now = new Date();
   const copy = await prisma.$transaction(async (tx) => {
@@ -588,6 +600,13 @@ export async function updateWorkflow(
     if (targetIsAdmin && !actorIsAdmin) {
       return { error: "FORBIDDEN", message: "Only an admin can make an admin the owner" };
     }
+    const { workspaceId, projectId } = access.workflow;
+    const rules = (await storedRules(prisma, workflowId)) ?? [];
+    const closed = await closedReference(prisma, { workspaceId, projectId, ownerId: patch.ownerId, saverId: userId, rules });
+    if (closed !== null) {
+      const message = closed.to === "owner" ? "The new owner cannot open a project or page this workflow names" : describeProblem(closed.problem);
+      return { error: "VALIDATION", message, details: closed.problem };
+    }
     data.ownerId = patch.ownerId;
   }
 
@@ -683,24 +702,27 @@ function authorityProblem(
  * the outer client, before the save's transaction opens (fix round 24d): a large save must not reach the
  * interactive transaction's timeout while it reads them. Only a boundary refusal stops the save: the target is
  * outside the workspace, or the owner cannot see the project. A capability refusal does not stop it: the step
- * becomes elevated and the save waits for an admin's approval (requestOrClear, T100).
+ * becomes elevated and the save waits for an admin's approval (requestOrClear, T100). In a rule the save leaves as it
+ * is only the owner is asked, as for its references (keptRules).
  */
 async function saveBoundaryProblem(
   prisma: PrismaClient,
   input: DefinitionWriteInput,
-  rules: Parameters<SaveAuthorityCheck>[0],
+  save: { projectId?: string | null; rules: Parameters<SaveAuthorityCheck>[0] },
 ): Promise<DefinitionProblem | null> {
   const workflow = await prisma.workflow.findUnique({
     where: { id: input.workflowId },
-    select: { id: true, workspaceId: true, ownerId: true },
+    select: { id: true, workspaceId: true, projectId: true, ownerId: true },
   });
   // A workflow that is not there is refused by the write itself.
   if (workflow === null) return null;
 
   // A rule new in this save has no id yet: name it by its place, so the problem points at it.
-  const named = rules.map((rule, index) => ({ ...rule, id: rule.id ?? `new-${index}` }));
-  const analysis = await analyseDefinition(prisma, workflow, { rules: named }, input.actorId);
-  const boundary = analysis.boundary[0];
+  const named = save.rules.map((rule, index) => ({ ...rule, id: rule.id ?? `new-${index}` }));
+  const kept = await keptRules(prisma, workflow, save);
+  const changed = await analyseDefinition(prisma, workflow, { rules: named.filter((_, index) => !kept.has(index)) }, input.actorId);
+  const asBefore = await analyseDefinition(prisma, workflow, { rules: named.filter((_, index) => kept.has(index)) });
+  const boundary = changed.boundary[0] ?? asBefore.boundary[0];
   return boundary === undefined ? null : authorityProblem(named, boundary, boundary.reason);
 }
 
@@ -750,7 +772,7 @@ async function saveDefinitionCore(prisma: PrismaClient, input: DefinitionWriteIn
   // write refuses it with its shape problem. The version guard still runs first inside the transaction, so a
   // stale save reports its conflict whatever the rights say.
   const parsed = workflowV2.WorkflowDefinitionSaveSchema.safeParse(input.save);
-  const boundary = parsed.success ? await saveBoundaryProblem(prisma, input, parsed.data.rules) : null;
+  const boundary = parsed.success ? await saveBoundaryProblem(prisma, input, parsed.data) : null;
   const plan = parsed.success ? await turnedOnRefusal(prisma, input.workflowId, parsed.data.rules) : null;
   if (plan !== null) return plan;
 

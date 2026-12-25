@@ -1144,17 +1144,14 @@ describe("socket event emission", () => {
     const updateEvent = emitted.find((e) => e.event === "snapshot:updated");
     expect(updateEvent, "snapshot:updated should have been emitted").toBeDefined();
     expect(updateEvent!.room).toBe(`workspace:${workspace.id}`);
-    expect(updateEvent!.payload).toEqual({
-      snapshotId: snap!.id,
-      label: "Production cut",
-    });
+    // The label is text somebody typed: the event names the version only (spec 086).
+    expect(updateEvent!.payload).toEqual({ snapshotId: snap!.id });
 
-    // Clearing the label also emits with `label: null`.
     emitted = [];
     await relabelSnapshot(prisma, snap!.id, null);
     const cleared = emitted.find((e) => e.event === "snapshot:updated");
     expect(cleared).toBeDefined();
-    expect(cleared!.payload).toEqual({ snapshotId: snap!.id, label: null });
+    expect(cleared!.payload).toEqual({ snapshotId: snap!.id });
   });
 
   it("emits snapshot:deleted when deleteSnapshot removes the row", async () => {

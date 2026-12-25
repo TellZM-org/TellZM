@@ -2,13 +2,15 @@
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSocketEvent, useSocketReconnect } from "./socket";
+import { useSocketEvent } from "./socket";
+import { useAccessMayHaveChanged } from "./useAccessMayHaveChanged";
 import { useTaskStore } from "../stores/tasks.store";
 import { useProjectStore } from "../stores/projects.store";
 import { useWorkspaceStore } from "../stores/workspace.store";
 import { qk } from "./queryKeys";
 import { invalidateProjectTaskQueries, invalidateTaskListQueries } from "./invalidate-project-task-queries";
 import { useSocketConnection } from "./useSocketConnection";
+import { useReportSocketEvents } from "../hooks/useReportSocketEvents";
 import { useWorkflowSocketEvents } from "../hooks/useWorkflowSocketEvents";
 import { useSpaceSocketEvents } from "../hooks/useSpaceSocketEvents";
 
@@ -66,6 +68,17 @@ function SocketBridgeInner() {
     void queryClient.invalidateQueries({ queryKey: ["tasks"] });
   });
 
+  // The task went to another project (spec 086). Who sees that project gets `task:moved` as well.
+  useSocketEvent("task:left", (data) => {
+    taskApply("task:left", data);
+    const taskId = data["taskId"];
+    const projectId = data["projectId"];
+    if (typeof taskId !== "string" || typeof projectId !== "string") return;
+    void queryClient.invalidateQueries({ queryKey: qk.task(taskId) });
+    invalidateTaskListQueries(queryClient, taskId);
+    invalidateProjectTaskQueries(queryClient, projectId);
+  });
+
   // Section events
   useSocketEvent("section:reordered", (data) => {
     const projectId = data["projectId"] as string | undefined;
@@ -99,10 +112,7 @@ function SocketBridgeInner() {
     if (view === null) {
       clearPresence(userId);
     } else {
-      setPresence(userId, {
-        view,
-        taskId: (data["taskId"] as string | null) ?? null,
-      });
+      setPresence(userId, { view });
     }
   });
 
@@ -131,6 +141,7 @@ function SocketBridgeInner() {
   // A workflow changed or was deleted (spec 080, T125): the detail, lists, approvals and usage read it again.
   useWorkflowSocketEvents();
   useSpaceSocketEvents();
+  useReportSocketEvents();
 
   // Notification events
   useSocketEvent("notification:new", () => {
@@ -270,11 +281,6 @@ function SocketBridgeInner() {
     void queryClient.invalidateQueries({ queryKey: ["breadcrumb-page", pageId] });
   });
 
-  // Reconnect: invalidate all queries to catch up
-  useSocketReconnect(() => {
-    void queryClient.invalidateQueries();
-  });
-
   // Stale presence cleanup every 60s
   useEffect(() => {
     const interval = setInterval(() => {
@@ -291,6 +297,18 @@ export function SocketBridge() {
   // useSocketEvent binds to a live getSocket() instead of null. Flag off → the
   // hook returns false, we render null, and behaviour is identical to today.
   const ready = useSocketConnection();
+  const queryClient = useQueryClient();
+
+  // What the person may see changed (spec 086), or events were missed: rights and everything on the screen are read
+  // again, and what is not on the screen is forgotten, so that nothing of a closed project shows up from memory.
+  // Asked here and not in the inner component, which goes away while the workspace changes.
+  useAccessMayHaveChanged(() => {
+    useTaskStore.setState({ tasks: {}, tasksBySection: {}, _pendingMoves: {} });
+    useProjectStore.setState({ projects: {} });
+    queryClient.removeQueries({ type: "inactive" });
+    void queryClient.invalidateQueries();
+  });
+
   if (!ready) return null;
   return <SocketBridgeInner />;
 }

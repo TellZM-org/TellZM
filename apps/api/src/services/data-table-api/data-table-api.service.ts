@@ -24,6 +24,8 @@ import { normalizeAllowlistIps } from "./data-table-api-access.helper.js";
 import { invalidateEndpointRateConfig } from "./data-table-api-rate-config-cache.js";
 import { assertCapability } from "../../edition/entitlements.js";
 import { apiPublicUrl } from "../../lib/public-urls.js";
+import { tableOpens } from "../base/table-access.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
 
 /**
  * Reference field types that must never appear in `writableFieldIds`.
@@ -64,49 +66,31 @@ function endpointUrlFor(token: string): string {
 }
 
 /**
- * Whether `userId` may access `tableId` under the existing base-table access
- * model.
- *
- * Reuses the exact rule enforced by `requireRecordAccess` in
- * `apps/api/src/lib/require-record-access.ts` (the guard on the base-record
- * routes): resolve the table's `workspaceId`, then require an **active**
- * `WorkspaceMember` row for that user in that workspace. Membership — not a
- * separate capability — is the baseline; there is no table-level permission
- * in the role model, so this is deliberately the same check rather than a
- * new one invented for this feature.
+ * Whether `userId` may access `tableId`: the one rule for data tables
+ * (`services/base/table-access.ts`), as on the record routes.
  */
 export async function canAccessTable(
   prisma: PrismaClient,
   userId: string,
   tableId: string,
 ): Promise<boolean> {
-  const table = await prisma.baseTable.findUnique({
-    where: { id: tableId },
-    select: { workspaceId: true },
-  });
-  if (!table) return false;
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId: table.workspaceId, userId } },
-    select: { isActive: true, workspace: { select: { deletedAt: true } } },
-  });
-
-  return !!member && member.isActive && member.workspace.deletedAt === null;
+  return tableOpens(prisma, userId, tableId);
 }
 
 /**
- * VR-6 (governance): only the endpoint's creator or a workspace admin
- * (OWNER/ADMIN role) may edit/disable/delete it or manage its keys. Reuses
- * the existing `isWorkspaceAdmin` helper (`services/process/permissions.ts`)
- * — the same OWNER/ADMIN-role check already used across the repo — rather
- * than inventing a parallel admin rule for this feature.
+ * VR-6 (governance): only the endpoint's creator, while they are a member and
+ * no guest (spec 086 FR-015), or a workspace admin (OWNER/ADMIN role) may
+ * edit/disable/delete it or manage its keys. Reuses the existing
+ * `isWorkspaceAdmin` helper (`services/process/permissions.ts`) — the same
+ * OWNER/ADMIN-role check already used across the repo — rather than inventing
+ * a parallel admin rule for this feature.
  */
 export async function canManageDataTableApi(
   prisma: PrismaClient,
   userId: string,
   row: { createdById: string; workspaceId: string },
 ): Promise<boolean> {
-  if (row.createdById === userId) return true;
+  if (row.createdById === userId && (await mayChangeWorkspace(prisma, row.workspaceId, userId))) return true;
   return isWorkspaceAdmin(prisma, row.workspaceId, userId);
 }
 
@@ -229,6 +213,7 @@ export async function createDataTableApi(
   if (!hasAccess) {
     return { error: "FORBIDDEN", message: "You do not have access to this table" };
   }
+  if (!(await mayChangeWorkspace(prisma, table.workspaceId, userId))) return GUEST_REFUSED;
 
   // Spec 078 T165: the data-table public API is the dataApis plan capability.
   // The gate covers CREATING an endpoint; existing endpoints and their reads

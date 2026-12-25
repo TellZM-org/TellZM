@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { CreateWorkspaceInput, UpdateWorkspaceInput } from "@axon/shared-types";
+import type { CreateWorkspaceInput, UpdateWorkspaceInput, WorkspaceInviteInput } from "@axon/shared-types";
 import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { generateSlug } from "../lib/slugify.js";
 import type { DetailedError, ServiceResult } from "../lib/service-result.js";
@@ -10,23 +10,21 @@ import {
   countSeatCapAdds,
   scheduleSeatSync,
 } from "../edition/entitlements.js";
+import type { SeatPreviewInput } from "../edition/ports.js";
 import {
   isPendingInvite,
   issueInviteToken,
   normalizeInviteEmail,
 } from "./invite.service.js";
 import { endWorkspaceAccess } from "./access-cutoff.service.js";
+import { canOpen, changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal } from "./project-access/index.js";
+import { managesMembersOfAll } from "./project.service.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 import { notifyUserAccessChanged } from "./page/live/access-notify.js";
 import { handleOwnerLeft, notifyOwnerLeft, type OwnerLeftNotice } from "./workflow/owner-left.service.js";
 import { publishMemberJoined } from "./workflow/member-events.js";
 import { assertWorkspaceInviteDeliverable } from "./workspace-invite-delivery.service.js";
 import { INVITE_NEEDS_ADMIN } from "@axon/shared-types";
-
-type WorkspaceInviteInput = {
-  email: string;
-  role: "MEMBER" | "ADMIN";
-  confirmSeatCharge?: boolean;
-};
 
 type WorkspaceServiceError = {
   error:
@@ -54,28 +52,27 @@ export async function getWorkspaceCompanyId(
   return ws?.companyId ?? null;
 }
 
-async function assertWorkspaceSeatCap(
+/**
+ * May these people take the seats they need? There must be room under the plan's seat cap, and a seat that is added to a
+ * paid subscription must be confirmed with its cost (feature 078).
+ */
+export async function assertSeats(
   prisma: PrismaClient,
   workspaceId: string,
-  input: { addUserIds?: string[]; addEmails?: string[] },
+  input: SeatPreviewInput,
   actorUserId: string,
+  confirmSeatCharge: boolean | undefined,
 ): Promise<{ ok: true } | { ok: false; error: DetailedError }> {
   const companyId = await getWorkspaceCompanyId(prisma, workspaceId);
   if (!companyId) {
     return { ok: true };
   }
   const adding = await countSeatCapAdds(prisma, companyId, input);
-  if (adding === 0) {
-    return { ok: true };
+  if (adding > 0) {
+    const gate = await assertCanCreate(prisma, { companyId }, "seat", { adding, actorUserId });
+    if (!gate.ok) return gate;
   }
-  const gate = await assertCanCreate(prisma, { companyId }, "seat", {
-    adding,
-    actorUserId,
-  });
-  if (!gate.ok) {
-    return gate;
-  }
-  return { ok: true };
+  return assertSeatChargeConfirmed(prisma, companyId, input, confirmSeatCharge);
 }
 
 export async function syncWorkspaceCompanySeats(
@@ -303,6 +300,7 @@ export async function listMembers(
     where: { workspaceId, userId, isActive: true },
   });
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
 
   // Deliberately NOT filtered to isActive: true — this list feeds the
   // members settings page, which shows workspace-deactivated members (see
@@ -336,7 +334,8 @@ export async function listMembers(
   // deactivated. An invited existing user is inactive until they accept, so
   // the invite check comes before the isActive check.
   const now = Date.now();
-  const withStatus = members.map((m) => {
+  const invitedTo = await invitedProjects(prisma, workspaceId, userId, members.flatMap((m) => m.inviteProjectIds));
+  const withStatus = members.filter((m) => seesPerson(visible, m.userId)).map((m) => {
     const invited = m.deactivatedAt === null && isPendingInvite(m);
     const status: "pending" | "expired" | "active" | "deactivated" = invited
       ? m.inviteExpiresAt !== null && m.inviteExpiresAt.getTime() < now
@@ -347,11 +346,26 @@ export async function listMembers(
         : "deactivated";
     // Drop clerkId (internal) and the invite token hash (no caller needs it).
     const { clerkId: _clerkId, ...userPublic } = m.user;
-    const { inviteTokenHash: _inviteTokenHash, ...memberPublic } = m;
-    return { ...memberPublic, user: userPublic, status };
+    const { inviteTokenHash: _inviteTokenHash, inviteProjectIds, ...memberPublic } = m;
+    const user = withoutAddress(visible, visible.all || m.userId === userId ? userPublic : { ...userPublic, phone: null });
+    return { ...memberPublic, user, status, ...(invited ? invitedTo(inviteProjectIds) : {}) };
   });
 
   return { data: withStatus };
+}
+
+/** The projects of open invitations, for one reader: those they can open with their names, and only the number of the others. */
+async function invitedProjects(prisma: PrismaClient, workspaceId: string, readerId: string, projectIds: string[]) {
+  const live =
+    projectIds.length === 0
+      ? []
+      : await prisma.project.findMany({ where: { workspaceId, id: { in: projectIds }, deletedAt: null }, select: { id: true, name: true } });
+  const access = live.length === 0 ? null : await getProjectAccess(prisma, readerId, workspaceId);
+  return (ofInvitation: string[]) => {
+    const chosen = live.filter(({ id }) => ofInvitation.includes(id));
+    const open = chosen.filter(({ id }) => access !== null && canOpen(access, { projectId: id }));
+    return { inviteProjects: open, inviteProjectsClosed: chosen.length - open.length };
+  };
 }
 
 /**
@@ -442,6 +456,7 @@ export async function leaveWorkspace(
   });
 
   void endWorkspaceAccess(userId, workspaceId);
+  await projectAccessChanged({ workspaceId });
   await notifyOwnerLeft(prisma, ownerLeft);
 
   await syncWorkspaceCompanySeats(prisma, workspaceId);
@@ -466,7 +481,21 @@ export async function deactivateWorkspaceMember(
     return handleOwnerLeft(tx, { workspaceId: input.workspaceId, userId: input.userId, reason: "deactivated" });
   });
   void endWorkspaceAccess(input.userId, input.workspaceId);
+  await projectAccessChanged({ workspaceId: input.workspaceId });
   return ownerLeft;
+}
+
+/**
+ * What a membership brought with it goes too: projects, teams, roles held besides, permissions. Otherwise somebody who is
+ * removed and later invited as a guest with one project would open all the old ones again (spec 086). A deactivated
+ * member keeps everything and gets it back.
+ */
+async function forgetMember(tx: Prisma.TransactionClient, workspaceId: string, userId: string): Promise<void> {
+  await tx.projectMember.deleteMany({ where: { userId, project: { workspaceId } } });
+  await tx.teamMember.deleteMany({ where: { userId, team: { workspaceId } } });
+  await tx.team.updateMany({ where: { workspaceId, leadId: userId }, data: { leadId: null } });
+  await tx.workspaceRoleMember.deleteMany({ where: { workspaceId, userId } });
+  await tx.permission.deleteMany({ where: { workspaceId, subjectType: "USER", subjectId: userId } });
 }
 
 /**
@@ -480,9 +509,11 @@ export async function removeWorkspaceMember(
 ): Promise<OwnerLeftNotice[]> {
   const ownerLeft = await prisma.$transaction(async (tx) => {
     await tx.workspaceMember.delete({ where: { id: input.memberId } });
+    await forgetMember(tx, input.workspaceId, input.userId);
     return handleOwnerLeft(tx, { workspaceId: input.workspaceId, userId: input.userId, reason: "deactivated" });
   });
   void endWorkspaceAccess(input.userId, input.workspaceId);
+  await projectAccessChanged({ workspaceId: input.workspaceId });
   return ownerLeft;
 }
 
@@ -504,7 +535,8 @@ export async function transferWorkspaceOwnership(
   workspaceId: string,
   actorUserId: string,
   targetUserId: string,
-): Promise<ServiceResult<{ ok: true }>> {
+  confirmed?: string,
+): Promise<ServiceResult<{ ok: true }> | AccessLossRefusal> {
   const workspace = await prisma.workspace.findFirst({
     where: { id: workspaceId, deletedAt: null },
     select: { id: true },
@@ -557,7 +589,8 @@ export async function transferWorkspaceOwnership(
   }
 
   try {
-    await prisma.$transaction(async (tx) => {
+    // The former owner becomes an admin, and the role Admin can show fewer projects.
+    const saved = await changeAccess(prisma, { workspaceId, actorId: actorUserId, confirmed }, async (tx) => {
       // Built-in roles are seeded at workspace creation; very old workspaces may
       // lack them, in which case the enum role still moves and roleId is left
       // untouched (same tolerance the invite path applies).
@@ -609,6 +642,7 @@ export async function transferWorkspaceOwnership(
         },
       });
     });
+    if ("error" in saved) return saved;
   } catch (e) {
     if (e instanceof TransferRaced) {
       return {
@@ -638,7 +672,7 @@ export async function inviteWorkspaceMember(
 ): Promise<
   | {
       data: {
-        member: Omit<Awaited<ReturnType<typeof prisma.workspaceMember.create>>, "inviteTokenHash"> & {
+        member: Omit<Awaited<ReturnType<typeof prisma.workspaceMember.create>>, "inviteTokenHash" | "inviteProjectIds"> & {
           user: { id: string; name: string | null; email: string; avatarUrl: string | null };
         };
         /** The invite token — for the EMAIL LINK ONLY, never an API response. */
@@ -689,26 +723,16 @@ export async function inviteWorkspaceMember(
     return delivery;
   }
 
-  const capGate = await assertWorkspaceSeatCap(
-    prisma,
-    workspaceId,
-    { addEmails: [email] },
-    actorUserId,
-  );
-  if (!capGate.ok) {
-    return capGate.error;
+  // The projects a guest will see (spec 086). One that the inviter may not give away answers like a missing one.
+  const projectIds = [...new Set(data.projectIds ?? [])];
+  if (!(await managesMembersOfAll(prisma, workspaceId, projectIds, actorUserId))) {
+    return { error: "NOT_FOUND", message: "Project not found" };
   }
 
-  // Seat charge confirmation (feature 078): an invite that adds a billable
-  // seat to a subscribed company needs the admin to confirm the cost first.
-  const chargeGate = await assertSeatChargeConfirmed(
-    prisma,
-    ws.companyId,
-    { addEmails: [email] },
-    data.confirmSeatCharge,
-  );
-  if (!chargeGate.ok) {
-    return chargeGate.error;
+  const seatInput: SeatPreviewInput = { addEmails: [email], asGuest: data.role === "GUEST" };
+  const seats = await assertSeats(prisma, workspaceId, seatInput, actorUserId, data.confirmSeatCharge);
+  if (!seats.ok) {
+    return seats.error;
   }
 
   // Serialise the seat-cap re-check and the create on the Company row: two
@@ -717,7 +741,7 @@ export async function inviteWorkspaceMember(
   // gets the seat-limit refusal. The company invite does the same.
   const outcome = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${ws.companyId} FOR UPDATE`;
-    const reAdding = await countSeatCapAdds(tx, ws.companyId, { addEmails: [email] });
+    const reAdding = await countSeatCapAdds(tx, ws.companyId, seatInput);
     if (reAdding > 0) {
       const gate = await assertCanCreate(tx, { companyId: ws.companyId }, "seat", {
         adding: reAdding,
@@ -742,9 +766,8 @@ export async function inviteWorkspaceMember(
     // being asked.
     const isPlaceholder = invitee.clerkId.startsWith("placeholder_");
     const issued = issueInviteToken();
-    const builtInRoleName = data.role === "ADMIN" ? "Admin" : "Member";
     const builtInRole = await tx.workspaceRole.findUnique({
-      where: { workspaceId_name: { workspaceId, name: builtInRoleName } },
+      where: { workspaceId_name: { workspaceId, name: BUILT_IN_ROLE_DEFAULTS[data.role].name }, isBuiltIn: true },
       select: { id: true },
     });
     const created = await tx.workspaceMember.create({
@@ -757,6 +780,7 @@ export async function inviteWorkspaceMember(
         invitedAt: new Date(),
         inviteTokenHash: issued.tokenHash,
         inviteExpiresAt: issued.expiresAt,
+        inviteProjectIds: projectIds,
       },
       include: {
         user: { select: { id: true, name: true, email: true, avatarUrl: true } },
@@ -767,8 +791,8 @@ export async function inviteWorkspaceMember(
   if (outcome.kind === "blocked") {
     return outcome.error;
   }
-  // The hash stays in the database: no caller of this function needs it.
-  const { inviteTokenHash: _inviteTokenHash, ...member } = outcome.member;
+  // The hash and the ids of the projects stay in the database: no caller of this function needs them.
+  const { inviteTokenHash: _inviteTokenHash, inviteProjectIds: _inviteProjectIds, ...member } = outcome.member;
 
   await syncWorkspaceCompanySeats(prisma, workspaceId);
 
@@ -787,6 +811,7 @@ export async function reactivateWorkspaceMember(
     select: {
       id: true,
       isActive: true,
+      role: true,
       userId: true,
       deactivatedAt: true,
       inviteTokenHash: true,
@@ -810,26 +835,13 @@ export async function reactivateWorkspaceMember(
   }
 
   const companyId = await getWorkspaceCompanyId(prisma, workspaceId);
-  const reactivationSeatInput = { addUserIds: [member.userId] };
+  const reactivationSeatInput: SeatPreviewInput = { addUserIds: [member.userId], asGuest: member.role === "GUEST" };
 
-  const capGate = await assertWorkspaceSeatCap(
-    prisma,
-    workspaceId,
-    reactivationSeatInput,
-    actorUserId,
-  );
-  if (!capGate.ok) {
-    return capGate.error;
-  }
-
-  // Seat charge confirmation (feature 078 T229): reactivating a member adds a
-  // billable seat too when the company is subscribed — the same gate the two
-  // invite paths use.
-  const chargeGate = companyId
-    ? await assertSeatChargeConfirmed(prisma, companyId, reactivationSeatInput, confirmSeatCharge)
-    : { ok: true as const };
-  if (!chargeGate.ok) {
-    return chargeGate.error;
+  // Reactivating a member adds a billable seat too (feature 078 T229): the same
+  // gate the two invite paths use.
+  const seats = await assertSeats(prisma, workspaceId, reactivationSeatInput, actorUserId, confirmSeatCharge);
+  if (!seats.ok) {
+    return seats.error;
   }
 
   // Serialise the cap re-check and the update on the Company row (T082/T229):
@@ -865,6 +877,8 @@ export async function reactivateWorkspaceMember(
     if (e instanceof SeatGateRaced) return e.error;
     throw e;
   }
+
+  await projectAccessChanged({ workspaceId });
 
   // Spec 080 (T116, M7): a reactivated member is an active member again, so it is a join. Published after the
   // transaction above has committed. The actor is the admin who reactivated them.

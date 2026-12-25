@@ -12,6 +12,7 @@ export * from "./tags.js";
 export * from "./update-of.js";
 export * from "./recurring.js";
 export * from "./billing.js";
+export * from "./billing-offers.js";
 export * from "./notifications.js";
 export * from "./admin.js";
 export * from "./routines.js";
@@ -30,6 +31,7 @@ export * from "./google-sheets.js";
 export * from "./process.js";
 export * from "./all-work.js";
 export * from "./reports.js";
+export * from "./report-snapshots.js";
 export * from "./report-project-catalog.js";
 export * from "./deleted-items.js";
 export * from "./my-work.js";
@@ -99,3 +101,6 @@ export * from "./csv.js";
 export * from "./form-answer.js";
 // Built-in sign-in (spec 081, community edition)
 export * from "./auth-local.js";
+// Who sees which project (spec 086)
+export * from "./project-access.js";
+export * from "./task-link.js";

@@ -129,7 +129,9 @@ export function getFormProcessTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
-        const r = await templateService.updateFromSpec(ctx.prisma, args.template_id as string, args.spec as any, boolArg(args, "dry_run") ?? false);
+        const r = await templateService.updateFromSpec(
+          ctx.prisma, args.template_id as string, ctx.connection.userId, args.spec as any, boolArg(args, "dry_run") ?? false,
+        );
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -185,7 +187,9 @@ export function getFormProcessTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
-        const issues = await templateService.validateSpec(ctx.prisma, ctx.connection.workspaceId, args.spec as any);
+        const issues = await templateService.validateSpec(ctx.prisma, ctx.connection.workspaceId, args.spec as any, {
+          userId: ctx.connection.userId, storedNodes: [],
+        });
         const errors = issues.filter(i => i.severity === "error");
         return { valid: errors.length === 0, issues };
       },
@@ -248,7 +252,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
-        const r = await templateService.addNode(ctx.prisma, args.template_id as string, {
+        const r = await templateService.addNode(ctx.prisma, args.template_id as string, ctx.connection.userId, {
           ref: args.ref as string, formId: args.form_id as string,
           label: args.label as string, labelAr: stringArg(args, "label_ar"),
           ownerResolver: args.owner_resolver as any,
@@ -283,7 +287,9 @@ export function getFormProcessTools(): ToolDefinition[] {
         if (args.owner_resolver !== undefined) updates.ownerResolver = args.owner_resolver;
         if (args.join_behaviour !== undefined) updates.joinBehaviour = args.join_behaviour;
         if (args.is_terminal !== undefined) updates.isTerminal = args.is_terminal;
-        const r = await templateService.updateNode(ctx.prisma, args.template_id as string, args.node_ref as string, updates as any);
+        const r = await templateService.updateNode(
+          ctx.prisma, args.template_id as string, args.node_ref as string, ctx.connection.userId, updates as any,
+        );
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -395,7 +401,7 @@ export function getFormProcessTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
-        const r = await engineService.listInstances(ctx.prisma, ctx.connection.workspaceId, {
+        const r = await engineService.listInstances(ctx.prisma, ctx.connection.workspaceId, ctx.connection.userId, {
           templateId: stringArg(args, "template_id"), status: stringArg(args, "status"),
           limit: numberArg(args, "limit"), cursor: stringArg(args, "cursor"),
         });
@@ -416,7 +422,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertProcessInstanceInWorkspace(ctx, args.instance_id as string);
-        const r = await engineService.getInstance(ctx.prisma, args.instance_id as string);
+        const r = await engineService.getInstance(ctx.prisma, args.instance_id as string, ctx.connection.userId);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },

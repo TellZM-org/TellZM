@@ -28,6 +28,12 @@ function publicBaseUrlOf(request: {
   return `${proto}://${host}`;
 }
 
+/** Status of a refused upload to a comment or from an address. */
+function uploadStatus(code: string): number {
+  if (code === "NOT_FOUND") return 404;
+  return code === "FORBIDDEN" || code === "PLAN_LIMIT_EXCEEDED" ? 403 : 400;
+}
+
 export default async function attachmentsRoute(fastify: FastifyInstance) {
   // GET /tasks/:taskId/attachments
   fastify.get<{ Params: { taskId: string } }>(
@@ -59,7 +65,8 @@ export default async function attachmentsRoute(fastify: FastifyInstance) {
       );
       if (isServiceError(result)) {
         const status =
-          result.error === "FORBIDDEN" ? 403
+          result.error === "NOT_FOUND" ? 404
+          : result.error === "FORBIDDEN" ? 403
           : result.error === "FILE_UPLOAD_NOT_CONFIGURED" ? 412
           : result.error === "FILE_TOO_LARGE" || result.error === "EXTENSION_NOT_ALLOWED" || result.error === "CONTENT_MISMATCH" ? 413
           : result.error === "VIRUS_DETECTED" ? 422
@@ -90,7 +97,7 @@ export default async function attachmentsRoute(fastify: FastifyInstance) {
       { sourceUrl, publicBaseUrl: publicBaseUrlOf(request), ...(request.body.name ? { name: request.body.name } : {}) },
     );
     if (isServiceError(result)) {
-      return reply.status(result.error === "PLAN_LIMIT_EXCEEDED" ? 403 : 400).send(error(result.error, result.message));
+      return reply.status(uploadStatus(result.error)).send(error(result.error, result.message));
     }
     return reply.status(201).send(success(result.data));
   });
@@ -110,7 +117,7 @@ export default async function attachmentsRoute(fastify: FastifyInstance) {
         { name: part.filename, bytes, mimeHint: part.mimetype, publicBaseUrl: publicBaseUrlOf(request) },
       );
       if (isServiceError(result)) {
-        return reply.status(result.error === "PLAN_LIMIT_EXCEEDED" ? 403 : 400).send(error(result.error, result.message, (result as { details?: unknown }).details));
+        return reply.status(uploadStatus(result.error)).send(error(result.error, result.message, (result as { details?: unknown }).details));
       }
       return reply.status(201).send(success(result.data));
     },
@@ -131,7 +138,7 @@ export default async function attachmentsRoute(fastify: FastifyInstance) {
       { sourceUrl, publicBaseUrl: publicBaseUrlOf(request), ...(request.body.name ? { name: request.body.name } : {}) },
     );
     if (isServiceError(result)) {
-      return reply.status(result.error === "PLAN_LIMIT_EXCEEDED" ? 403 : 400).send(error(result.error, result.message));
+      return reply.status(uploadStatus(result.error)).send(error(result.error, result.message));
     }
     return reply.status(201).send(success(result.data));
   });

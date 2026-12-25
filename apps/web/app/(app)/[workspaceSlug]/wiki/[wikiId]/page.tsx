@@ -6,7 +6,7 @@ import {
   Loader2, Plus, BookOpen, FileText, CheckCircle2, AlertTriangle,
   Clock, ShieldCheck, Search, X,
 } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useWiki, useAddWikiPage, useVerifyWikiPage, useWikiStaleness } from "../../../../../src/hooks/useWiki";
 import { usePages, useCreatePage } from "../../../../../src/hooks/usePages";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
@@ -24,6 +24,7 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
   const addPage = useAddWikiPage(params.wikiId);
   const verifyPage = useVerifyWikiPage(params.wikiId);
   const { data: allPages = [] } = usePages(workspace?.id, { includeChildren: true });
+  const isGuest = useIsGuest(workspace?.id);
   const createPage = useCreatePage(workspace?.id ?? "");
   const [search, setSearch] = useState("");
   const [showAddDialog, setShowAddDialog] = useState(false);
@@ -83,15 +84,17 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
             <p className="text-sm text-text-muted mt-1">{wiki.description}</p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddDialog(true)}
-          disabled={!workspace?.id}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
-        >
-          <Plus size={14} />
-          Add Page
-        </button>
+        {!isGuest && (
+          <button
+            type="button"
+            onClick={() => setShowAddDialog(true)}
+            disabled={!workspace?.id}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
+          >
+            <Plus size={14} />
+            Add Page
+          </button>
+        )}
       </div>
 
       {/* Stats bar */}

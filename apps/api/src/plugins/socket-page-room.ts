@@ -4,6 +4,7 @@ import type { Server, Socket } from "socket.io";
 import * as Y from "yjs";
 import { LIVE_UPDATE_MAX_BYTES } from "@axon/shared-types";
 import type { SocketService } from "../lib/socket-service.js";
+import { emitAboutPage } from "../services/page/page-live.js";
 import { pageRoomAccess, type PageRoomAccess, type PageRoomCaller } from "../services/page/live/access.js";
 import { recordPolicyDecision } from "../services/policy/policy-gate.service.js";
 import {
@@ -265,8 +266,8 @@ export function startPageRooms(
       processId: randomUUID(),
       now: options.liveNow ?? now,
       schedule: options.liveSchedule,
-      emitToWorkspace: (workspaceId, event, payload, excludeSocketId) => {
-        if (!rooms.silenced) socketService.emitToWorkspace(workspaceId, event, payload, excludeSocketId);
+      pageUpdated: async ({ pageId }) => {
+        if (!rooms.silenced) await emitAboutPage(fastify.prisma, pageId, "page:updated", {}, { socket: socketService });
       },
       // A notice goes to a socket only while it is a member of the page's room.
       emitToSockets: (pageId, socketIds, event, payload) => {

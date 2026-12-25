@@ -29,6 +29,7 @@ describe("notification dispatcher default channels (081 T086)", () => {
       typeKey: "task_assigned",
       userId: world.a.member.id,
       workspaceId: world.a.workspace.id,
+      about: { workspaceId: world.a.workspace.id },
       title: "Test",
       body: "Body",
       data: { taskId: "t1" },

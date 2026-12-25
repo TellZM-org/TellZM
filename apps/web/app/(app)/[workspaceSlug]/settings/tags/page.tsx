@@ -3,7 +3,7 @@
 import { useState, use } from "react";
 import { Tag, Trash2, Plus, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaces } from "../../../../../src/hooks/useWorkspace";
 import { api } from "../../../../../src/lib/api-client";
 import { qk } from "../../../../../src/lib/queryKeys";
 
@@ -30,6 +30,7 @@ export default function TagsSettingsPage(props: { params: Promise<{ workspaceSlu
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const workspaceId = workspace?.id ?? "";
+  const isGuest = useIsGuest(workspace?.id);
 
   const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState(DEFAULT_COLORS[0] ?? "#F87171");
@@ -101,7 +102,7 @@ export default function TagsSettingsPage(props: { params: Promise<{ workspaceSlu
       <div className="mb-8 rounded-lg border border-border bg-surface">
         {tagList.length === 0 && (
           <div className="px-4 py-8 text-center text-sm text-text-muted">
-            No tags yet. Create one below.
+            No tags yet.{!isGuest && " Create one below."}
           </div>
         )}
 
@@ -117,73 +118,77 @@ export default function TagsSettingsPage(props: { params: Promise<{ workspaceSlu
               style={{ backgroundColor: tag.color }}
             />
             <span className="flex-1 text-sm text-text">{tag.name}</span>
-            <button
-              onClick={() => handleDelete(tag.id)}
-              disabled={deleteMutation.isPending}
-              className="rounded p-1 text-text-muted hover:text-danger hover:bg-danger/10 transition-colors disabled:opacity-50"
-              title="Delete tag"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {!isGuest && (
+              <button
+                onClick={() => handleDelete(tag.id)}
+                disabled={deleteMutation.isPending}
+                className="rounded p-1 text-text-muted hover:text-danger hover:bg-danger/10 transition-colors disabled:opacity-50"
+                title="Delete tag"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         ))}
       </div>
 
       {/* Create tag form */}
-      <div className="rounded-lg border border-border bg-surface p-4">
-        <h2 className="mb-3 text-sm font-medium text-text">Create new tag</h2>
+      {!isGuest && (
+        <div className="rounded-lg border border-border bg-surface p-4">
+          <h2 className="mb-3 text-sm font-medium text-text">Create new tag</h2>
 
-        {createMutation.isError && (
-          <p className="mb-2 text-xs text-[var(--color-danger)]">
-            {createMutation.error?.message ?? "Failed to create tag"}
-          </p>
-        )}
+          {createMutation.isError && (
+            <p className="mb-2 text-xs text-[var(--color-danger)]">
+              {createMutation.error?.message ?? "Failed to create tag"}
+            </p>
+          )}
 
-        <div className="flex items-end gap-3">
-          <div className="flex-1">
-            <label className="mb-1 block text-xs text-text-muted">Name</label>
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Tag name..."
-              className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-text outline-none focus:border-accent placeholder:text-text-muted"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleCreate();
-              }}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs text-text-muted">Color</label>
-            <div className="flex gap-1.5">
-              {DEFAULT_COLORS.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setNewColor(c)}
-                  className={`h-7 w-7 rounded-md border-2 transition-colors ${
-                    newColor === c ? "border-text" : "border-transparent"
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+          <div className="flex items-end gap-3">
+            <div className="flex-1">
+              <label className="mb-1 block text-xs text-text-muted">Name</label>
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Tag name..."
+                className="w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-text outline-none focus:border-accent placeholder:text-text-muted"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleCreate();
+                }}
+              />
             </div>
-          </div>
 
-          <button
-            onClick={handleCreate}
-            disabled={!newName.trim() || createMutation.isPending}
-            className="flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-sm font-medium text-text hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {createMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Plus className="h-4 w-4" />
-            )}
-            Create
-          </button>
+            <div>
+              <label className="mb-1 block text-xs text-text-muted">Color</label>
+              <div className="flex gap-1.5">
+                {DEFAULT_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setNewColor(c)}
+                    className={`h-7 w-7 rounded-md border-2 transition-colors ${
+                      newColor === c ? "border-text" : "border-transparent"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={handleCreate}
+              disabled={!newName.trim() || createMutation.isPending}
+              className="flex items-center gap-1.5 rounded-md bg-accent px-4 py-2 text-sm font-medium text-text hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+              {createMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
+              Create
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -81,6 +81,8 @@ describe("notifyTaskWatchers (spec 080 T120)", () => {
   it("leaves out a watcher who is no longer an active member of the workspace", async () => {
     const world = await seedTwoWorkspaces();
     const taskId = await seedWatchedTask(world, [world.a.member.id, world.a.guest.id]);
+    const { projectId } = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, select: { projectId: true } });
+    await prisma.projectMember.create({ data: { projectId, userId: world.a.guest.id } });
     // A deactivated membership sees nothing in the workspace, so its watch stays but gets no notice.
     await prisma.workspaceMember.update({
       where: { workspaceId_userId: { workspaceId: world.a.workspace.id, userId: world.a.member.id } },
@@ -93,19 +95,16 @@ describe("notifyTaskWatchers (spec 080 T120)", () => {
     expect(notified).toEqual([world.a.guest.id]);
   });
 
-  it("links the notice to the task on its project board, with the workspace slug and taskId parameter", async () => {
+  it("links the notice to the address of the task, which leads everybody who can open it to it", async () => {
     const world = await seedTwoWorkspaces();
     const taskId = await seedWatchedTask(world, [world.a.member.id]);
-    const task = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, select: { projectId: true } });
 
     await notifyTaskWatchers(prisma, { taskId, actorId: world.a.owner.id, changes: [{ kind: "comment" }] });
 
     expect(dispatchNotification).toHaveBeenCalledTimes(1);
     const data = vi.mocked(dispatchNotification).mock.calls[0]?.[1].data;
-    expect(data?.["url"]).toBe(taskUrl(world.a.workspace.slug, task.projectId, taskId));
-    expect(data?.["url"]).toMatch(
-      new RegExp(`/${world.a.workspace.slug}/projects/${task.projectId}/board\\?taskId=${taskId}$`),
-    );
+    expect(data?.["url"]).toBe(taskUrl(world.a.workspace.slug, taskId));
+    expect(data?.["url"]).toMatch(new RegExp(`/${world.a.workspace.slug}/tasks/${taskId}$`));
   });
 
   it("never throws when a dispatch fails", async () => {

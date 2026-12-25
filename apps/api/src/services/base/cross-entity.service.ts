@@ -1,14 +1,8 @@
 import type { PrismaClient, MemberRole } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { WorkspaceResolver } from "../../lib/workspace-guard.js";
-
-type EntityType = "project" | "task" | "section";
-
-type ResolvedEntity = {
-  id: string;
-  name: string;
-  type: EntityType;
-};
+import { namesOfOpen } from "../linked-entity.service.js";
+import { openTableIds, tableOpens } from "./table-access.js";
 
 type CrossEntityLinkRow = {
   id: string;
@@ -20,41 +14,18 @@ type CrossEntityLinkRow = {
   createdAt: Date;
 };
 
-// ─── 1. resolveEntityName ────────────────────────────────────────
+/** The other end of a relation the viewer cannot open: the relation stays, without id, name and notes (spec 086). */
+type ClosedLinkRow = Omit<CrossEntityLinkRow, "entityId" | "metadata"> & { entityId: null; metadata: null };
 
-export async function resolveEntityName(
-  prisma: PrismaClient,
-  entityType: string,
-  entityId: string,
-): Promise<ResolvedEntity | null> {
-  if (entityType === "project") {
-    const row = await prisma.project.findUnique({
-      where: { id: entityId },
-      select: { id: true, name: true },
-    });
-    return row ? { id: row.id, name: row.name, type: "project" } : null;
-  }
-  if (entityType === "task") {
-    const row = await prisma.task.findUnique({
-      where: { id: entityId },
-      select: { id: true, title: true },
-    });
-    return row ? { id: row.id, name: row.title, type: "task" } : null;
-  }
-  if (entityType === "section") {
-    const row = await prisma.section.findUnique({
-      where: { id: entityId },
-      select: { id: true, name: true },
-    });
-    return row ? { id: row.id, name: row.name, type: "section" } : null;
-  }
-  return null;
-}
+type RecordLink =
+  | { link: CrossEntityLinkRow; entity: { id: string; name: string; type: string } }
+  | { link: ClosedLinkRow; entity: { closed: true } };
 
-// ─── 2. createCrossEntityLink ────────────────────────────────────
+// ─── 1. createCrossEntityLink ────────────────────────────────────
 
 export async function createCrossEntityLink(
   prisma: PrismaClient,
+  userId: string,
   input: {
     recordId: string;
     fieldId: string;
@@ -66,8 +37,14 @@ export async function createCrossEntityLink(
   // Validate record exists
   const record = await prisma.baseRecord.findFirst({
     where: { id: input.recordId, deletedAt: null },
+    select: { table: { select: { workspaceId: true } } },
   });
   if (!record) return { error: "NOT_FOUND", message: "Record not found" };
+
+  // The other end must be open to the person, in the workspace of the record.
+  const target = { type: input.entityType, id: input.entityId };
+  const nameOf = await namesOfOpen(prisma, userId, record.table.workspaceId, [target]);
+  if (nameOf(target) === null) return NOT_FOUND_ERR;
 
   // Validate field exists and is a relation
   const field = await prisma.baseField.findFirst({
@@ -101,31 +78,34 @@ export async function createCrossEntityLink(
   return { data: link };
 }
 
-// ─── 3. listLinksByRecord ────────────────────────────────────────
+// ─── 2. listLinksByRecord ────────────────────────────────────────
 
 export async function listLinksByRecord(
   prisma: PrismaClient,
+  viewerId: string,
   recordId: string,
   fieldId: string,
-): Promise<ServiceResult<Array<{ link: CrossEntityLinkRow; entity: ResolvedEntity | null }>>> {
+): Promise<ServiceResult<RecordLink[]>> {
+  const workspaceId = await recordWorkspaceId(prisma, recordId);
+  if (workspaceId === null || !(await recordOpens(prisma, viewerId, recordId))) return { error: "NOT_FOUND", message: "Record not found" };
   const links = await prisma.crossEntityLink.findMany({
     where: { recordId, fieldId },
   });
-
-  const results = await Promise.all(
-    links.map(async (link) => {
-      const entity = await resolveEntityName(prisma, link.entityType, link.entityId);
-      return { link, entity };
+  const nameOf = await namesOfOpen(prisma, viewerId, workspaceId, links.map((link) => ({ type: link.entityType, id: link.entityId })));
+  return {
+    data: links.map((link): RecordLink => {
+      const name = nameOf({ type: link.entityType, id: link.entityId });
+      if (name === null) return { link: { ...link, entityId: null, metadata: null }, entity: { closed: true } };
+      return { link, entity: { id: link.entityId, name, type: link.entityType } };
     }),
-  );
-
-  return { data: results };
+  };
 }
 
-// ─── 4. listLinksByEntity ────────────────────────────────────────
+// ─── 3. listLinksByEntity ────────────────────────────────────────
 
 export async function listLinksByEntity(
   prisma: PrismaClient,
+  viewerId: string,
   entityType: string,
   entityId: string,
   workspaceId: string,
@@ -137,6 +117,9 @@ export async function listLinksByEntity(
     }>
   >
 > {
+  const entity = { type: entityType, id: entityId };
+  const nameOf = await namesOfOpen(prisma, viewerId, workspaceId, [entity]);
+  if (nameOf(entity) === null) return NOT_FOUND_ERR;
   const links = await prisma.crossEntityLink.findMany({
     where: { entityType, entityId },
     include: {
@@ -155,7 +138,9 @@ export async function listLinksByEntity(
     record: { id: string; displayName: string; tableName: string; tableId: string; fieldId: string };
   }> = [];
 
+  const open = await openTableIds(prisma, viewerId, links.map((link) => link.record.tableId));
   for (const linkWithRel of links) {
+    if (!open.has(linkWithRel.record.tableId)) continue;
     const table = await prisma.baseTable.findFirst({
       where: { id: linkWithRel.record.tableId, workspaceId, deletedAt: null },
       select: { id: true, name: true },
@@ -196,7 +181,7 @@ export async function listLinksByEntity(
   return { data: results };
 }
 
-// ─── 5. deleteCrossEntityLink ────────────────────────────────────
+// ─── 4. deleteCrossEntityLink ────────────────────────────────────
 
 export async function deleteCrossEntityLink(
   prisma: PrismaClient,
@@ -209,7 +194,7 @@ export async function deleteCrossEntityLink(
   return { data: { ok: true } };
 }
 
-// ─── 6. Access control (spec 078, contracts/access-control.md) ───────────────
+// ─── 5. Access control (spec 078, contracts/access-control.md) ───────────────
 //
 // A CrossEntityLink joins two ends: the record side (a BaseRecord through a
 // relation BaseField) and the entity side (a project, task or section). Every
@@ -222,8 +207,8 @@ export async function deleteCrossEntityLink(
 // GUEST lacks the family's write right (§2a: write = member other than guest)
 // and gets FORBIDDEN instead.
 //
-// The service functions above keep their signatures: they are also called by
-// MCP tools whose caller is already workspace-scoped (§2 item on services).
+// Whether the entity side is open to the person is asked in the service
+// functions above, because the assistant tools call them too.
 
 export type LinkAccessError = { error: "NOT_FOUND" | "FORBIDDEN"; message: string };
 
@@ -265,6 +250,12 @@ async function recordWorkspaceId(prisma: PrismaClient, recordId: string): Promis
   return record.table.workspaceId;
 }
 
+/** Whether the table of a record is open to this person (table-access.ts). */
+async function recordOpens(prisma: PrismaClient, userId: string, recordId: string): Promise<boolean> {
+  const record = await prisma.baseRecord.findUnique({ where: { id: recordId }, select: { tableId: true } });
+  return record !== null && tableOpens(prisma, userId, record.tableId);
+}
+
 /** fieldId → its BaseField's table's workspace (null on missing/soft-deleted). */
 async function fieldWorkspaceId(prisma: PrismaClient, fieldId: string): Promise<string | null> {
   const field = await prisma.baseField.findUnique({
@@ -275,60 +266,29 @@ async function fieldWorkspaceId(prisma: PrismaClient, fieldId: string): Promise<
   return field.table.workspaceId;
 }
 
-/** entityType+entityId → the entity's owning workspace (null when absent/unknown kind). */
-async function entityWorkspaceId(
-  prisma: PrismaClient,
-  entityType: string,
-  entityId: string,
-): Promise<string | null> {
-  if (entityType === "project") {
-    const row = await prisma.project.findUnique({
-      where: { id: entityId },
-      select: { workspaceId: true, deletedAt: true },
-    });
-    return row && row.deletedAt === null ? row.workspaceId : null;
-  }
-  if (entityType === "task") {
-    const row = await prisma.task.findUnique({
-      where: { id: entityId },
-      select: { workspaceId: true, deletedAt: true },
-    });
-    return row && row.deletedAt === null ? row.workspaceId : null;
-  }
-  if (entityType === "section") {
-    const row = await prisma.section.findUnique({
-      where: { id: entityId },
-      select: { deletedAt: true, project: { select: { workspaceId: true } } },
-    });
-    return row && row.deletedAt === null ? row.project.workspaceId : null;
-  }
-  return null;
-}
-
 /**
- * POST /cross-entity-links — BOTH ends of the link must sit in a workspace the
- * caller is an active member of, and the write right ("member other than
+ * POST /cross-entity-links — the record and the field must sit in a workspace
+ * the caller is an active member of, and the write right ("member other than
  * guest", §2a) is checked on the record-side workspace that owns the link.
  */
 export async function assertCreateLinkAccess(
   prisma: PrismaClient,
   userId: string,
-  input: { recordId: string; fieldId: string; entityType: string; entityId: string },
+  input: { recordId: string; fieldId: string },
 ): Promise<LinkAccessError | null> {
-  const [recordWs, fieldWs, entityWs] = await Promise.all([
+  const [recordWs, fieldWs] = await Promise.all([
     recordWorkspaceId(prisma, input.recordId),
     fieldWorkspaceId(prisma, input.fieldId),
-    entityWorkspaceId(prisma, input.entityType, input.entityId),
   ]);
-  if (!recordWs || !fieldWs || !entityWs) return NOT_FOUND_ERR;
+  if (!recordWs || !fieldWs) return NOT_FOUND_ERR;
 
-  const [recordMember, fieldMember, entityMember] = await Promise.all([
+  const [recordMember, fieldMember] = await Promise.all([
     activeMembershipWithRole(prisma, recordWs, userId),
     activeMembershipWithRole(prisma, fieldWs, userId),
-    activeMembershipWithRole(prisma, entityWs, userId),
   ]);
-  if (!recordMember || !fieldMember || !entityMember) return NOT_FOUND_ERR;
+  if (!recordMember || !fieldMember) return NOT_FOUND_ERR;
 
+  if (!(await recordOpens(prisma, userId, input.recordId))) return NOT_FOUND_ERR;
   if (recordMember.role === "GUEST") {
     return { error: "FORBIDDEN", message: "Guests cannot modify cross-entity links" };
   }
@@ -355,29 +315,6 @@ export async function assertListLinksByRecordAccess(
     activeMembershipWithRole(prisma, fieldWs, userId),
   ]);
   if (!recordMember || !fieldMember) return NOT_FOUND_ERR;
-  return null;
-}
-
-/**
- * GET /cross-entity-links?entityType&entityId&workspaceId — the entity must
- * live in a member workspace AND the workspace the caller scopes the query to
- * must be a member workspace too (else the result rows leak another
- * workspace's records).
- */
-export async function assertListLinksByEntityAccess(
-  prisma: PrismaClient,
-  userId: string,
-  entityType: string,
-  entityId: string,
-  workspaceId: string,
-): Promise<LinkAccessError | null> {
-  const entityWs = await entityWorkspaceId(prisma, entityType, entityId);
-  if (!entityWs) return NOT_FOUND_ERR;
-  const [entityMember, scopeMember] = await Promise.all([
-    activeMembershipWithRole(prisma, entityWs, userId),
-    activeMembershipWithRole(prisma, workspaceId, userId),
-  ]);
-  if (!entityMember || !scopeMember) return NOT_FOUND_ERR;
   return null;
 }
 

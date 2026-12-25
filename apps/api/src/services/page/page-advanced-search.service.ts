@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { AdvancedSearchInput, AdvancedSearchResult } from "@axon/shared-types";
+import { getPageAccess, pageSql } from "../project-access/index.js";
 
 function buildTsQuery(text: string, operators?: string): string {
   const raw = operators ?? text;
@@ -45,51 +46,30 @@ function buildTsQuery(text: string, operators?: string): string {
 export async function advancedSearch(
   prisma: PrismaClient,
   workspaceId: string,
+  userId: string,
   query: AdvancedSearchInput,
 ): Promise<ServiceResult<AdvancedSearchResult[]>> {
+  const access = await getPageAccess(prisma, userId, workspaceId);
   const tsQuery = buildTsQuery(query.text, query.operators);
+  const { filters } = query;
 
-  const conditions: string[] = [
-    `p."workspaceId" = $1`,
-    `p."deletedAt" IS NULL`,
+  const conditions = [
+    Prisma.sql`p."workspaceId" = ${workspaceId}`,
+    Prisma.sql`p."deletedAt" IS NULL`,
+    pageSql(access, Prisma.sql`p`),
+    Prisma.sql`(to_tsvector('english', coalesce(p."title", '') || ' ' || coalesce(b_agg."blockText", '')) @@ to_tsquery('english', ${tsQuery}))`,
   ];
-  const params: unknown[] = [workspaceId];
-  let idx = 2;
-
-  conditions.push(
-    `(to_tsvector('english', coalesce(p."title", '') || ' ' || coalesce(b_agg."blockText", '')) @@ to_tsquery('english', $${idx}))`,
-  );
-  params.push(tsQuery);
-  idx++;
-
-  if (query.filters?.ownerId) {
-    conditions.push(`p."ownerId" = $${idx}`);
-    params.push(query.filters.ownerId);
-    idx++;
+  if (filters?.ownerId) conditions.push(Prisma.sql`p."ownerId" = ${filters.ownerId}`);
+  if (filters?.dateRange) {
+    conditions.push(Prisma.sql`p."updatedAt" >= ${new Date(filters.dateRange.from)}`);
+    conditions.push(Prisma.sql`p."updatedAt" <= ${new Date(filters.dateRange.to)}`);
   }
-
-  if (query.filters?.dateRange) {
-    conditions.push(`p."updatedAt" >= $${idx}`);
-    params.push(new Date(query.filters.dateRange.from));
-    idx++;
-    conditions.push(`p."updatedAt" <= $${idx}`);
-    params.push(new Date(query.filters.dateRange.to));
-    idx++;
+  if (filters?.contentType) {
+    conditions.push(Prisma.sql`EXISTS (SELECT 1 FROM "PageBlock" pb WHERE pb."pageId" = p.id AND pb."type" = ${filters.contentType})`);
   }
+  if (filters?.property) conditions.push(Prisma.sql`p."properties"::jsonb ? ${filters.property}`);
 
-  if (query.filters?.contentType) {
-    conditions.push(`EXISTS (SELECT 1 FROM "PageBlock" pb WHERE pb."pageId" = p.id AND pb."type" = $${idx})`);
-    params.push(query.filters.contentType);
-    idx++;
-  }
-
-  if (query.filters?.property) {
-    conditions.push(`p."properties"::jsonb ? $${idx}`);
-    params.push(query.filters.property);
-    idx++;
-  }
-
-  const sql = `
+  const sql = Prisma.sql`
     SELECT
       p.id AS "pageId",
       p."title",
@@ -99,12 +79,12 @@ export async function advancedSearch(
       p."updatedAt",
       ts_rank(
         to_tsvector('english', coalesce(p."title", '') || ' ' || coalesce(b_agg."blockText", '')),
-        to_tsquery('english', $2)
+        to_tsquery('english', ${tsQuery})
       ) AS rank,
       ts_headline(
         'english',
         coalesce(p."title", '') || ' ' || coalesce(b_agg."blockText", ''),
-        to_tsquery('english', $2),
+        to_tsquery('english', ${tsQuery}),
         'StartSel=<<, StopSel=>>, MaxWords=35, MinWords=15'
       ) AS excerpt
     FROM "Page" p
@@ -118,12 +98,12 @@ export async function advancedSearch(
       FROM "PageBlock" pb
       WHERE pb."pageId" = p.id
     ) b_agg ON true
-    WHERE ${conditions.join(" AND ")}
+    WHERE ${Prisma.join(conditions, " AND ")}
     ORDER BY rank DESC
     LIMIT 50
   `;
 
-  const rows = await prisma.$queryRawUnsafe<
+  const rows = await prisma.$queryRaw<
     Array<{
       pageId: string;
       title: string | null;
@@ -134,7 +114,7 @@ export async function advancedSearch(
       rank: number;
       excerpt: string;
     }>
-  >(sql, ...params);
+  >(sql);
 
   return {
     data: rows.map((r) => ({

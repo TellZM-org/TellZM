@@ -10,6 +10,7 @@ import type {
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver, BelongsFn } from "../lib/workspace-guard.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { createNotification } from "./notification.service.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -907,14 +908,13 @@ export async function toggleRunTask(
         if (allMet) {
           const depTask = depTaskMap.get(link.taskId);
           if (depTask?.assigneeId && depTask.assigneeId !== userId) {
-            await prisma.notification.create({
-              data: {
-                userId: depTask.assigneeId,
-                type: "routine_task_ready",
-                title: "Task ready for action",
-                body: `Task "${depTask.title}" is now unblocked and ready for you.`,
-                data: { routineId, runId, routineTaskId: depTask.id },
-              },
+            await createNotification(prisma, {
+              userIds: [depTask.assigneeId],
+              type: "routine_task_ready",
+              title: "Task ready for action",
+              body: `Task "${depTask.title}" is now unblocked and ready for you.`,
+              data: { routineId, runId, routineTaskId: depTask.id },
+              about: { workspaceId: access.workspaceId },
             });
           }
         }

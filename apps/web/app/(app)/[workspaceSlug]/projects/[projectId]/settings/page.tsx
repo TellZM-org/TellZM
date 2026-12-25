@@ -20,6 +20,7 @@ import {
   User,
 } from "lucide-react";
 import { api } from "../../../../../../src/lib/api-client";
+import { changeErrorText, confirmAccessLoss, withConfirmation } from "../../../../../../src/lib/access-loss";
 import { TeamPicker } from "../../../../../../src/components/teams/TeamPicker";
 import { BucketPicker } from "../../../../../../src/components/buckets/BucketPicker";
 import { CrossEntityRelations } from "../../../../../../src/components/base/CrossEntityRelations";
@@ -27,8 +28,11 @@ import { MarkdownField } from "../../../../../../src/components/ui/MarkdownField
 import { EntityCalendarLinker } from "../../../../../../src/components/calendar/EntityCalendarLinker";
 import { ProjectDocumentEditor } from "../../../../../../src/components/projects/ProjectDocumentEditor";
 import { AssignedToCard } from "../../../../../../src/components/assignments/AssignedToCard";
-import { useWorkspaceBySlug, useMe } from "../../../../../../src/hooks/useWorkspace";
-import { useMyCapabilities } from "../../../../../../src/hooks/useCapabilities";
+import { useWorkspaceBySlug } from "../../../../../../src/hooks/useWorkspace";
+import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
+import { EmptyState } from "../../../../../../src/components/ui/EmptyState";
+import { AlsoSeeProject } from "../../../../../../src/components/access/AlsoSeeProject";
+import { useAddProjectMember, useMayManageProjectMembers, useProjectMembers, useProjectPeople } from "../../../../../../src/hooks/useProjectPeople";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
 type Project = {
@@ -47,13 +51,6 @@ type Project = {
   /** Server-computed: MAX(task.dueDate) across the project's non-deleted tasks. */
   forecastDueDate: string | null;
   assignedToCompanyId: string | null;
-};
-
-type ProjectMember = {
-  id: string;
-  userId: string;
-  role: string;
-  user: { id: string; name: string | null; email: string; avatarUrl: string | null };
 };
 
 type WorkspaceMember = {
@@ -84,26 +81,39 @@ const ROLES = [
   { value: "GUEST", label: "Guest", icon: User, color: "text-text-muted" },
 ];
 
-export default function ProjectSettingsPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
+type PageProps = { params: Promise<{ workspaceSlug: string; projectId: string }> };
+
+export default function ProjectSettingsPage(props: PageProps) {
+  return useViewOnly() ? (
+    <EmptyState
+      icon={<Settings size={40} strokeWidth={1.5} aria-hidden />}
+      title="You can view this project"
+      description="Guests cannot change a project or its settings."
+    />
+  ) : (
+    <ProjectSettings {...props} />
+  );
+}
+
+function ProjectSettings(props: PageProps) {
   const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const qc = useQueryClient();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
-  const { data: me } = useMe();
 
   const { data: project, isLoading } = useQuery({
     queryKey: ["project", params.projectId],
     queryFn: () => api.get<Project>(`/projects/${params.projectId}`),
   });
 
-  const { hasCapability } = useMyCapabilities(project?.workspaceId);
-
-  const { data: projectMembers = [], refetch: refetchMembers } = useQuery({
-    queryKey: ["projectMembers", params.projectId],
-    queryFn: () => api.get<ProjectMember[]>(`/projects/${params.projectId}/members`),
-    enabled: !!params.projectId,
-  });
+  const { data: projectMembers = [] } = useProjectMembers(params.projectId);
+  const canManageMembers = useMayManageProjectMembers(params.projectId, project?.workspaceId);
+  const sees = useProjectPeople(canManageMembers ? params.projectId : undefined);
+  const refetchMembers = () => {
+    void qc.invalidateQueries({ queryKey: ["projectMembers", params.projectId] });
+    void qc.invalidateQueries({ queryKey: ["projectPeople", params.projectId] });
+  };
 
   const { data: wsMembers = [] } = useQuery({
     queryKey: ["workspaceMembers", project?.workspaceId],
@@ -167,22 +177,20 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
     },
   });
 
-  const addMemberMutation = useMutation({
-    mutationFn: (data: { userId: string; role: string }) =>
-      api.post(`/projects/${params.projectId}/members`, data),
-    onSuccess: () => { void refetchMembers(); setAddMemberOpen(false); },
-  });
+  const addMemberMutation = useAddProjectMember(params.projectId);
 
   const updateRoleMutation = useMutation({
     mutationFn: (data: { memberId: string; role: string }) =>
       api.patch(`/projects/${params.projectId}/members/${data.memberId}`, { role: data.role }),
-    onSuccess: () => void refetchMembers(),
+    onSuccess: refetchMembers,
   });
 
   const removeMemberMutation = useMutation({
     mutationFn: (memberId: string) =>
-      api.delete(`/projects/${params.projectId}/members/${memberId}`),
-    onSuccess: () => void refetchMembers(),
+      confirmAccessLoss((confirmation) =>
+        api.delete(withConfirmation(`/projects/${params.projectId}/members/${memberId}`, confirmation)),
+      ),
+    onSuccess: refetchMembers,
   });
 
   const handleSave = async () => {
@@ -204,23 +212,10 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
   const existingUserIds = new Set(projectMembers.map((m) => m.userId));
   const availableToAdd = wsMembers.filter((m) => !existingUserIds.has(m.userId));
 
-  // Mirror server-side canManageProjectMembers (spec 078 T220/T221b):
-  // workspace OWNER/ADMIN, holder of `manage_members`, or project OWNER/ADMIN
-  // — never a workspace GUEST, and fail-closed until membership resolves.
-  const myWsMember = me ? wsMembers.find((m) => m.userId === me.id) : undefined;
-  const myProjectMember = me ? projectMembers.find((m) => m.userId === me.id) : undefined;
-  const canManageMembers =
-    !!me &&
-    !!myWsMember &&
-    myWsMember.role !== "GUEST" &&
-    (myWsMember.role === "OWNER" ||
-      myWsMember.role === "ADMIN" ||
-      hasCapability("manage_members") ||
-      myProjectMember?.role === "OWNER" ||
-      myProjectMember?.role === "ADMIN");
-
-  const memberMutationError =
-    addMemberMutation.error ?? updateRoleMutation.error ?? removeMemberMutation.error;
+  const memberMutationError = changeErrorText(
+    addMemberMutation.error ?? updateRoleMutation.error ?? removeMemberMutation.error,
+    "Could not update project members.",
+  );
 
   if (isLoading || !project) {
     return (
@@ -438,9 +433,7 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
 
           {memberMutationError && (
             <div role="alert" className="px-5 py-2.5 border-b border-danger/20 bg-danger/10 text-xs text-danger">
-              {memberMutationError instanceof Error
-                ? memberMutationError.message
-                : "Could not update project members."}
+              {memberMutationError}
             </div>
           )}
 
@@ -460,7 +453,7 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
                     <button
                       key={m.userId}
                       type="button"
-                      onClick={() => addMemberMutation.mutate({ userId: m.userId, role: "MEMBER" })}
+                      onClick={() => addMemberMutation.mutate({ userId: m.userId, role: "MEMBER" }, { onSuccess: () => setAddMemberOpen(false) })}
                       disabled={addMemberMutation.isPending}
                       className="w-full flex items-center gap-3 px-3 py-2 rounded-md hover:bg-surface-2 transition-colors text-left"
                     >
@@ -500,6 +493,9 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
                   <div className="flex-1 min-w-0">
                     <div className="text-sm text-text truncate">{m.user.name ?? m.user.email}</div>
                     <div className="text-xs text-text-muted">{m.user.email}</div>
+                    {sees.has(m.userId) && sees.get(m.userId)?.sees !== "project" && (
+                      <div className="text-xs text-warning">Cannot open this project, because their role shows no projects.</div>
+                    )}
                   </div>
 
                   {canManageMembers ? (
@@ -546,6 +542,9 @@ export default function ProjectSettingsPage(props: { params: Promise<{ workspace
               </div>
             )}
           </div>
+          {canManageMembers && (
+            <AlsoSeeProject people={sees.values()} memberIds={new Set(projectMembers.map((m) => m.userId))} />
+          )}
         </section>
 
         {/* Project Document (PMO) */}

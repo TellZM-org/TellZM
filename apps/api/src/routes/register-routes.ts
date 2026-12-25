@@ -27,6 +27,7 @@ import diagramsRoute from "./diagrams.route.js";
 import libraryFoldersRoute from "./library-folders.route.js";
 import allWorkRoute from "./all-work.route.js";
 import reportsRoute from "./reports.route.js";
+import reportSnapshotsRoute from "./report-snapshots.route.js";
 import deletedItemsRoute from "./deleted-items.route.js";
 import customFieldsRoute from "./custom-fields.route.js";
 import tagsRoute from "./tags.route.js";
@@ -126,6 +127,7 @@ export async function registerRoutes(fastify: FastifyInstance): Promise<void> {
   await fastify.register(libraryFoldersRoute);
   await fastify.register(allWorkRoute);
   await fastify.register(reportsRoute);
+  await fastify.register(reportSnapshotsRoute);
   await fastify.register(deletedItemsRoute);
   await fastify.register(customFieldsRoute);
   await fastify.register(tagsRoute);

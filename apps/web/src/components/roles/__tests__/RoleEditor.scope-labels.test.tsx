@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import RoleEditor from "../RoleEditor";
 
@@ -43,5 +43,23 @@ describe("RoleEditor scope selects", () => {
     expect((screen.getByRole("combobox", { name: "View Forms scope" }) as HTMLSelectElement).value).toBe("workspace");
     expect((screen.getByRole("combobox", { name: "View Reports scope" }) as HTMLSelectElement).value).toBe("workspace");
     expect((screen.getByRole("combobox", { name: "Edit Forms scope" }) as HTMLSelectElement).value).toBe("own");
+  });
+
+  it("explains each choice of View Projects with the projects it opens, and what happens to assigned tasks", () => {
+    render(<RoleEditor workspaceId="ws1" workspaceSlug="main" />);
+    const select = screen.getByRole("combobox", { name: "View Projects scope" }) as HTMLSelectElement;
+    expect(Array.from(select.options).map((option) => option.text)).toEqual([
+      "None: no projects",
+      "Own only: projects they were added to",
+      "Team: also projects of their teammates",
+      "Workspace: every project",
+    ]);
+    const note = () => document.getElementById(select.getAttribute("aria-describedby")!)!.textContent;
+    expect(note()).toContain("nobody can assign a task to them");
+    fireEvent.change(select, { target: { value: "own" } });
+    expect(note()).toContain("only the tasks assigned to them");
+    fireEvent.change(select, { target: { value: "workspace" } });
+    expect(note()).toBe("Who can see a project");
+    expect(screen.getByRole("link", { name: "Who can see a project" }).getAttribute("href")).toBe("/docs/help/who-can-see-a-project");
   });
 });

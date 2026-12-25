@@ -15,6 +15,7 @@ import {
   UserCog,
   Crown,
 } from "lucide-react";
+import { GuestProjectPicker, invitedProjectsText } from "../../../../../src/components/members/GuestProjects";
 import { EditMemberProfileDialog } from "../../../../../src/components/members/EditMemberProfileDialog";
 import { TransferOwnershipConfirmDialog } from "../../../../../src/components/members/TransferOwnershipConfirmDialog";
 import {
@@ -26,6 +27,8 @@ import {
 import { api, ApiError } from "../../../../../src/lib/api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import RoleAssigner from "../../../../../src/components/roles/RoleAssigner";
+import { useAssignMemberRole } from "../../../../../src/hooks/useRoles";
+import { changeErrorText } from "../../../../../src/lib/access-loss";
 import { useCompany } from "../../../../../src/hooks/useCompanies";
 import {
   SeatNotice,
@@ -52,6 +55,9 @@ type Member = {
   inviteExpiresAt: string | null;
   deactivatedAt: string | null;
   joinedAt: string;
+  /** Of an open invitation of a guest: the chosen projects the person can open, and the number of the others. */
+  inviteProjects?: { id: string; name: string }[];
+  inviteProjectsClosed?: number;
   user: {
     id: string;
     name: string | null;
@@ -89,10 +95,18 @@ function formatInviteExpiry(iso: string | null): string | null {
   }
 }
 
+function removeQuestion(person: string, workspaceName: string): string {
+  return (
+    `Permanently remove ${person} from ${workspaceName}? This also takes them out of all its projects and teams and deletes ` +
+    "their permissions. If you invite them again, they do not get these back. This cannot be undone."
+  );
+}
+
 export default function MembersPage(props: { params: Promise<{ workspaceSlug: string }> }) {
   const params = use(props.params);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
+  const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN" | "GUEST">("MEMBER");
+  const [guestProjectIds, setGuestProjectIds] = useState<string[]>([]);
   const [inviting, setInviting] = useState(false);
   const [inviteOverCap, setInviteOverCap] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -109,6 +123,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
   const [reactivateChargeMemberId, setReactivateChargeMemberId] = useState<string | null>(null);
   const [reactivateChargePending, setReactivateChargePending] = useState(false);
   const [reactivateChargeError, setReactivateChargeError] = useState<string | null>(null);
+  // A guest who becomes a member adds a billable seat, too.
+  const [roleCharge, setRoleCharge] = useState<{ memberId: string; roleId: string | null; details: SeatChargeDetails } | null>(null);
+  const [roleChargeError, setRoleChargeError] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [transferTarget, setTransferTarget] = useState<Member | null>(null);
@@ -130,20 +147,42 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
   const refetch = () =>
     queryClient.invalidateQueries({ queryKey: ["members", workspaceId] });
 
-  const handleAssignRole = async (memberId: string, roleId: string | null) => {
+  const assignRole = useAssignMemberRole(workspaceId ?? "");
+  const handleAssignRole = (memberId: string, roleId: string | null) => {
     if (!workspaceId) return;
-    try {
-      await api.patch(`/workspaces/${workspaceId}/members/${memberId}/role`, {
-        roleId,
-      });
-      void refetch();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setActionError(err.message);
-      } else {
-        setActionError("Failed to assign role.");
-      }
-    }
+    setActionError(null);
+    assignRole.mutate(
+      { memberId, roleId },
+      {
+        onError: (err) => {
+          const details =
+            err instanceof ApiError && err.code === SEAT_CHARGE_CONFIRMATION_REQUIRED ? parseSeatChargeDetails(err.details) : null;
+          if (details) setRoleCharge({ memberId, roleId, details });
+          else setActionError(changeErrorText(err, "Failed to assign role."));
+        },
+      },
+    );
+  };
+  const closeRoleCharge = () => {
+    setRoleCharge(null);
+    setRoleChargeError(null);
+  };
+  const confirmRoleCharge = () => {
+    if (!roleCharge) return;
+    const { memberId, roleId } = roleCharge;
+    setRoleChargeError(null);
+    assignRole.mutate(
+      { memberId, roleId, confirmSeatCharge: true },
+      {
+        onSuccess: closeRoleCharge,
+        onError: (err) => {
+          const text = changeErrorText(err, "Failed to assign role.");
+          // No text: the person said no to the projects that would close, so the whole change is off.
+          if (text === null) closeRoleCharge();
+          else setRoleChargeError(text);
+        },
+      },
+    );
   };
 
   // Click-outside handler for the action menu
@@ -163,6 +202,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
     return api.post<InviteDelivery>(`/workspaces/${workspaceId}/invite`, {
       email: inviteEmail.trim(),
       role: inviteRole,
+      ...(inviteRole === "GUEST" ? { projectIds: guestProjectIds } : {}),
       ...(confirmSeatCharge ? { confirmSeatCharge: true } : {}),
     });
   };
@@ -177,6 +217,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
       if (r.inviteUrl) setInviteUrlOnce(r.inviteUrl);
       setInviteEmail("");
       setInviteRole("MEMBER");
+      setGuestProjectIds([]);
       setInviteSuccessMessage(noEmailMessage(r) ?? "Member invited successfully.");
       void refetch();
     } catch (err) {
@@ -217,6 +258,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
       if (r.inviteUrl) setInviteUrlOnce(r.inviteUrl);
       setInviteEmail("");
       setInviteRole("MEMBER");
+      setGuestProjectIds([]);
       setInviteSuccessMessage(noEmailMessage(r) ?? "Member invited successfully.");
       void refetch();
     } catch (err) {
@@ -332,6 +374,8 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
   }
 
   const memberList = (members ?? []) as Member[];
+  // The notice counts members. Guests are free up to the plan's allowance; the server says when one more is not.
+  const isOverCap = inviteOverCap && inviteRole !== "GUEST";
 
   // The signed-in user's own active OWNER row is what makes the
   // "Transfer ownership" action visible (spec 078 phase 8, R35) — the server
@@ -349,9 +393,10 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
       await transferOwnership.mutateAsync(transferTarget.userId);
       setTransferTarget(null);
     } catch (err) {
-      setTransferError(
-        err instanceof ApiError ? err.message : "Failed to transfer ownership.",
-      );
+      const text = changeErrorText(err, "Failed to transfer ownership.");
+      // No text: the person said no to the projects that would close, so nothing is transferred.
+      if (text === null) setTransferTarget(null);
+      else setTransferError(text);
     }
   };
 
@@ -361,7 +406,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
         <Users size={20} /> Members
       </h1>
 
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 mb-6">
+      <div data-guide="invite" className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 mb-6">
         <h2 className="text-sm font-medium text-[var(--color-text)] mb-3">
           Invite a member
         </h2>
@@ -391,19 +436,20 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           <select
             value={inviteRole}
             onChange={(e) =>
-              setInviteRole(e.target.value as "MEMBER" | "ADMIN")
+              setInviteRole(e.target.value as "MEMBER" | "ADMIN" | "GUEST")
             }
             aria-label="Role for the invitation"
             className="px-2 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text)] text-sm focus:outline-none focus:border-[var(--color-accent)]"
           >
             <option value="MEMBER">Member</option>
             <option value="ADMIN">Admin</option>
+            <option value="GUEST">Guest</option>
           </select>
           <button
             type="button"
-            disabled={inviting || !inviteEmail.trim() || inviteOverCap}
+            disabled={inviting || !inviteEmail.trim() || isOverCap}
             title={
-              inviteOverCap
+              isOverCap
                 ? seatLimitInviteTitle
                 : undefined
             }
@@ -412,7 +458,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           >
             <UserPlus size={14} /> {inviting ? "Inviting..." : "Invite"}
           </button>
-          {inviteEmail.trim().includes("@") && (
+          {inviteRole !== "GUEST" && inviteEmail.trim().includes("@") && (
             <SeatNotice
               companyId={company?.id}
               addEmails={[inviteEmail.trim()]}
@@ -421,6 +467,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
             />
           )}
         </div>
+        {inviteRole === "GUEST" && workspaceId && (
+          <GuestProjectPicker workspaceId={workspaceId} chosen={guestProjectIds} onChange={setGuestProjectIds} />
+        )}
         {inviteError && (
           <p className="mt-2 text-xs text-[var(--color-danger)]">
             {inviteError}
@@ -480,6 +529,11 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                     <p className="text-xs text-[var(--color-text-muted)] truncate">
                       {m.user.email}
                     </p>
+                    {m.role === "GUEST" && (m.status === "pending" || m.status === "expired") && (
+                      <p className="text-xs text-[var(--color-text-muted)] break-words">
+                        {invitedProjectsText(m.inviteProjects ?? [], m.inviteProjectsClosed ?? 0)}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -508,8 +562,10 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                       workspaceId={workspaceId}
                       currentRoleId={m.roleId}
                       ariaLabel={`Role of ${m.user.name ?? m.user.email}`}
+                      // Only the latest change gets its answer (React Query). The select in use keeps the focus.
+                      disabled={assignRole.isPending && assignRole.variables.memberId !== m.id}
                       onAssign={(roleId) =>
-                        void handleAssignRole(m.id, roleId)
+                        handleAssignRole(m.id, roleId)
                       }
                     />
                   )}
@@ -604,7 +660,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                                 void runAction(
                                   m.id,
                                   "delete",
-                                  `Permanently remove ${m.user.name ?? m.user.email} from ${workspace.name}? This cannot be undone.`,
+                                  removeQuestion(m.user.name ?? m.user.email, workspace.name),
                                 )
                               }
                             />
@@ -627,7 +683,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                                 void runAction(
                                   m.id,
                                   "delete",
-                                  `Permanently remove ${m.user.name ?? m.user.email} from ${workspace.name}? This cannot be undone.`,
+                                  removeQuestion(m.user.name ?? m.user.email, workspace.name),
                                 )
                               }
                             />
@@ -681,6 +737,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
         details={reactivateCharge}
         pending={reactivateChargePending}
         error={reactivateChargeError}
+        question="Reactivate the member and add the charge?"
         confirmLabel="Confirm and reactivate"
         pendingLabel="Reactivating…"
         onConfirm={() => void confirmReactivate()}
@@ -689,6 +746,17 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           setReactivateChargeMemberId(null);
           setReactivateChargeError(null);
         }}
+      />
+
+      <SeatConfirm
+        details={roleCharge?.details ?? null}
+        pending={assignRole.isPending}
+        error={roleChargeError}
+        question="Change the role and add the charge?"
+        confirmLabel="Change the role and add the charge"
+        pendingLabel="Changing…"
+        onConfirm={confirmRoleCharge}
+        onCancel={closeRoleCharge}
       />
     </div>
   );

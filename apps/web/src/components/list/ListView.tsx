@@ -5,6 +5,8 @@ import { ArrowUp, ArrowDown, ChevronDown, ChevronRight, ChevronLeft, GripVertica
 import { DndContext, closestCenter } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { ProjectUnavailable } from '../access/ProjectUnavailable';
+import { isClosedAnswer } from '../../lib/closed-answer';
 import { useTaskHierarchy } from '../tasks/useTaskHierarchy';
 import { TaskRow, normalizeTaskTags } from './TaskRow';
 import { ListGroup } from './ListGroup';
@@ -19,11 +21,12 @@ import { useSections } from '../../hooks/useProjects';
 import { useCustomFields, useUpdateFieldValue } from '../../hooks/useCustomFields';
 import { useWorkspaceMembers } from '../../hooks/useWorkspace';
 import { useTaskPanel } from '../../hooks/useTaskPanel';
-import { api } from '../../lib/api-client';
+import { api, errorText } from '../../lib/api-client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useToast } from '../ui/Toast';
 import { getGroupByConfig, groupTasksByField, NO_SECTION_GROUP_KEY } from '../../lib/group-by';
+import { useViewOnly } from "../access/ViewOnly";
 
 type SortConfig = {
   key: string;
@@ -40,7 +43,7 @@ function SortableHierarchyRow({
   children: (listeners: unknown) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id, data: { type: "task" } });
+    useSortable({ id, disabled: useViewOnly(), data: { type: "task" } });
   return (
     <div
       ref={setNodeRef}
@@ -69,7 +72,7 @@ function SortableSectionHeader({
   children: (dragHandle: React.HTMLAttributes<HTMLButtonElement>) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id, data: { type: "section", kind, parentSectionId } });
+    useSortable({ id, disabled: useViewOnly(), data: { type: "section", kind, parentSectionId } });
   return (
     <div
       ref={setNodeRef}
@@ -113,6 +116,7 @@ const FILTERS_STORAGE = (pid: string) => `list_filters_${pid}`;
 const COLUMNS_STORAGE = (pid: string) => `list_columns_${pid}`;
 
 export function ListView({ projectId, onSectionClick, onSectionAdded }: ListViewProps) {
+  const isViewOnly = useViewOnly();
   const [sort, setSort] = useState<SortConfig>({ key: 'sortOrder', direction: 'asc' });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -148,9 +152,9 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
   }, [projectId]);
 
   const { openTask } = useTaskPanel();
-  const { data: sections = [] } = useSections(projectId);
+  const { data: sections = [], error: sectionsError } = useSections(projectId);
   const needChecklists = visibleColumns.has('checklist');
-  const { data: rawTasks = [] } = useProjectTasks(projectId, {
+  const { data: rawTasks = [], error: tasksError } = useProjectTasks(projectId, {
     includeSubtasks: true,
     includeChecklists: needChecklists,
   });
@@ -254,6 +258,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
   }, [rawTasks, filters]);
 
   // Build grouping config
+  const assigned = groupBy === 'assignee' ? filteredTasks : undefined;
   const config = useMemo(
     () =>
       getGroupByConfig(
@@ -269,9 +274,10 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
           name: cf.name,
           type: cf.type,
           config: cf.config,
-        }))
+        })),
+        assigned as unknown as Record<string, unknown>[] | undefined
       ),
-    [groupBy, sections, members, customFields]
+    [groupBy, sections, members, customFields, assigned]
   );
 
   // Sort tasks
@@ -432,6 +438,8 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
   // Silence unused var warning — we kept this hook import for reference
   void updateFieldValueShared;
 
+  const { toast } = useToast();
+
   // Bulk actions
   const selectedArray = useMemo(() => [...selectedIds], [selectedIds]);
 
@@ -480,13 +488,12 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
         void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
         setSelectedIds(new Set());
       } catch (err) {
-        console.error('Bulk assign failed', err);
+        toast('error', errorText(err, 'The tasks could not be assigned.'));
       }
     },
-    [selectedArray, queryClient, projectId]
+    [selectedArray, queryClient, projectId, toast]
   );
 
-  const { toast } = useToast();
   const router = useRouter();
 
   const handleBulkDelete = useCallback(async () => {
@@ -552,6 +559,8 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
     return cols;
   }, [visibleColumns, customFieldDefs]);
 
+  if (isClosedAnswer(sectionsError) || isClosedAnswer(tasksError)) return <ProjectUnavailable />;
+
   if (!prefsReady) {
     return (
       <div className="flex h-full items-center justify-center bg-bg">
@@ -588,14 +597,16 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
         />
 
         <div className="ml-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleAddSection()}
-            className="flex items-center gap-1 text-xs text-text-muted hover:text-accent px-2 py-1 rounded border border-dashed border-border hover:border-accent/40 transition-colors"
-            title="Add a new section to this project"
-          >
-            <Plus className="h-3 w-3" /> Add section
-          </button>
+          {!isViewOnly && (
+            <button
+              type="button"
+              onClick={() => void handleAddSection()}
+              className="flex items-center gap-1 text-xs text-text-muted hover:text-accent px-2 py-1 rounded border border-dashed border-border hover:border-accent/40 transition-colors"
+              title="Add a new section to this project"
+            >
+              <Plus className="h-3 w-3" /> Add section
+            </button>
+          )}
           <ColumnToggle
             columns={allColumns}
             visible={visibleColumns}
@@ -633,7 +644,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
       <div className="flex-1 overflow-y-auto">
         {groupBy === 'section' ? (
           <SectionGroupedList
-            onAddTask={handleAddTask}
+            onAddTask={isViewOnly ? undefined : handleAddTask}
             projectId={projectId}
             sections={sections}
             config={config}
@@ -649,7 +660,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
             handleExpandToggle={handleExpandToggle}
             handleUpdateTask={handleUpdateTask}
             handleUpdateCustomField={handleUpdateCustomField}
-            onSectionClick={onSectionClick}
+            onSectionClick={isViewOnly ? undefined : onSectionClick}
             hierarchy={hierarchy}
             collapsedTaskIds={collapsedIds}
             toggleTaskCollapsed={toggleCollapsed}
@@ -677,7 +688,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
                 onExpandToggle={handleExpandToggle}
                 onUpdateTask={handleUpdateTask}
                 onUpdateCustomField={handleUpdateCustomField}
-                onAddTask={handleAddTask}
+                onAddTask={isViewOnly ? undefined : handleAddTask}
               />
             );
           })
@@ -697,10 +708,12 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
       </div>
 
       {/* Bulk action bar */}
-      {selectedIds.size > 0 && (
+      {!isViewOnly && selectedIds.size > 0 && (
         <BulkActionBar
           selectedCount={selectedIds.size}
           members={memberData}
+          projectId={projectId}
+          workspaceId={workspaceId}
           onSetStatus={handleBulkSetStatus}
           onSetPriority={handleBulkSetPriority}
           onAssign={handleBulkAssign}
@@ -758,6 +771,7 @@ function SectionGroupedList({
   toggleTaskCollapsed: (id: string) => void;
   visibleTree: Array<{ task: Record<string, unknown>; depth: number; code: string; hasChildren: boolean; ancestors: string[] }>;
 }) {
+  const isViewOnly = useViewOnly();
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
 
   const toggleSection = (sectionId: string) => {
@@ -855,15 +869,17 @@ function SectionGroupedList({
           <div className="mb-1">
             {/* Parent section header */}
             <div className="flex items-center gap-2 px-2 py-1.5 bg-surface sticky top-0 z-[5] border-b border-border">
-              <button
-                type="button"
-                {...dragHandle}
-                className="cursor-grab touch-none text-text-muted hover:text-text shrink-0 opacity-50 hover:opacity-100"
-                aria-label="Drag section to reorder"
-                title="Drag to reorder section"
-              >
-                <GripVertical className="h-3.5 w-3.5" />
-              </button>
+              {!isViewOnly && (
+                <button
+                  type="button"
+                  {...dragHandle}
+                  className="cursor-grab touch-none text-text-muted hover:text-text shrink-0 opacity-50 hover:opacity-100"
+                  aria-label="Drag section to reorder"
+                  title="Drag to reorder section"
+                >
+                  <GripVertical className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 onClick={() => toggleSection(parentCol.key)}
                 className="flex items-center gap-1 text-text-muted hover:text-text"
@@ -928,15 +944,17 @@ function SectionGroupedList({
                     {(milestoneDragHandle) => (
                   <div className="ml-6 mb-1">
                     <div className="flex items-center gap-2 py-1.5 px-2 bg-surface/60 border-b border-border">
-                      <button
-                        type="button"
-                        {...milestoneDragHandle}
-                        className="cursor-grab touch-none text-text-muted hover:text-text shrink-0 opacity-50 hover:opacity-100"
-                        aria-label="Drag milestone to reorder"
-                        title="Drag to reorder milestone"
-                      >
-                        <GripVertical className="h-3 w-3" />
-                      </button>
+                      {!isViewOnly && (
+                        <button
+                          type="button"
+                          {...milestoneDragHandle}
+                          className="cursor-grab touch-none text-text-muted hover:text-text shrink-0 opacity-50 hover:opacity-100"
+                          aria-label="Drag milestone to reorder"
+                          title="Drag to reorder milestone"
+                        >
+                          <GripVertical className="h-3 w-3" />
+                        </button>
+                      )}
                       <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: childCol.color ?? parentCol.color ?? 'var(--color-text-muted)' }} />
                       <button type="button" onClick={() => onSectionClick?.(childCol.key)} className="text-sm font-medium text-text hover:text-accent transition-colors">
                         {childCol.label.replace(/^\s+/, '')}
@@ -1035,6 +1053,7 @@ function SectionTasksWithHierarchy({
   handleUpdateTask: (id: string, data: Record<string, unknown>) => void;
   handleUpdateCustomField: (taskId: string, fieldId: string, value: unknown) => void;
 }) {
+  const isViewOnly = useViewOnly();
   const sectionNodes = useMemo(() => {
     const filtered = visibleTree.filter((node) => {
       const taskSectionId = (node.task['sectionId'] as string | null) ?? '';
@@ -1074,31 +1093,33 @@ function SectionTasksWithHierarchy({
             <SortableHierarchyRow key={taskId} id={taskId} depth={node.depth}>
               {(listeners) => (
                 <div className="flex items-center group">
-                  <div className="flex items-center gap-0.5 w-16 shrink-0 pl-1 text-text-muted">
-                    <button
-                      type="button"
-                      {...(listeners as React.HTMLAttributes<HTMLButtonElement>)}
-                      className="cursor-grab hover:text-text touch-none opacity-0 group-hover:opacity-100"
-                    >
-                      <GripVertical size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => hierarchy.handleOutdent(taskId)}
-                      disabled={!hierarchy.canOutdent(taskId)}
-                      className="opacity-0 group-hover:opacity-100 hover:text-text disabled:opacity-20 disabled:cursor-not-allowed"
-                    >
-                      <ChevronLeft size={10} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => hierarchy.handleIndent(taskId)}
-                      disabled={!hierarchy.canIndent(taskId)}
-                      className="opacity-0 group-hover:opacity-100 hover:text-text disabled:opacity-20 disabled:cursor-not-allowed"
-                    >
-                      <ChevronRight size={10} />
-                    </button>
-                  </div>
+                  {!isViewOnly && (
+                    <div className="flex items-center gap-0.5 w-16 shrink-0 pl-1 text-text-muted">
+                      <button
+                        type="button"
+                        {...(listeners as React.HTMLAttributes<HTMLButtonElement>)}
+                        className="cursor-grab hover:text-text touch-none opacity-0 group-hover:opacity-100"
+                      >
+                        <GripVertical size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => hierarchy.handleOutdent(taskId)}
+                        disabled={!hierarchy.canOutdent(taskId)}
+                        className="opacity-0 group-hover:opacity-100 hover:text-text disabled:opacity-20 disabled:cursor-not-allowed"
+                      >
+                        <ChevronLeft size={10} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => hierarchy.handleIndent(taskId)}
+                        disabled={!hierarchy.canIndent(taskId)}
+                        className="opacity-0 group-hover:opacity-100 hover:text-text disabled:opacity-20 disabled:cursor-not-allowed"
+                      >
+                        <ChevronRight size={10} />
+                      </button>
+                    </div>
+                  )}
                   <div className="flex-1 min-w-0">
                     <TaskRow
                       task={

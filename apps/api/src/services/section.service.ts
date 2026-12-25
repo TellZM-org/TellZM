@@ -1,36 +1,20 @@
 import type { PrismaClient } from "@prisma/client";
 import type { CreateSectionInput, UpdateSectionInput } from "@axon/shared-types";
+import { asMissing, openProject } from "./project-access/index.js";
 
-async function verifyProjectMembership(prisma: PrismaClient, projectId: string, userId: string) {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!project) return null;
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: project.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return null;
-
-  return { project, member };
+async function openSection(prisma: PrismaClient, sectionId: string, userId: string) {
+  const missing = { error: "NOT_FOUND" as const, message: "Section not found" };
+  const section = await prisma.section.findUnique({ where: { id: sectionId }, select: { id: true, projectId: true } });
+  if (section === null) return missing;
+  const access = await openProject(prisma, section.projectId, userId, "change");
+  return "error" in access ? asMissing(access, missing.message) : { section, ...access };
 }
 
-async function verifySectionAccess(prisma: PrismaClient, sectionId: string, userId: string) {
-  const section = await prisma.section.findUnique({
-    where: { id: sectionId },
-    select: { id: true, projectId: true },
-  });
-  if (!section) return null;
-
-  const access = await verifyProjectMembership(prisma, section.projectId, userId);
-  if (!access) return null;
-
-  return { section, ...access };
+/** A section's parent is a section of the same project, and not the section itself. */
+async function parentRefusal(prisma: PrismaClient, projectId: string, parentId: string | null | undefined, sectionId?: string) {
+  if (parentId === null || parentId === undefined) return null;
+  const parent = parentId === sectionId ? null : await prisma.section.findFirst({ where: { id: parentId, projectId }, select: { id: true } });
+  return parent === null ? { error: "NOT_FOUND" as const, message: "Section not found" } : null;
 }
 
 export async function createSection(
@@ -39,9 +23,10 @@ export async function createSection(
   userId: string,
   data: CreateSectionInput,
 ) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
+  const refusal = await parentRefusal(prisma, projectId, data.parentSectionId);
+  if (refusal !== null) return refusal;
 
   // Append the new section after the last one at the same level, rather than
   // always creating it at sortOrder 0. Every section landing at 0 makes the
@@ -69,7 +54,7 @@ export async function createSection(
     include: { _count: { select: { tasks: true } } },
   });
 
-  return { data: section };
+  return { data: section, workspaceId: access.project.workspaceId };
 }
 
 export async function listSections(
@@ -77,11 +62,11 @@ export async function listSections(
   projectId: string,
   userId: string,
 ) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return access;
 
   const sections = await prisma.section.findMany({
-    where: { projectId },
+    where: { projectId, deletedAt: null },
     orderBy: { sortOrder: "asc" },
     include: { _count: { select: { tasks: true } } },
   });
@@ -95,9 +80,10 @@ export async function updateSection(
   userId: string,
   data: UpdateSectionInput,
 ) {
-  const access = await verifySectionAccess(prisma, sectionId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Section not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openSection(prisma, sectionId, userId);
+  if ("error" in access) return access;
+  const refusal = await parentRefusal(prisma, access.project.id, data.parentSectionId, sectionId);
+  if (refusal !== null) return refusal;
 
   // If parentSectionId is changing, also retarget tasks that live under this
   // section (as a milestone/sub-section) so their `sectionId` matches the
@@ -131,7 +117,7 @@ export async function updateSection(
     });
   }
 
-  return { data: section };
+  return { data: section, workspaceId: access.project.workspaceId };
 }
 
 export async function deleteSection(
@@ -139,9 +125,8 @@ export async function deleteSection(
   sectionId: string,
   userId: string,
 ) {
-  const access = await verifySectionAccess(prisma, sectionId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Section not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openSection(prisma, sectionId, userId);
+  if ("error" in access) return access;
 
   await prisma.$transaction([
     prisma.task.updateMany({
@@ -151,7 +136,7 @@ export async function deleteSection(
     prisma.section.delete({ where: { id: sectionId } }),
   ]);
 
-  return { data: { deleted: true, projectId: access.section.projectId } };
+  return { data: { deleted: true, projectId: access.section.projectId }, workspaceId: access.project.workspaceId };
 }
 
 export async function reorderSections(
@@ -160,9 +145,8 @@ export async function reorderSections(
   userId: string,
   sections: { id: string; sortOrder: number }[],
 ) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   // Verify all sections belong to this project
   const existingSections = await prisma.section.findMany({
@@ -186,5 +170,5 @@ export async function reorderSections(
     ),
   );
 
-  return { data: { reordered: true } };
+  return { data: { reordered: true }, workspaceId: access.project.workspaceId };
 }

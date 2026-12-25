@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useCreateTask } from "../../hooks/useTasks";
+import { useViewOnly } from "../access/ViewOnly";
 
 type SubtaskRecord = Record<string, unknown>;
 
@@ -28,6 +29,7 @@ export function SubtaskSection({
   subtasks,
   onOpenSubtask,
 }: SubtaskSectionProps) {
+  const isViewOnly = useViewOnly();
   const [isExpanded, setIsExpanded] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -78,7 +80,7 @@ export function SubtaskSection({
             );
           })}
 
-          {isAdding ? (
+          {isViewOnly ? null : isAdding ? (
             <input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}

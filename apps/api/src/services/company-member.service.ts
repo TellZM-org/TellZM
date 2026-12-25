@@ -8,6 +8,8 @@ import type {
 } from "@axon/shared-types";
 import type { DetailedError } from "../lib/service-result.js";
 import { archiveUser } from "./admin/user-archival.service.js";
+import { projectAccessChanged, workspacesReachedByCompany } from "./project-access/index.js";
+import { getVisiblePeopleOfCompany, seesPerson, withoutAddress } from "./visible-people.service.js";
 import {
   isOwnInstallation,
   makeOwnerAdministrator,
@@ -133,8 +135,9 @@ export async function listMembers(
     where: { companyId, OR: [{ isActive: true }, { isActive: false, inviteTokenHash: { not: null } }] },
     orderBy: { joinedAt: "asc" },
   });
-  const dtos = await Promise.all(rows.map((r) => toDTO(prisma, r)));
-  return { data: dtos };
+  const visible = await getVisiblePeopleOfCompany(prisma, actorId, companyId);
+  const dtos = await Promise.all(rows.filter((r) => seesPerson(visible, r.userId)).map((r) => toDTO(prisma, r)));
+  return { data: dtos.map((dto) => ({ ...dto, user: withoutAddress(visible, dto.user) })) };
 }
 
 /**
@@ -320,6 +323,7 @@ export async function removeMember(
       await revokeOwnerAdministratorIfNoLongerOwner(tx, targetUserId);
     }
   });
+  for (const workspaceId of await workspacesReachedByCompany(prisma, companyId)) await projectAccessChanged({ workspaceId });
   await scheduleSeatSync(companyId);
   return { data: { ok: true } };
 }
@@ -376,6 +380,7 @@ export async function leaveCompany(
     where: { companyId_userId: { companyId, userId } },
     data: { isActive: false },
   });
+  for (const workspaceId of await workspacesReachedByCompany(prisma, companyId)) await projectAccessChanged({ workspaceId });
   await scheduleSeatSync(companyId);
   return { data: { ok: true } };
 }

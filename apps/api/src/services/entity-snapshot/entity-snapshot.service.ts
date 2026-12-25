@@ -463,7 +463,6 @@ export async function relabelSnapshot(
     if (socketEmit) {
       socketEmit("snapshot:updated", `workspace:${row.workspaceId}`, {
         snapshotId: row.id,
-        label: row.label,
       });
     }
     return toDTO(row);

@@ -1,5 +1,7 @@
 import { prisma } from "@axon/db";
 import { createWorker } from "../lib/worker-factory.js";
+import { createNotification } from "../services/notification.service.js";
+import { exportOpens } from "../services/page/page-export.service.js";
 
 const worker = createWorker(
   "page-export",
@@ -15,6 +17,7 @@ const worker = createWorker(
     });
 
     try {
+      if (!(await exportOpens(prisma, exportJob))) throw new Error("Page not found");
       let resultUrl: string;
 
       switch (exportJob.format) {
@@ -39,14 +42,13 @@ const worker = createWorker(
         data: { status: "complete", resultUrl, completedAt: new Date() },
       });
 
-      await prisma.notification.create({
-        data: {
-          userId: exportJob.userId,
-          type: "export_complete",
-          title: `Export complete: ${exportJob.format.toUpperCase()}`,
-          body: "Your export is ready for download",
-          data: { jobId, resultUrl },
-        },
+      await createNotification(prisma, {
+        userIds: [exportJob.userId],
+        type: "export_complete",
+        title: `Export complete: ${exportJob.format.toUpperCase()}`,
+        body: "Your export is ready for download",
+        data: { jobId, resultUrl },
+        about: exportJob.pageId === null ? null : { pageId: exportJob.pageId },
       });
     } catch (err) {
       await prisma.pageExportJob.update({

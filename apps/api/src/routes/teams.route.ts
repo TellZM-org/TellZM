@@ -3,10 +3,12 @@ import {
   CreateTeamSchema,
   UpdateTeamSchema,
   AddTeamMemberSchema,
+  ConfirmAccessLossSchema,
 } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
+import { isAccessLoss } from "../services/project-access/index.js";
 import { workspaceGuard } from "../lib/workspace-guard.js";
 import * as teamService from "../services/team.service.js";
 import * as teamDashboardService from "../services/team-dashboard.service.js";
@@ -71,7 +73,9 @@ export default async function teamsRoute(fastify: FastifyInstance) {
     "/teams/:teamId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await teamService.deleteTeam(fastify.prisma, request.params.teamId, request.user.id);
+      const { confirmAccessLoss } = validate(ConfirmAccessLossSchema, request.query);
+      const result = await teamService.deleteTeam(fastify.prisma, request.params.teamId, request.user.id, confirmAccessLoss);
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));
@@ -104,7 +108,9 @@ export default async function teamsRoute(fastify: FastifyInstance) {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await teamService.removeMember(
         fastify.prisma, request.params.teamId, request.user.id, request.params.userId,
+        validate(ConfirmAccessLossSchema, request.query).confirmAccessLoss,
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));

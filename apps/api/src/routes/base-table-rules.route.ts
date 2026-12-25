@@ -8,6 +8,7 @@ import {
 } from "../lib/workspace-guard.js";
 import { spaceStructureGuard } from "../lib/space-structure-guard.js";
 import * as ruleService from "../services/base/base-table-rules.service.js";
+import { tableInUrlOpens } from "../services/base/table-access.js";
 
 const ConditionSchema = z.object({
   fieldId: z.string().min(1),
@@ -68,6 +69,7 @@ export default async function baseTableRulesRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { tableId: resolveBaseTable, ruleId: ruleService.resolveBaseTableRuleAnyState },
+      opens: tableInUrlOpens,
       rights: {
         "POST /base-tables/:tableId/rules": { minRole: "MEMBER" },
         "PATCH /base-table-rules/:ruleId": { minRole: "MEMBER" },

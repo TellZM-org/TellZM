@@ -17,6 +17,9 @@ import { insertTaskRow } from "./task.service.js";
 import { publishTaskChanges, type TaskChange } from "./task-events.js";
 import { publishWorkflowEvents, type EventOrigin } from "./workflow/events.js";
 import { randomUUID } from "node:crypto";
+import { createProjectWithOwner } from "./project-create.js";
+import { publishProjectsCreated } from "./project-events.js";
+import { factsOf, loadAccessSnapshot, mayHaveAssignedTasks } from "./project-access/index.js";
 
 /**
  * Where an instantiation came from (spec 080, T085). A workflow step passes the origin of its run, so the
@@ -133,18 +136,13 @@ async function instantiateRecursive(
       throw new InstantiationPlanLimitError(gate.error);
     }
 
-    const created = await tx.project.create({
-      data: {
-        workspaceId,
-        name: resolvedName,
-        slug: projectSlug,
-        status: "ACTIVE",
-        defaultView: "BOARD",
-        templateId,
-        members: {
-          create: { userId, role: "OWNER" },
-        },
-      },
+    const created = await createProjectWithOwner(tx, userId, {
+      workspaceId,
+      name: resolvedName,
+      slug: projectSlug,
+      status: "ACTIVE",
+      defaultView: "BOARD",
+      templateId,
     });
     project = { id: created.id, name: created.name, workspaceId: created.workspaceId };
     createdProjects.push(project);
@@ -462,11 +460,12 @@ export async function instantiateTemplate(
     // Resolve planning options: random assign + date stagger
     let memberUserIds: string[] | undefined;
     if (input.assignRandomly) {
-      const members = await prisma.workspaceMember.findMany({
-        where: { workspaceId: input.workspaceId, isActive: true },
-        select: { userId: true },
+      // Nobody gets a task they could not open or, as a guest, not change (spec 086).
+      const access = await loadAccessSnapshot(prisma, input.workspaceId);
+      memberUserIds = [...access.people.keys()].filter((id) => {
+        const facts = factsOf(access, id);
+        return facts !== null && mayHaveAssignedTasks(facts) && access.people.get(id)?.type !== "GUEST";
       });
-      memberUserIds = members.map((m) => m.userId).filter((id): id is string => !!id);
     }
     const startDate = input.startDate ? new Date(input.startDate) : undefined;
     const planning: PlanningOptions | undefined =
@@ -497,6 +496,8 @@ export async function instantiateTemplate(
       },
       { timeout: 30000 },
     );
+
+    await publishProjectsCreated(prisma, input.workspaceId, createdProjects.map((created) => created.id));
 
     // The tasks exist now: publish them once, after the commit. A rolled-back
     // instantiation throws above and publishes nothing.

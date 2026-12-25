@@ -3,6 +3,7 @@ import { deepEqual } from "@axon/page-doc";
 import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
 import { readTemplateBlocks } from "./template-blocks.js";
 import { BlockContentError, refuseLargeInterpretedContent } from "./page-block-row.js";
+import { actionProjectRefusal } from "./page-place.js";
 
 /**
  * Both URL version ids must belong to the URL's template (spec 078 §2 item 4).
@@ -30,10 +31,19 @@ export async function assertVersionsBelongToTemplate(
 export async function publishVersion(
   prisma: PrismaClient,
   templateId: string,
+  userId: string,
   input: { blocks: unknown[]; variables: unknown[]; actions: unknown[]; conditions: unknown[]; changelog?: string },
 ): Promise<ServiceResult<{ id: string; version: number }>> {
-  const template = await prisma.pageTemplate.findFirst({ where: { id: templateId, deletedAt: null } });
+  const template = await prisma.pageTemplate.findFirst({
+    where: { id: templateId, deletedAt: null },
+    include: { versions: { orderBy: { version: "desc" }, take: 1, select: { actions: true } } },
+  });
   if (!template) return { error: "NOT_FOUND", message: "Template not found" };
+
+  if (template.workspaceId !== null) {
+    const closed = await actionProjectRefusal(prisma, { workspaceId: template.workspaceId, userId }, input.actions, template.versions[0]?.actions);
+    if (closed) return closed;
+  }
 
   // Every page made from this version reads its blocks: text or rows too large to read are refused here (T076 C1).
   for (const [index, block] of input.blocks.entries()) {

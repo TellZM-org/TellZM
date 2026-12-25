@@ -1,15 +1,18 @@
 "use client";
 
 import { useMemo, useState, useCallback } from "react";
-import { Layers, Plus, ArrowUpDown } from "lucide-react";
-import Link from "next/link";
+import { ArrowUpDown } from "lucide-react";
+import { useRouter } from "next/navigation";
 import type { CombinedWorkspaceTree, RowDescriptor, TaskNode } from "@axon/shared-types";
 import { useAllWorkStore } from "../../stores/all-work.store";
 import { projectTree, filterAndSortRows } from "./tree-projection";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useTaskPanel } from "../../hooks/useTaskPanel";
 import { api } from "../../lib/api-client";
 import { useInvalidateAllWork } from "../../hooks/useAllWork";
-import { useWorkspaceBySlug } from "../../hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../hooks/useWorkspace";
+import { NoProjects } from "../access/NoProjects";
 
 const DEFAULT_COLUMNS = [
   { key: "title", label: "Title", width: "flex-1 min-w-[200px]" },
@@ -31,6 +34,10 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
   const store = useAllWorkStore();
   const { openTask } = useTaskPanel();
   const { data: workspace } = useWorkspaceBySlug(workspaceSlug);
+  const router = useRouter();
+  const companySlug = useCompanySlug();
+  const { hasOpenProjects } = useMyCapabilities(workspace?.id);
+  const isGuest = useIsGuest(workspace?.id);
   const invalidate = useInvalidateAllWork(workspace?.id);
   const [editingCell, setEditingCell] = useState<{ taskId: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -58,6 +65,7 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
   }, [tree, store]);
 
   const startEdit = (taskId: string, field: string, currentValue: string) => {
+    if (isGuest) return;
     setEditingCell({ taskId, field });
     setEditValue(currentValue);
   };
@@ -99,20 +107,10 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
   }
 
   if (!tree || tree.projects.length === 0) {
-    return (
-      <div className="text-center py-16 border border-dashed border-border rounded-lg mx-4 my-6">
-        <Layers size={32} className="mx-auto mb-3 text-text-muted opacity-40" />
-        <h2 className="text-sm font-medium text-text mb-1">No projects yet</h2>
-        <p className="text-xs text-text-muted mb-4 max-w-sm mx-auto">
-          Create your first project to see all your work in one place.
-        </p>
-        <Link
-          href={`/${workspaceSlug}`}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover"
-        >
-          <Plus size={14} /> Create a project
-        </Link>
-      </div>
+    return hasOpenProjects === false ? (
+      <NoProjects workspaceId={workspace?.id} onCreate={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects`)} />
+    ) : (
+      <div className="text-center py-12 text-sm text-text-muted">No matching tasks. Try adjusting your filters.</div>
     );
   }
 

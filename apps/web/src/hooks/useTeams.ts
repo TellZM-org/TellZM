@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { confirmAccessLoss, withConfirmation } from "../lib/access-loss";
 import { qk } from "../lib/queryKeys";
 
 type TeamMember = {
@@ -80,7 +81,7 @@ export function useDeleteTeam(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (teamId: string) =>
-      api.delete(`/teams/${teamId}`),
+      confirmAccessLoss((confirmation) => api.delete(withConfirmation(`/teams/${teamId}`, confirmation))),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.teams(workspaceId) });
     },
@@ -103,7 +104,9 @@ export function useRemoveTeamMember(teamId: string, workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (userId: string) =>
-      api.delete(`/teams/${teamId}/members/${userId}`),
+      confirmAccessLoss((confirmation) =>
+        api.delete(withConfirmation(`/teams/${teamId}/members/${userId}`, confirmation)),
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.team(teamId) });
       void qc.invalidateQueries({ queryKey: qk.teams(workspaceId) });

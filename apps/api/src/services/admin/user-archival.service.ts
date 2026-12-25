@@ -19,6 +19,7 @@ import { recordBillingAudit } from "../../edition/entitlements.js";
 import { isPendingInvite } from "../invite.service.js";
 import { isLastAdministrator } from "../installation.service.js";
 import { endUserAccess } from "../access-cutoff.service.js";
+import { projectAccessChanged } from "../project-access/index.js";
 import { endAllSessions } from "../auth/session.service.js";
 import { getPort } from "../../edition/registry.js";
 import { handleOwnerLeft, notifyOwnerLeft, type OwnerLeftNotice } from "../workflow/owner-left.service.js";
@@ -355,6 +356,8 @@ export async function archiveUser(
   await notifyOwnerLeft(prisma, ownerLeftNotices);
 
   await endUserAccess({ prisma, redis }, userId);
+  // The recipients see the projects and tasks they got.
+  for (const { workspaceId } of heldWorkspaces) await projectAccessChanged({ workspaceId });
 
   await scheduleSeatSyncForUserCompanies(prisma, userId);
 

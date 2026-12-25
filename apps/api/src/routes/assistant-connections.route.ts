@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { success, error } from "../lib/response.js";
+import { listInvocations } from "../services/mcp/audit.js";
 
 /**
  * User-facing management API for MCP assistant connections.
@@ -137,20 +138,7 @@ export default async function assistantConnectionsRoute(fastify: FastifyInstance
         Number.parseInt(request.query.limit ?? "50", 10) || 50,
         200,
       );
-      const invocations = await fastify.prisma.mCPToolInvocation.findMany({
-        where: { connectionId: request.params.id },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-        select: {
-          id: true,
-          toolName: true,
-          paramsSummary: true,
-          resultStatus: true,
-          errorCode: true,
-          durationMs: true,
-          createdAt: true,
-        },
-      });
+      const invocations = await listInvocations(fastify.prisma, request.user.id, { connectionId: connection.id }, limit);
       return reply.send(
         success(
           invocations.map((i) => ({

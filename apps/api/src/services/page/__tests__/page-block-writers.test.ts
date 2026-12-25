@@ -344,7 +344,7 @@ describe("page sync", () => {
       b: await versionOf(hostB.id),
     };
 
-    const res = ok(await updateCanonical(prisma, canonical.id, { text: "v2" }, { tone: "calm" }));
+    const res = ok(await updateCanonical(prisma, canonical.id, { text: "v2" }, { tone: "calm" }, ctx.userId));
     expect(res.hostPageIds.sort()).toEqual([hostA.id, hostB.id].sort());
 
     for (const id of [canonical.id, a.hostBlockId, b.hostBlockId]) {

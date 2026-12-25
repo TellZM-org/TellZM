@@ -10,6 +10,7 @@ import type {
 } from "@axon/shared-types";
 import { permittedEntryFieldIds } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { openTableIds, tableOpens } from "./table-access.js";
 
 type ViewRow = {
   id: string;
@@ -90,7 +91,7 @@ export async function listViews(
   userId: string,
   opts: { sourceKind?: string; sourceId?: string } = {},
 ): Promise<ServiceResult<BaseView[]>> {
-  if (opts.sourceKind === "custom" && opts.sourceId) await ensureSomeView(prisma, workspaceId, userId, opts.sourceId);
+  if (opts.sourceKind === "custom" && opts.sourceId && (await tableOpens(prisma, userId, opts.sourceId))) await ensureSomeView(prisma, workspaceId, userId, opts.sourceId);
   const rows = await prisma.baseView.findMany({
     where: {
       workspaceId,
@@ -101,7 +102,8 @@ export async function listViews(
     },
     orderBy: { updatedAt: "desc" },
   });
-  return { data: rows.map(toView) };
+  const open = await openTableIds(prisma, userId, rows.flatMap((row) => (row.sourceKind === "custom" ? [row.sourceId] : [])));
+  return { data: rows.filter((row) => row.sourceKind !== "custom" || open.has(row.sourceId)).map(toView) };
 }
 
 export async function getView(

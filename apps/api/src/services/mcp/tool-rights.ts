@@ -13,7 +13,7 @@ import { resolveRoutine } from "../routine.service.js";
 
 /**
  * The right a person needs for each assistant tool on forms, processes,
- * reports and routines: the same one the route of the program asks for
+ * reports, routines and roles: the same one the route of the program asks for
  * (FORMS_RIGHTS and its sisters in routes/). An assistant acts for the person
  * who connected it and may do nothing that person may not.
  *
@@ -21,7 +21,7 @@ import { resolveRoutine } from "../routine.service.js";
  * maker is looked up and the scope of the right counts: "own" reaches what
  * the person made, "team" what a teammate made.
  *
- * Every tool of these four modules stands here, or in CHECKED_BY_SERVICE with
+ * Every tool of the first four modules stands here, or in CHECKED_BY_SERVICE with
  * its reason; tool-rights.test.ts fails on one that does not.
  */
 type ToolRight = { capability: string; of?: { arg: string; resolve: WorkspaceResolver } };
@@ -120,6 +120,12 @@ const GROUPS: Array<ToolRight & { tools: string[] }> = [
   { capability: "view_reports", tools: ["list_reports", "get_report", "get_report_data"] },
   { capability: "create_reports", tools: ["create_report"] },
   { capability: "manage_reports", of: REPORT, tools: ["update_report", "delete_report", "add_report_widget", "update_report_widget"] },
+  // Roles (spec 086: a role decides which projects a person sees)
+  { capability: "view_members", tools: ["list_workspace_roles"] },
+  {
+    capability: "manage_roles",
+    tools: ["create_workspace_role", "add_user_to_role", "remove_user_from_role", "delete_workspace_role"],
+  },
   // Routines
   { capability: "view_routines", tools: ["list_routines", "get_routine", "list_routine_runs"] },
   {

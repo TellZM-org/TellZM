@@ -22,7 +22,7 @@ let world: TwoWorkspaceWorld;
 let workspaceId: string;
 let ownerId: string;
 let projectId: string;
-let emitToWorkspace: ReturnType<typeof vi.fn>;
+let emitToProject: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {
   world = await seedTwoWorkspaces();
@@ -32,8 +32,8 @@ beforeEach(async () => {
     data: { workspaceId, name: "Project", slug: `p-${Math.random().toString(36).slice(2, 8)}` },
   });
   projectId = project.id;
-  emitToWorkspace = vi.fn();
-  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToWorkspace } as never);
+  emitToProject = vi.fn();
+  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToProject } as never);
   vi.mocked(emitEvent).mockClear();
   vi.mocked(publishWorkflowEvents).mockClear();
 });
@@ -95,9 +95,9 @@ describe("bulkAction", () => {
 
     await taskService.bulkAction(prisma, ownerId, "set_status", [a.id, b.id], { status: "in_progress" }, { senderSocketId: "sock-3" });
 
-    const updated = emitToWorkspace.mock.calls.filter((c) => c[1] === "task:updated");
+    const updated = emitToProject.mock.calls.filter((c) => c[2] === "task:updated");
     expect(updated).toHaveLength(2);
-    expect(updated.every((c) => c[3] === "sock-3")).toBe(true);
+    expect(updated.every((c) => c[4] === "sock-3")).toBe(true);
     expect(vi.mocked(publishWorkflowEvents)).toHaveBeenCalledTimes(1);
   });
 
@@ -110,9 +110,9 @@ describe("bulkAction", () => {
     const result = await taskService.bulkAction(prisma, ownerId, "delete", [parent.id, child.id], {});
     if ("error" in result) throw new Error(result.message);
 
-    const deleted = emitToWorkspace.mock.calls
-      .filter((c) => c[1] === "task:deleted")
-      .map((c) => (c[2] as { taskId: string }).taskId);
+    const deleted = emitToProject.mock.calls
+      .filter((c) => c[2] === "task:deleted")
+      .map((c) => (c[3] as { taskId: string }).taskId);
     expect(new Set(deleted).size).toBe(deleted.length);
     expect((await prisma.task.findUnique({ where: { id: child.id } }))?.deletedAt).not.toBeNull();
 
@@ -137,7 +137,7 @@ describe("bulkAction", () => {
     ]);
     expect(result.data.processed).toBe(1);
     expect((await prisma.task.findUnique({ where: { id: second.id } }))?.status).toBe("in_progress");
-    const updated = emitToWorkspace.mock.calls.filter((c) => c[1] === "task:updated");
-    expect(updated.map((c) => (c[2] as { taskId: string }).taskId)).toEqual([second.id]);
+    const updated = emitToProject.mock.calls.filter((c) => c[2] === "task:updated");
+    expect(updated.map((c) => (c[3] as { taskId: string }).taskId)).toEqual([second.id]);
   });
 });

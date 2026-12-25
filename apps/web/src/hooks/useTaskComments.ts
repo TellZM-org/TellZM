@@ -16,6 +16,9 @@ export type TaskCommentRecord = {
   author: { id: string; name: string | null; avatarUrl: string | null };
 };
 
+/** The answer to a written comment: `notTold` are the people it mentions who cannot open the task (spec 086). */
+export type WrittenComment = { notTold?: { id: string; name: string | null }[] };
+
 export function useTaskComments(taskId: string) {
   return useQuery({
     queryKey: qk.taskComments(taskId),
@@ -33,7 +36,7 @@ export function useTaskCommentMutations(taskId: string) {
   };
 
   const create = useMutation({
-    mutationFn: (body: string | Record<string, unknown>) => api.post(`/tasks/${taskId}/comments`, { body }),
+    mutationFn: (body: string | Record<string, unknown>) => api.post<WrittenComment>(`/tasks/${taskId}/comments`, { body }),
     onSuccess: refresh,
   });
 
@@ -44,7 +47,7 @@ export function useTaskCommentMutations(taskId: string) {
     }: {
       commentId: string;
       body: string | Record<string, unknown>;
-    }) => api.patch(`/tasks/${taskId}/comments/${commentId}`, { body }),
+    }) => api.patch<WrittenComment>(`/tasks/${taskId}/comments/${commentId}`, { body }),
     onSuccess: refresh,
   });
 

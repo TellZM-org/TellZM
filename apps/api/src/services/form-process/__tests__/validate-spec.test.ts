@@ -58,7 +58,7 @@ describe("validateSpec — silent-failure regression guards", () => {
   // silently picks one node arbitrarily.
   it("rejects duplicate node refs with DUPLICATE_REF", async () => {
     spec.nodes.push({ ...spec.nodes[0] }); // dup of stage_1_goals
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     expect(issues.some((i: ValidationIssue) => i.code === "DUPLICATE_REF" && i.severity === "error")).toBe(true);
   });
 
@@ -67,7 +67,7 @@ describe("validateSpec — silent-failure regression guards", () => {
   // found" instead of at publish time.
   it("rejects invalid triggerFormRef with INVALID_TRIGGER", async () => {
     spec.triggerFormRef = "nonexistent_stage";
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "INVALID_TRIGGER");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -85,7 +85,7 @@ describe("validateSpec — silent-failure regression guards", () => {
       ownerResolver: { type: "role", roleKey: "activity_owner" },
       isTerminal: false,
     });
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "ORPHAN_NODE" && i.path.includes("ghost_stage"));
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -102,7 +102,7 @@ describe("validateSpec — silent-failure regression guards", () => {
       kind: "forward",
       trigger: "on_submit",
     });
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     expect(issues.some((i: ValidationIssue) => i.code === "CYCLE_DETECTED" && i.severity === "error")).toBe(true);
   });
 
@@ -115,7 +115,7 @@ describe("validateSpec — silent-failure regression guards", () => {
       logic: "AND",
       conditions: [{ field: "promotion_required", operator: "approximately_eq", value: true }],
     };
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "UNKNOWN_OPERATOR");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -133,7 +133,7 @@ describe("validateSpec — silent-failure regression guards", () => {
     spec.nodes[0]!["onCompleteActions"] = [
       { type: "clone_project_process", config: { process_template_id: "fake-id" } },
     ];
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "ON_COMPLETE_ON_NON_TERMINAL");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -147,7 +147,7 @@ describe("validateSpec — silent-failure regression guards", () => {
     const terminal = spec.nodes.find((n) => n["isTerminal"]);
     expect(terminal).toBeDefined();
     terminal!["onCompleteActions"] = [{ type: "clone_project_process", config: {} }];
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "MISSING_PROCESS_TEMPLATE_ID");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -159,7 +159,7 @@ describe("validateSpec — silent-failure regression guards", () => {
   // master record names. Now rejected with the available field list.
   it("rejects nameTemplate with unknown field ref using UNKNOWN_NAME_TEMPLATE_REF", async () => {
     spec.nameTemplate = "{{nonexistent_field}} — Hi";
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "UNKNOWN_NAME_TEMPLATE_REF");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -176,7 +176,7 @@ describe("validateSpec — silent-failure regression guards", () => {
       thresholds: [80, 100],
       actions: [{ threshold: 80, kinds: ["remind_assignee_typo"] }],
     } as never;
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "INVALID_SLA_ACTION_KIND");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");
@@ -193,7 +193,7 @@ describe("validateSpec — silent-failure regression guards", () => {
       kind: "forward",
       trigger: "on_submit",
     });
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "TERMINAL_HAS_OUTGOING_EDGE");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("warning");
@@ -206,7 +206,7 @@ describe("validateSpec — silent-failure regression guards", () => {
     const backEdge = spec.edges.find((e) => e["kind"] === "back");
     expect(backEdge).toBeDefined();
     backEdge!["invalidatesDownstream"] = ["stage_99_does_not_exist"];
-    const issues = await validateSpec(prisma, workspaceId, spec);
+    const issues = await validateSpec(prisma, workspaceId, spec, null);
     const issue = issues.find((i: ValidationIssue) => i.code === "INVALID_INVALIDATE_REF");
     expect(issue).toBeDefined();
     expect(issue?.severity).toBe("error");

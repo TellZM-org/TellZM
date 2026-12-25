@@ -24,6 +24,8 @@ import {
 } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
 import { notifyPageAccessChanged } from "../page/live/access-notify.js";
+import { publishProjectDeleted } from "../project-events.js";
+import { appReader, openParts, partsOfComponent, partsOfWire, partsToDelete, type KeptPart } from "./parts.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -239,7 +241,7 @@ export async function createApp(
   });
 
   const wire = rowToWire(row);
-  emitAppEvent(socketService, "app:created", { workspaceId, app: wire });
+  emitAppEvent(socketService, "app:created", { workspaceId, app: { id: wire.id } });
   return { ok: true, data: wire };
 }
 
@@ -339,7 +341,7 @@ export async function updateApp(
   const wire = rowToWire(updated);
   emitAppEvent(socketService, "app:updated", {
     workspaceId: row.workspaceId,
-    app: wire,
+    app: { id: wire.id },
     changedFields,
   });
   return { ok: true, data: wire };
@@ -359,7 +361,9 @@ export async function deleteApp(
   appId: string,
   options: DeleteAppOptions,
   caller: CallerCtx,
-): Promise<AppResult<{ id: string; deletedAt: string; deletedPrimitives: Array<{ kind: string; id: string }> }>> {
+): Promise<
+  AppResult<{ id: string; deletedAt: string; deletedPrimitives: Array<{ kind: string; id: string }>; keptPrimitives: KeptPart[] }>
+> {
   const row = await prisma.app.findUnique({
     where: { id: appId },
     include: {
@@ -375,12 +379,18 @@ export async function deleteApp(
   }
 
   const cascade = options.cascadePrimitives ?? "none";
-  const componentsToDelete =
+  const chosen =
     cascade === "all"
       ? row.components
       : cascade === "created-by-app"
         ? row.components.filter((c) => c.createdByApp)
         : [];
+  const { isDeleted, kept } = await partsToDelete(
+    prisma,
+    { userId: caller.userId, role: caller.role, workspaceId: row.workspaceId },
+    chosen.flatMap(partsOfComponent),
+  );
+  const componentsToDelete = chosen.filter((c) => partsOfComponent(c).every(isDeleted));
 
   const deletedAt = new Date();
   const deletedPrimitives: Array<{ kind: string; id: string }> = [];
@@ -436,7 +446,10 @@ export async function deleteApp(
   });
 
   // Pages that went with the app: the live page rooms re-check them at once.
-  for (const entry of deletedPrimitives) if (entry.kind === "PAGE") notifyPageAccessChanged(entry.id);
+  for (const entry of deletedPrimitives) {
+    if (entry.kind === "PAGE") notifyPageAccessChanged(entry.id);
+    else if (entry.kind === "PROJECT") await publishProjectDeleted({ id: entry.id, workspaceId: row.workspaceId });
+  }
 
   emitAppEvent(socketService, "app:deleted", {
     workspaceId: row.workspaceId,
@@ -450,6 +463,7 @@ export async function deleteApp(
       id: row.id,
       deletedAt: deletedAt.toISOString(),
       deletedPrimitives,
+      keptPrimitives: kept,
     },
   };
 }
@@ -457,6 +471,10 @@ export async function deleteApp(
 // ---------------------------------------------------------------------------
 // Duplicate
 // ---------------------------------------------------------------------------
+
+function settingsOf(wire: { targetAction: string; actionConfig: unknown }) {
+  return { targetAction: wire.targetAction, actionConfig: (wire.actionConfig ?? {}) as Record<string, unknown> };
+}
 
 export async function duplicateApp(
   prisma: PrismaClient,
@@ -479,6 +497,19 @@ export async function duplicateApp(
   if (!canViewApp({ userId: caller.userId, role: caller.role }, appCtx, source.permissions)) {
     return { ok: false, error: { code: "NOT_FOUND", message: "App not found" } };
   }
+  if (!canCreateApp({ userId: caller.userId, role: caller.role })) {
+    return { ok: false, error: { code: "GUEST_NOT_ALLOWED", message: "GUESTs cannot create apps" } };
+  }
+
+  // The copy belongs to the caller, so it gets only what is open to them. A wire goes with the component it hangs on:
+  // without its source it would run for every event of its kind.
+  const parts = [...source.components.flatMap(partsOfComponent), ...source.wires.flatMap((w) => partsOfWire(settingsOf(w)))];
+  const isOpen = await openParts(prisma, await appReader(prisma, caller.userId, source.workspaceId), parts);
+  const components = source.components.filter((c) => partsOfComponent(c).every(isOpen));
+  const isCopied = (componentId: string | null) => componentId === null || components.some((c) => c.id === componentId);
+  const wires = source.wires.filter(
+    (w) => isCopied(w.sourceComponentId) && isCopied(w.targetComponentId) && partsOfWire(settingsOf(w)).every(isOpen),
+  );
 
   const targetName = (newName ?? `${source.name} (copy)`).slice(0, 80);
   const slug = await generateUniqueSlug(prisma, source.workspaceId, targetName);
@@ -501,7 +532,7 @@ export async function duplicateApp(
       },
     });
 
-    for (const c of source.components) {
+    for (const c of components) {
       const newComp = await tx.appComponent.create({
         data: {
           appId: created.id,
@@ -516,7 +547,7 @@ export async function duplicateApp(
       componentIdMap.set(c.id, newComp.id);
     }
 
-    for (const w of source.wires) {
+    for (const w of wires) {
       await tx.appWire.create({
         data: {
           appId: created.id,
@@ -549,6 +580,6 @@ export async function duplicateApp(
   });
 
   const wire = rowToWire(newApp);
-  emitAppEvent(socketService, "app:created", { workspaceId: source.workspaceId, app: wire });
+  emitAppEvent(socketService, "app:created", { workspaceId: source.workspaceId, app: { id: wire.id } });
   return { ok: true, data: wire };
 }

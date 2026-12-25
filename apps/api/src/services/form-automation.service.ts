@@ -1,10 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { FieldValue } from "@axon/shared-types";
 import { createRecord, publishRecordWrite } from "./base/base-record.service.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
-import { insertTaskRow } from "./task.service.js";
+import { assigneeRefusal, insertTaskRow } from "./task.service.js";
 import { publishTaskChange } from "./task-events.js";
+import { openProject } from "./project-access/index.js";
+import { namesOfOpen } from "./linked-entity.service.js";
+import { createNotification } from "./notification.service.js";
 
 type AutomationAction = {
   type: string;
@@ -18,21 +22,110 @@ type AutomationAction = {
  */
 type SkippedAction = { type: string; reason: string };
 
+// ─── The project of a "create task" action (spec 086) ────────
+//
+// It must be open to the person who saves the action. Whoever fills in the form needs no access and is told nothing
+// about the project. A project taken from an answer is asked for that same person when the action runs.
+
+/** The project a "create task" action names itself; null when an answer names it. */
+function fixedProjectOf(action: AutomationAction): string | null {
+  const projectId = action.type === "create_task" ? action.config?.projectId : undefined;
+  return typeof projectId === "string" && !/\{\{\w+\}\}/.test(projectId) ? projectId : null;
+}
+
+/** Whether an action names a project itself that is closed to this person. */
+async function closedFor(prisma: PrismaClient, workspaceId: string, userId: string, actions: AutomationAction[]) {
+  const projects = actions.flatMap((action) => fixedProjectOf(action) ?? []);
+  const nameOf = await namesOfOpen(prisma, userId, workspaceId, projects.map((id) => ({ type: "project", id })));
+  return (action: AutomationAction): boolean => {
+    const id = fixedProjectOf(action);
+    return id !== null && nameOf({ type: "project", id }) === null;
+  };
+}
+
+/** The action as somebody sees it whom its project is closed to. */
+function withoutProject(action: AutomationAction): AutomationAction {
+  return { ...action, config: { ...action.config, projectId: null, closed: true } };
+}
+
+/**
+ * Splits the actions somebody sends. One that comes back as `withoutProject` showed it is the stored one, once for each
+ * time it is stored: `closed` are the stored actions that are closed to this person. The others are asked for.
+ */
+function keepClosed(sent: AutomationAction[], closed: AutomationAction[]): { actions: AutomationAction[]; asked: AutomationAction[] } {
+  const left = [...closed];
+  const asked: AutomationAction[] = [];
+  const actions = sent.map((action) => {
+    const at = left.findIndex((known) => isDeepStrictEqual(withoutProject(known), action));
+    const [kept] = at < 0 ? [] : left.splice(at, 1);
+    if (kept === undefined) asked.push(action);
+    return kept ?? action;
+  });
+  return { actions, asked };
+}
+
+/** Null when the person may point every "create task" action at its project. Without a project it could never run. */
+async function projectRefusal(
+  prisma: PrismaClient,
+  formId: string,
+  userId: string,
+  actions: AutomationAction[],
+): Promise<{ error: "NOT_FOUND" | "FORBIDDEN"; message: string } | null> {
+  const form = await prisma.form.findUnique({ where: { id: formId }, select: { workspaceId: true } });
+  if (!form) return { error: "NOT_FOUND", message: "Form not found" };
+  const missing = { error: "NOT_FOUND" as const, message: "Project not found" };
+  const wanted = new Set<string>();
+  for (const action of actions) {
+    if (action.type !== "create_task") continue;
+    if (typeof action.config?.projectId !== "string") return missing;
+    const projectId = fixedProjectOf(action);
+    if (projectId !== null) wanted.add(projectId);
+  }
+  for (const projectId of wanted) {
+    const opened = await openProject(prisma, projectId, userId, "change");
+    if ("error" in opened) return opened;
+    if (opened.project.workspaceId !== form.workspaceId) return missing;
+  }
+  return null;
+}
+
 // ─── CRUD ────────────────────────────────────────────────────
+
+export type FormAutomationDTO = {
+  id: string;
+  formId: string;
+  name: string;
+  triggerType: string;
+  triggerConfig: Prisma.JsonValue;
+  conditions: Prisma.JsonValue;
+  /** A closed project of a "create task" action comes as `projectId: null, closed: true`. */
+  actions: AutomationAction[];
+  isActive: boolean;
+  createdAt: string;
+};
+
+const actionsOf = (automation: { actions: Prisma.JsonValue }) =>
+  (Array.isArray(automation.actions) ? automation.actions : []) as AutomationAction[];
 
 export async function listAutomations(
   prisma: PrismaClient,
   formId: string,
-): Promise<ServiceResult<unknown[]>> {
+  viewerId: string,
+): Promise<ServiceResult<FormAutomationDTO[]>> {
   const items = await prisma.formAutomation.findMany({
     where: { formId },
     orderBy: { createdAt: "asc" },
+    include: { form: { select: { workspaceId: true } } },
   });
+  const [first] = items;
+  if (!first) return { data: [] };
+  const isClosed = await closedFor(prisma, first.form.workspaceId, viewerId, items.flatMap(actionsOf));
   return {
-    data: items.map((a: any) => ({
+    data: items.map((a) => ({
       id: a.id, formId: a.formId, name: a.name,
       triggerType: a.triggerType, triggerConfig: a.triggerConfig,
-      conditions: a.conditions, actions: a.actions,
+      conditions: a.conditions,
+      actions: actionsOf(a).map((action) => (isClosed(action) ? withoutProject(action) : action)),
       isActive: a.isActive,
       createdAt: a.createdAt.toISOString(),
     })),
@@ -51,6 +144,8 @@ export async function createAutomation(
     actions: unknown[];
   },
 ): Promise<ServiceResult<{ id: string }>> {
+  const refusal = await projectRefusal(prisma, formId, userId, input.actions as AutomationAction[]);
+  if (refusal) return refusal;
   const auto = await prisma.formAutomation.create({
     data: {
       formId,
@@ -68,14 +163,24 @@ export async function createAutomation(
 export async function updateAutomation(
   prisma: PrismaClient,
   automationId: string,
+  userId: string,
   input: Record<string, unknown>,
 ): Promise<ServiceResult<{ updated: boolean }>> {
-  const auto = await prisma.formAutomation.findUnique({ where: { id: automationId } });
+  const auto = await prisma.formAutomation.findUnique({ where: { id: automationId }, include: { form: { select: { workspaceId: true } } } });
   if (!auto) return { error: "NOT_FOUND", message: "Automation not found" };
 
   const data: Record<string, unknown> = {};
   for (const k of ["name", "triggerType", "triggerConfig", "conditions", "actions", "isActive"]) {
     if (input[k] !== undefined) data[k] = input[k];
+  }
+  if (Array.isArray(input.actions)) {
+    const isClosed = await closedFor(prisma, auto.form.workspaceId, userId, actionsOf(auto));
+    const { actions, asked } = keepClosed(input.actions as AutomationAction[], actionsOf(auto).filter(isClosed));
+    const refusal = await projectRefusal(prisma, auto.formId, userId, asked);
+    if (refusal) return refusal;
+    data.actions = actions;
+    // A project that an answer names is asked for this person now, not for whoever saved the actions before.
+    data.createdById = userId;
   }
   await prisma.formAutomation.update({ where: { id: automationId }, data });
   return { data: { updated: true } };
@@ -121,7 +226,7 @@ export async function executeFormAutomations(
       const actions = auto.actions as AutomationAction[];
       const skipped: SkippedAction[] = [];
       for (const action of actions) {
-        const skipReason = await executeAction(prisma, action, { ...context, actorId });
+        const skipReason = await executeAction(prisma, action, { ...context, actorId, savedById: auto.createdById });
         if (skipReason) skipped.push({ type: action.type, reason: skipReason });
       }
       results.push({ automationId: auto.id, status: "ok", ...(skipped.length > 0 ? { skipped } : {}) });
@@ -143,7 +248,7 @@ export async function executeFormAutomations(
 async function executeAction(
   prisma: PrismaClient,
   action: AutomationAction,
-  ctx: { submissionId?: string; values: Record<string, unknown>; userId: string; actorId: string | null; workspaceId: string },
+  ctx: { submissionId?: string; values: Record<string, unknown>; userId: string; actorId: string | null; savedById: string; workspaceId: string },
 ): Promise<string | null> {
   const cfg = action.config;
 
@@ -158,21 +263,24 @@ async function executeAction(
       const dueDateField = cfg.dueDateField as string | undefined;
       const dueDate = dueDateField ? (ctx.values[dueDateField] as string) : undefined;
 
-      // The project id comes from the automation config (and can be templated from
-      // submission values), so it proves nothing about tenancy: the task is created
-      // under THIS form's workspace, and the project must be one of that workspace's.
-      // Unchecked, an automation could write tasks into another workspace's project.
+      // The task is created under THIS form's workspace, so the project must be one of that workspace's. A fixed one
+      // was open to the person who saved the action; one from an answer is asked for them now.
       const project = await prisma.project.findFirst({
         where: { id: projectId, workspaceId: ctx.workspaceId, deletedAt: null },
         select: { id: true },
       });
-      if (!project) throw new Error("create_task: project not found in this workspace");
+      const opens =
+        project !== null &&
+        (fixedProjectOf(action) !== null || !("error" in (await openProject(prisma, projectId, ctx.savedById, "change"))));
+      if (!opens) throw new Error("create_task: project not found in this workspace");
 
       // The resolved assignee must be an active member of the form's workspace
       // (spec 078 R2) — otherwise the whole action is skipped.
       if (assigneeId && !(await isActiveWorkspaceMember(prisma, ctx.workspaceId, assigneeId))) {
         return "create_task: assignee is not an active member of this workspace";
       }
+      // Somebody whose role shows no projects could not open it: the task is made for nobody, not lost (spec 086).
+      const assignable = assigneeId && (await assigneeRefusal(prisma, ctx.workspaceId, assigneeId)) === null;
 
       const change = await insertTaskRow(
         prisma,
@@ -183,7 +291,7 @@ async function executeAction(
           description: description ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: description }] }] } : undefined,
           priority,
           status: "todo",
-          assigneeId: assigneeId || undefined,
+          assigneeId: assignable ? assigneeId : undefined,
           dueDate: dueDate ? new Date(dueDate) : undefined,
           creatorId: ctx.userId,
           sortOrder: 0,
@@ -208,8 +316,13 @@ async function executeAction(
         return "send_notification: recipient is not an active member of this workspace";
       }
       if (recipientId) {
-        await prisma.notification.create({
-          data: { userId: recipientId, type: "form_action", title, body, data: { submissionId: ctx.submissionId } },
+        await createNotification(prisma, {
+          userIds: [recipientId],
+          type: "form_action",
+          title,
+          body,
+          data: { submissionId: ctx.submissionId },
+          about: { workspaceId: ctx.workspaceId },
         });
       }
       return null;

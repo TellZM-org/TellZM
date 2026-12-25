@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
 import { useBaseViews } from "../../../../../src/hooks/useBaseViews";
+import { useBaseTable } from "../../../../../src/hooks/useBaseTables";
+import { TableUnavailable } from "../../../../../src/components/access/TableUnavailable";
+import { isClosedAnswer } from "../../../../../src/lib/closed-answer";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
 export default function TablePage(props: { params: Promise<{ workspaceSlug: string; tableId: string }> }) {
@@ -19,11 +22,15 @@ export default function TablePage(props: { params: Promise<{ workspaceSlug: stri
     sourceId: params.tableId,
   });
 
+  const { error } = useBaseTable(params.tableId);
+
   useEffect(() => {
     if (views && views.length > 0) {
       router.replace(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/data/${params.tableId}/${views[0]!.id}`);
     }
   }, [views, params, router]);
+
+  if (isClosedAnswer(error)) return <TableUnavailable />;
 
   return (
     <div className="flex justify-center p-12">

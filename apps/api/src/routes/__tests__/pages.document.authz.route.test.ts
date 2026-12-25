@@ -14,6 +14,7 @@ import { normalizeBlock } from "@axon/page-doc";
 import { prisma } from "../../__tests__/setup.js";
 import pagesRoute from "../pages.route.js";
 import { SocketService } from "../../lib/socket-service.js";
+import { setRealtimeSocketService } from "../../lib/realtime-slot.js";
 import { seedTwoWorkspaces, setActingUser, teardownAuthzHarness, expectRefused, type TwoWorkspaceWorld } from "./authz-harness.js";
 import { grantPermission } from "../../services/page/page-permission.service.js";
 import {
@@ -95,6 +96,7 @@ beforeEach(async () => {
   app.decorate("prisma", prisma);
   app.decorate("redis", redis);
   app.decorate("socketService", socketService);
+  setRealtimeSocketService(() => socketService);
   app.decorateRequest("user", null);
   app.decorateRequest("authKind", null);
   app.addHook("onRequest", async (request: FastifyRequest) => {
@@ -110,6 +112,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setRealtimeSocketService(null);
   vi.restoreAllMocks();
   __resetLiveRegistryForTests();
   await app.close();

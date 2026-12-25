@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Trash2 } from "lucide-react";
+import { LineChart, Trash2 } from "lucide-react";
 import type { WidgetDataResult } from "@axon/shared-types";
 import { useReportEditorStore } from "../../stores/report-editor.store";
+import { ReportGrid } from "./ReportGrid";
 import { WidgetRenderer } from "./WidgetRenderer";
 
 type Props = {
@@ -11,6 +11,8 @@ type Props = {
   widgetData: Map<string, WidgetDataResult>;
   isDataLoading: boolean;
   onConfigureWidget: (widgetId: string) => void;
+  /** Offers the saved values of tiles with one number. Left out in the editor. */
+  onShowHistory?: (widget: { id: string; title: string }) => void;
 };
 
 function WidgetActions({ editable, widgetId, onConfigure, onRemove, mobile }: {
@@ -28,20 +30,14 @@ function WidgetActions({ editable, widgetId, onConfigure, onRemove, mobile }: {
   );
 }
 
-export function ReportCanvas({ editable, widgetData, isDataLoading, onConfigureWidget }: Props) {
+/** The kinds that show one number, so that their saved values make a line (spec 084). */
+const WITH_HISTORY = new Set(["NUMBER_TILE", "PROGRESS_BAR", "GOAL_TRACKER", "CALCULATED"]);
+
+export function ReportCanvas({ editable, widgetData, isDataLoading, onConfigureWidget, onShowHistory }: Props) {
   const layout = useReportEditorStore((s) => s.layout);
   const widgets = useReportEditorStore((s) => s.widgets);
   const removeWidget = useReportEditorStore((s) => s.removeWidget);
   const selectWidget = useReportEditorStore((s) => s.selectWidget);
-
-  const [isMobile, setIsMobile] = useState(false);
-  useEffect(() => {
-    const mql = window.matchMedia("(max-width: 767px)");
-    const handler = (e: MediaQueryListEvent | MediaQueryList) => setIsMobile(e.matches);
-    handler(mql);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
 
   if (layout.length === 0) {
     return (
@@ -51,59 +47,39 @@ export function ReportCanvas({ editable, widgetData, isDataLoading, onConfigureW
     );
   }
 
-  const sortedLayout = [...layout].sort((a, b) => a.y - b.y || a.x - b.x);
+  const readsProjects = layout.some((item) => {
+    const kind = widgets[item.i]?.config.sourceKind;
+    return kind === "projects" || kind === "processes";
+  });
 
-  // Mobile: stack full-width
-  if (isMobile) {
-    return (
-      <div className="flex-1 overflow-auto p-3">
-        <div className="space-y-3">
-          {sortedLayout.map((item) => {
-            const widget = widgets[item.i];
-            if (!widget) return null;
-            const dataResult = widgetData.get(item.i);
-            return (
-              <div key={item.i}
-                className="bg-surface border border-border rounded-lg overflow-hidden relative"
-                style={{ minHeight: Math.max(item.h * 50, 180) }}
-                onClick={() => selectWidget(item.i)}
-              >
-                <WidgetRenderer widgetId={item.i} widgetType={widget.widgetType} title={widget.title}
-                  isConfigured={!!widget.config.metric} goal={widget.config.targetValue} dataResult={dataResult}
-                  isLoading={isDataLoading && !dataResult} onConfigure={() => onConfigureWidget(item.i)} />
-                <WidgetActions editable={editable} widgetId={item.i} mobile
-                  onConfigure={() => onConfigureWidget(item.i)} onRemove={() => removeWidget(item.i)} />
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // Desktop: CSS grid
   return (
-    <div className="flex-1 overflow-auto p-4">
-      <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(12, 1fr)", gridAutoRows: "60px" }}>
-        {layout.map((item) => {
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {readsProjects && <p className="px-4 pt-3 text-xs text-text-muted">Counts the projects you can open.</p>}
+      <ReportGrid
+        items={layout.filter((item) => widgets[item.i])}
+        onSelect={selectWidget}
+        renderItem={(item, isMobile) => {
           const widget = widgets[item.i];
           if (!widget) return null;
           const dataResult = widgetData.get(item.i);
           return (
-            <div key={item.i}
-              className="bg-surface border border-border rounded-lg overflow-hidden relative group"
-              style={{ gridColumn: `${item.x + 1} / span ${item.w}`, gridRow: `${item.y + 1} / span ${item.h}` }}
-              onClick={() => selectWidget(item.i)}
-            >
+            <>
               <WidgetRenderer widgetId={item.i} widgetType={widget.widgetType} title={widget.title}
                 isConfigured={!!widget.config.metric} goal={widget.config.targetValue} dataResult={dataResult}
                 isLoading={isDataLoading && !dataResult} onConfigure={() => onConfigureWidget(item.i)} />
-              <WidgetActions editable={editable} widgetId={item.i} mobile={false}
+              <WidgetActions editable={editable} widgetId={item.i} mobile={isMobile}
                 onConfigure={() => onConfigureWidget(item.i)} onRemove={() => removeWidget(item.i)} />
-            </div>
+              {onShowHistory && WITH_HISTORY.has(widget.widgetType) && (
+                <button type="button" aria-label={`History of ${widget.title}`} title="History"
+                  onClick={() => onShowHistory({ id: item.i, title: widget.title })}
+                  className="absolute right-1 top-0.5 rounded bg-surface p-[5px] text-text-muted hover:bg-surface-2 hover:text-text">
+                  <LineChart size={14} aria-hidden />
+                </button>
+              )}
+            </>
           );
-        })}
-      </div>
+        }}
+      />
     </div>
   );
 }

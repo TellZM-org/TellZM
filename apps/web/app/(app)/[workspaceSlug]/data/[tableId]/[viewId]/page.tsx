@@ -42,6 +42,8 @@ import { ViewSettingsPanel } from "../../../../../../src/components/base/ViewSet
 import { RecordDetailDrawer } from "../../../../../../src/components/base/RecordDetailDrawer";
 import { EntitySettingsDialog } from "../../../../../../src/components/ui/EntitySettingsDialog";
 import { AssignedToCard } from "../../../../../../src/components/assignments/AssignedToCard";
+import { TableUnavailable } from "../../../../../../src/components/access/TableUnavailable";
+import { isClosedAnswer } from "../../../../../../src/lib/closed-answer";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
 export default function TableViewPage(props: { params: Promise<{ workspaceSlug: string; tableId: string; viewId: string }> }) {
@@ -59,7 +61,7 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
   const canDeleteTable =
     myMember?.role === "OWNER" || myMember?.role === "ADMIN";
 
-  const { data: table, isLoading: tableLoading } = useBaseTable(params.tableId);
+  const { data: table, isLoading: tableLoading, error: tableError } = useBaseTable(params.tableId);
   const { data: recordsPage } = useBaseRecords(params.tableId);
   const { data: allTables } = useBaseTables(workspaceId);
   const { data: view, isLoading: viewLoading, isError: viewError } = useBaseView(params.viewId);
@@ -172,6 +174,8 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
       </div>
     );
   }
+
+  if (isClosedAnswer(tableError)) return <TableUnavailable />;
 
   if (viewError || !view) {
     const tableHref = `${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/data/${params.tableId}`;

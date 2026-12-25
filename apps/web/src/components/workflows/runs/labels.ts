@@ -17,6 +17,7 @@ export const RUN_STATUS_LABEL: Record<workflowV2.RunListStatus, string> = {
   WAITING: "Waiting",
   CANCELLED: "Cancelled",
   PAUSED_PLAN: "Paused by plan",
+  SKIPPED: "Skipped",
   RUNNING: "Running",
 };
 
@@ -29,6 +30,7 @@ export const RUN_STATUS_TONE: Record<workflowV2.RunListStatus, string> = {
   WAITING: "bg-info/10 text-info",
   CANCELLED: "bg-surface-2 text-text-muted",
   PAUSED_PLAN: "bg-warning/10 text-warning",
+  SKIPPED: "bg-surface-2 text-text-muted",
   RUNNING: "bg-info/10 text-info",
 };
 

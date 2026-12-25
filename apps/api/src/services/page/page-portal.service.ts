@@ -7,6 +7,8 @@ import type {
   InviteGuestInput,
 } from "@axon/shared-types";
 import { assertCapability } from "../../edition/entitlements.js";
+import { getPageAccess, pageWhere, type PageAccess } from "../project-access/index.js";
+import { checkPageAccess } from "./page-permission.service.js";
 
 const PORTAL_INCLUDE = {
   _count: { select: { guests: true } },
@@ -14,7 +16,18 @@ const PORTAL_INCLUDE = {
 
 type PortalRow = Prisma.GuestPortalGetPayload<{ include: typeof PORTAL_INCLUDE }>;
 
-function portalToDTO(row: PortalRow): GuestPortalDTO {
+async function openPageIds(prisma: PrismaClient, access: PageAccess, pageIds: string[]): Promise<Set<string>> {
+  const rows = await prisma.page.findMany({ where: pageWhere(access, { id: { in: pageIds } }), select: { id: true } });
+  return new Set(rows.map((page) => page.id));
+}
+
+async function portalsToDTO(prisma: PrismaClient, rows: PortalRow[], workspaceId: string, viewerId: string): Promise<GuestPortalDTO[]> {
+  const open = await openPageIds(prisma, await getPageAccess(prisma, viewerId, workspaceId), rows.map((row) => row.rootPageId));
+  return rows.map((row) => portalToDTO(row, open));
+}
+
+/** A portal belongs to the workspace; which page it opens with is told only to people who can read that page (spec 086 R15). */
+function portalToDTO(row: PortalRow, open: Set<string>): GuestPortalDTO {
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -22,7 +35,7 @@ function portalToDTO(row: PortalRow): GuestPortalDTO {
     logoUrl: row.logoUrl,
     primaryColor: row.primaryColor,
     footerText: row.footerText,
-    rootPageId: row.rootPageId,
+    rootPageId: open.has(row.rootPageId) ? row.rootPageId : null,
     canComment: row.canComment,
     canDownload: row.canDownload,
     createdById: row.createdById,
@@ -38,7 +51,7 @@ const GUEST_INCLUDE = {
 
 type GuestRow = Prisma.GuestAccountGetPayload<{ include: typeof GUEST_INCLUDE }>;
 
-function guestToDTO(row: GuestRow): GuestAccountDTO {
+function guestToDTO(row: GuestRow, open: Set<string>): GuestAccountDTO {
   return {
     id: row.id,
     portalId: row.portalId,
@@ -48,7 +61,7 @@ function guestToDTO(row: GuestRow): GuestAccountDTO {
     invitedById: row.invitedById,
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
-    accessPageIds: row.access.map((a) => a.pageId),
+    accessPageIds: row.access.map((a) => a.pageId).filter((pageId) => open.has(pageId)),
   };
 }
 
@@ -78,7 +91,8 @@ export async function createPortal(
   const page = await prisma.page.findFirst({
     where: { id: input.rootPageId, workspaceId, deletedAt: null },
   });
-  if (!page) return { error: "NOT_FOUND", message: "Root page not found" };
+  // Whoever opens a page to guests must be able to read it.
+  if (!page || !(await checkPageAccess(prisma, page.id, userId, "view"))) return { error: "NOT_FOUND", message: "Root page not found" };
 
   const capGate = await assertCapability(prisma, { workspaceId }, "guestPortals", {
     actorUserId: userId,
@@ -100,36 +114,39 @@ export async function createPortal(
     include: PORTAL_INCLUDE,
   });
 
-  return { data: portalToDTO(row) };
+  return { data: portalToDTO(row, new Set([page.id])) };
 }
 
 export async function getPortal(
   prisma: PrismaClient,
   portalId: string,
+  viewerId: string,
 ): Promise<ServiceResult<GuestPortalDTO>> {
   const row = await prisma.guestPortal.findUnique({
     where: { id: portalId },
     include: PORTAL_INCLUDE,
   });
   if (!row) return { error: "NOT_FOUND", message: "Portal not found" };
-  return { data: portalToDTO(row) };
+  return { data: (await portalsToDTO(prisma, [row], row.workspaceId, viewerId))[0]! };
 }
 
 export async function listPortals(
   prisma: PrismaClient,
   workspaceId: string,
+  viewerId: string,
 ): Promise<ServiceResult<GuestPortalDTO[]>> {
   const rows = await prisma.guestPortal.findMany({
     where: { workspaceId },
     include: PORTAL_INCLUDE,
     orderBy: { createdAt: "desc" },
   });
-  return { data: rows.map(portalToDTO) };
+  return { data: await portalsToDTO(prisma, rows, workspaceId, viewerId) };
 }
 
 export async function updatePortal(
   prisma: PrismaClient,
   portalId: string,
+  viewerId: string,
   input: Partial<Omit<CreateGuestPortalInput, "rootPageId">>,
 ): Promise<ServiceResult<GuestPortalDTO>> {
   const existing = await prisma.guestPortal.findUnique({ where: { id: portalId } });
@@ -148,7 +165,7 @@ export async function updatePortal(
     include: PORTAL_INCLUDE,
   });
 
-  return { data: portalToDTO(row) };
+  return { data: (await portalsToDTO(prisma, [row], row.workspaceId, viewerId))[0]! };
 }
 
 export async function deletePortal(
@@ -173,11 +190,13 @@ export async function inviteGuest(
 
   // The pages a guest gets live in the request BODY, so the route's workspace
   // guard cannot see them. Every page id must be a live page of the portal's
-  // own workspace — otherwise a member of workspace B could hand a guest of
-  // their portal an access row on workspace A's page (uniform 404, no probe).
+  // own workspace that the person inviting can read — otherwise a member of
+  // workspace B could hand a guest of their portal an access row on workspace
+  // A's page (uniform 404, no probe).
   const requestedIds = new Set(input.pages);
+  const access = await getPageAccess(prisma, userId, portal.workspaceId);
   const found = await prisma.page.findMany({
-    where: { id: { in: [...requestedIds] }, workspaceId: portal.workspaceId, deletedAt: null },
+    where: pageWhere(access, { id: { in: [...requestedIds] }, deletedAt: null }),
     select: { id: true },
   });
   if (found.length !== requestedIds.size) {
@@ -210,7 +229,7 @@ export async function inviteGuest(
     include: GUEST_INCLUDE,
   });
 
-  return { data: guestToDTO(row) };
+  return { data: guestToDTO(row, requestedIds) };
 }
 
 export async function revokeGuest(
@@ -227,24 +246,16 @@ export async function revokeGuest(
 export async function listGuests(
   prisma: PrismaClient,
   portalId: string,
+  viewerId: string,
 ): Promise<ServiceResult<GuestAccountDTO[]>> {
+  const portal = await prisma.guestPortal.findUnique({ where: { id: portalId }, select: { workspaceId: true } });
+  if (!portal) return { error: "NOT_FOUND", message: "Portal not found" };
   const rows = await prisma.guestAccount.findMany({
     where: { portalId },
     include: GUEST_INCLUDE,
     orderBy: { createdAt: "desc" },
   });
-  return { data: rows.map(guestToDTO) };
-}
-
-export async function getGuestAccess(
-  prisma: PrismaClient,
-  guestId: string,
-): Promise<ServiceResult<{ guestId: string; pageIds: string[] }>> {
-  const guest = await prisma.guestAccount.findUnique({
-    where: { id: guestId },
-    include: { access: { select: { pageId: true } } },
-  });
-  if (!guest) return { error: "NOT_FOUND", message: "Guest not found" };
-
-  return { data: { guestId, pageIds: guest.access.map((a) => a.pageId) } };
+  const access = await getPageAccess(prisma, viewerId, portal.workspaceId);
+  const open = await openPageIds(prisma, access, [...new Set(rows.flatMap((row) => row.access.map((a) => a.pageId)))]);
+  return { data: rows.map((row) => guestToDTO(row, open)) };
 }

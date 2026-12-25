@@ -4,6 +4,7 @@ import { success, error } from "../lib/response.js";
 import { fireAndForget } from "../lib/fire-and-forget.js";
 import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
+import { openTableIds } from "../services/base/table-access.js";
 import * as recordService from "../services/base/base-record.service.js";
 import * as queryEngine from "../services/base/query-engine.js";
 import { emitEvent } from "../services/outbound-events/event-bus.js";
@@ -204,6 +205,7 @@ export default async function baseRecordsRoute(fastify: FastifyInstance) {
     const result = await recordService.listInverseLinks(fastify.prisma, {
       targetRecordId: request.params.recordId,
       targetTableId: record.tableId,
+      viewerId: request.user.id,
       fromFieldId: request.query.fromFieldId,
       limit: request.query.limit ? Number.parseInt(request.query.limit, 10) : 50,
     });
@@ -273,7 +275,15 @@ export default async function baseRecordsRoute(fastify: FastifyInstance) {
         }),
       ]);
 
-      return reply.send(success({ outgoing, incoming }));
+      // The other end can stand in a table that is closed to the reader.
+      const open = await openTableIds(fastify.prisma, request.user.id, [
+        ...outgoing.map((link) => link.targetRecord.tableId),
+        ...incoming.map((link) => link.sourceRecord.tableId),
+      ]);
+      return reply.send(success({
+        outgoing: outgoing.filter((link) => open.has(link.targetRecord.tableId)),
+        incoming: incoming.filter((link) => open.has(link.sourceRecord.tableId)),
+      }));
     },
   );
 
@@ -313,7 +323,7 @@ export default async function baseRecordsRoute(fastify: FastifyInstance) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:record_upserted", {
           workspaceId: table.workspaceId,
           tableId: request.params.tableId,
-          record: result.data,
+          recordId: result.data.id,
         });
         fireAndForget(emitEvent(fastify.prisma, table.workspaceId, "record.upserted", {
           tableId: request.params.tableId,
@@ -348,7 +358,7 @@ export default async function baseRecordsRoute(fastify: FastifyInstance) {
         fastify.socketService?.emitToWorkspace(table.workspaceId, "base:record_upserted", {
           workspaceId: table.workspaceId,
           tableId: (result.data.sourceRef as { id: string }).id,
-          record: result.data,
+          recordId: result.data.id,
         });
         fireAndForget(emitEvent(fastify.prisma, table.workspaceId, "record.upserted", {
           tableId: (result.data.sourceRef as { id: string }).id,

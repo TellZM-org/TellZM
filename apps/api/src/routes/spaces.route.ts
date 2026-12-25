@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../lib/workspace-guard.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
 import type { SpaceCommentAddedEvent } from "@axon/shared-types";
 import {
@@ -18,8 +19,10 @@ import * as spaceNotificationService from "../services/space/space-notification.
 import * as recordService from "../services/base/base-record.service.js";
 import * as spaceAccess from "../services/space/space-access.service.js";
 import { convertEntryToTask } from "../services/space/space-entry-task.service.js";
+import { linkEntry, listEntryLinks, unlinkEntry } from "../services/space/space-entry-link.service.js";
 import { getSpaceViewerAccess, spaceRoleRefusal } from "../services/space/space-permissions.service.js";
 import type { SpaceWrite } from "../services/space/space-permissions.service.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "../services/visible-people.service.js";
 
 function statusFor(code: string): number {
   if (code === "NOT_FOUND") return 404;
@@ -61,11 +64,16 @@ export default async function spacesRoute(fastify: FastifyInstance) {
   // The space the guard below resolved, kept for the role check of the handler.
   const scopes = new WeakMap<FastifyRequest, spaceAccess.SpaceScope>();
 
+  function scopeOf(request: FastifyRequest): spaceAccess.SpaceScope {
+    const scope = scopes.get(request);
+    if (!scope) throw new Error("The space guard has not run for this request");
+    return scope;
+  }
+
   /** Answers 403 and returns true when the caller's role in the space does not cover `write`. */
   async function refuseWrite(request: FastifyRequest, reply: FastifyReply, write: SpaceWrite): Promise<boolean> {
-    const scope = scopes.get(request);
-    if (!scope || !request.user) throw new Error("refuseWrite needs the space guard to have run");
-    const refusal = await spaceRoleRefusal(fastify.prisma, scope, request.user.id, write);
+    if (!request.user) throw new Error("refuseWrite needs a signed-in person");
+    const refusal = await spaceRoleRefusal(fastify.prisma, scopeOf(request), request.user.id, write);
     if (refusal === null) return false;
     await reply.status(403).send(error("FORBIDDEN", refusal));
     return true;
@@ -189,7 +197,7 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const workspaceId = await spaceWorkspace(request.params.spaceId);
     if (!workspaceId) return reply.status(404).send(error("NOT_FOUND", "Space not found"));
-    const result = await projectService.listSpaceProjects(fastify.prisma, request.params.spaceId, workspaceId);
+    const result = await projectService.listSpaceProjects(fastify.prisma, request.params.spaceId, workspaceId, request.user.id);
     return reply.send(success(result.data));
   });
 
@@ -200,7 +208,7 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     if (!workspaceId) return reply.status(404).send(error("NOT_FOUND", "Space not found"));
     const projectId = request.body?.projectId;
     if (!projectId) return reply.status(400).send(error("VALIDATION_ERROR", "projectId is required"));
-    const result = await projectService.setProjectSpace(fastify.prisma, projectId, workspaceId, request.params.spaceId);
+    const result = await projectService.setProjectSpace(fastify.prisma, projectId, workspaceId, request.params.spaceId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
@@ -214,8 +222,9 @@ export default async function spacesRoute(fastify: FastifyInstance) {
       where: { id: request.params.projectId, spaceId: request.params.spaceId },
       select: { id: true },
     });
-    if (!linked) return reply.status(404).send(error("NOT_FOUND", "Project not found"));
-    const result = await projectService.setProjectSpace(fastify.prisma, request.params.projectId, workspaceId, null);
+    // The text of `setProjectSpace`: a closed project answers like one that is not linked.
+    if (!linked) return reply.status(404).send(error("NOT_FOUND", "Project not found in this workspace"));
+    const result = await projectService.setProjectSpace(fastify.prisma, request.params.projectId, workspaceId, null, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
@@ -551,7 +560,8 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     "/spaces/:spaceId/roles",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await spaceRoleService.listRoles(fastify.prisma, request.params.spaceId);
+      const visible = await getVisiblePeople(fastify.prisma, request.user.id, scopeOf(request).workspaceId);
+      const result = await spaceRoleService.listRoles(fastify.prisma, request.params.spaceId, visible);
       if (isServiceError(result)) return reply.status(400).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -660,6 +670,9 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/space-templates",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
+      if (!(await mayChangeWorkspace(fastify.prisma, request.params.workspaceId, request.user.id))) {
+        return reply.status(403).send(error(GUEST_REFUSED.error, GUEST_REFUSED.message));
+      }
       const data = validate(SaveAsTemplateSchema, request.body);
       const result = await spaceService.saveAsTemplate(fastify.prisma, {
         workspaceId: request.params.workspaceId,
@@ -682,22 +695,11 @@ export default async function spacesRoute(fastify: FastifyInstance) {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       if (await refuseWrite(request, reply, { kind: "contribute" })) return reply;
       const data = validate(CreateLinkSchema, request.body);
-      const link = await fastify.prisma.spaceEntryLink.upsert({
-        where: {
-          entryId_targetType_targetId: {
-            entryId: request.params.entryId,
-            targetType: data.targetType,
-            targetId: data.targetId,
-          },
-        },
-        create: {
-          entryId: request.params.entryId,
-          targetType: data.targetType,
-          targetId: data.targetId,
-        },
-        update: {},
-      });
-      return reply.status(201).send(success(link));
+      const target = { type: data.targetType, id: data.targetId };
+      const { workspaceId } = scopeOf(request);
+      const result = await linkEntry(fastify.prisma, request.user.id, workspaceId, request.params.entryId, target);
+      if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
+      return reply.status(201).send(success(result.data));
     },
   );
 
@@ -705,10 +707,7 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     "/spaces/:spaceId/entries/:entryId/links",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const links = await fastify.prisma.spaceEntryLink.findMany({
-        where: { entryId: request.params.entryId },
-        orderBy: { createdAt: "desc" },
-      });
+      const links = await listEntryLinks(fastify.prisma, request.user.id, scopeOf(request).workspaceId, request.params.entryId);
       return reply.send(success(links));
     },
   );
@@ -718,10 +717,8 @@ export default async function spacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       if (await refuseWrite(request, reply, { kind: "contribute" })) return reply;
-      const link = await fastify.prisma.spaceEntryLink.findUnique({ where: { id: request.params.linkId } });
-      if (!link || link.entryId !== request.params.entryId)
-        return reply.status(404).send(error("NOT_FOUND", "Link not found"));
-      await fastify.prisma.spaceEntryLink.delete({ where: { id: request.params.linkId } });
+      const result = await unlinkEntry(fastify.prisma, request.params.entryId, request.params.linkId);
+      if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(204).send();
     },
   );
@@ -869,7 +866,8 @@ export default async function spacesRoute(fastify: FastifyInstance) {
       if (!space) return reply.status(404).send(error("NOT_FOUND", "Space not found"));
       const roles = await fastify.prisma.spaceRole.findMany({ where: { spaceId: request.params.spaceId } });
 
-      const userRoles = roles.filter((r) => r.subjectType === "user");
+      const visible = await getVisiblePeople(fastify.prisma, request.user.id, space.workspaceId);
+      const userRoles = roles.filter((r) => r.subjectType === "user" && seesPerson(visible, r.subjectId));
       const teamRoles = roles.filter((r) => r.subjectType === "team");
 
       const users = userRoles.length
@@ -886,7 +884,7 @@ export default async function spacesRoute(fastify: FastifyInstance) {
         : [];
 
       const userMembers = await Promise.all(
-        users.map(async (u) => {
+        users.map((user) => withoutAddress(visible, user)).map(async (u) => {
           const role = userRoles.find((r) => r.subjectId === u.id)!;
           const entryCount = await fastify.prisma.baseRecord.count({
             where: { tableId: space.tableId, createdById: u.id, deletedAt: null },

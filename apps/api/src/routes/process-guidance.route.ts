@@ -3,6 +3,7 @@ import { UpdateProcessGuidanceSchema } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
+import { emitAboutTask } from "../services/task-live.js";
 import * as guidanceService from "../services/process/guidance.service.js";
 
 export default async function processGuidanceRoute(fastify: FastifyInstance) {
@@ -43,10 +44,8 @@ export default async function processGuidanceRoute(fastify: FastifyInstance) {
           404;
         return reply.status(status).send(error(result.error, result.message));
       }
-      fastify.socketService?.emitToWorkspace(result.data.workspaceId, "task:updated", {
-        taskId: request.params.taskId,
-        changes: { processGuidance: result.data.guidance },
-      });
+      const { taskId } = request.params;
+      await emitAboutTask(fastify.prisma, taskId, "task:updated", { taskId, changes: { processGuidance: result.data.guidance } });
       return reply.send(success({ taskId: result.data.taskId, guidance: result.data.guidance }));
     },
   );

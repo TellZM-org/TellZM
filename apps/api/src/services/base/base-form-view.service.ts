@@ -591,7 +591,8 @@ async function notifyPublisher(
 
     const { createNotification } = await import("../notification.service.js");
     await createNotification(prisma, {
-      userId: view.createdById,
+      userIds: [view.createdById],
+      about: null,
       type: "form_submission",
       title: "New form submission",
       body: `via "${view.name}"`,

@@ -2,15 +2,19 @@
 
 import { useState, useCallback } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
-import { useCustomFields } from "../../hooks/useCustomFields";
+import { useCustomFields, type CustomField } from "../../hooks/useCustomFields";
 import FieldValueEditor from "../custom-fields/FieldValueEditor";
 import CreateFieldDialog from "../custom-fields/CreateFieldDialog";
 import { api } from "../../lib/api-client";
 import { useToast } from "../ui/Toast";
+import { useViewOnly } from "../access/ViewOnly";
+import { FieldRenderer } from "./fields/FieldRenderer";
 
 type CustomFieldsSectionProps = {
   taskId: string;
   projectId: string;
+  /** The fields that came with the task, for somebody to whom the project is closed. They cannot add one. */
+  fields?: CustomField[];
 };
 
 type FieldValue = {
@@ -18,9 +22,11 @@ type FieldValue = {
   value: unknown;
 };
 
-export function CustomFieldsSection({ taskId, projectId }: CustomFieldsSectionProps) {
-  const { data: fields } = useCustomFields(projectId);
+export function CustomFieldsSection({ taskId, projectId, fields: given }: CustomFieldsSectionProps) {
+  const { data: loadedFields } = useCustomFields(given === undefined ? projectId : undefined);
+  const fields = given ?? loadedFields;
   const { toast } = useToast();
+  const isViewOnly = useViewOnly();
   const [expanded, setExpanded] = useState(true);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [loaded, setLoaded] = useState(false);
@@ -74,14 +80,16 @@ export function CustomFieldsSection({ taskId, projectId }: CustomFieldsSectionPr
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           Custom Fields ({fieldCount})
         </button>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover px-2 py-1 rounded hover:bg-surface-2"
-        >
-          <Plus size={12} />
-          Add field
-        </button>
+        {given === undefined && !isViewOnly && (
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover px-2 py-1 rounded hover:bg-surface-2"
+          >
+            <Plus size={12} />
+            Add field
+          </button>
+        )}
       </div>
 
       {expanded && fields && fields.length > 0 && (
@@ -90,11 +98,20 @@ export function CustomFieldsSection({ taskId, projectId }: CustomFieldsSectionPr
             <div key={field.id} className="flex items-center gap-3">
               <label className="text-xs text-text-muted w-28 shrink-0 truncate">{field.name}</label>
               <div className="flex-1 min-w-0">
-                <FieldValueEditor
-                  field={field}
-                  value={values[field.id] ?? null}
-                  onChange={(v: unknown) => void handleValueChange(field.id, v)}
-                />
+                {isViewOnly ? (
+                  <FieldRenderer
+                    field={{ type: field.type, config: field.config ?? undefined }}
+                    value={values[field.id] ?? null}
+                    mode="display"
+                    onChange={() => undefined}
+                  />
+                ) : (
+                  <FieldValueEditor
+                    field={field}
+                    value={values[field.id] ?? null}
+                    onChange={(v: unknown) => void handleValueChange(field.id, v)}
+                  />
+                )}
               </div>
             </div>
           ))}
@@ -102,7 +119,7 @@ export function CustomFieldsSection({ taskId, projectId }: CustomFieldsSectionPr
       )}
 
       {expanded && fieldCount === 0 && (
-        <p className="px-4 pb-3 text-xs text-text-muted">No custom fields yet. Add one for this project.</p>
+        <p className="px-4 pb-3 text-xs text-text-muted">{given === undefined && !isViewOnly ? "No custom fields yet. Add one for this project." : "This project has no custom fields."}</p>
       )}
 
       <CreateFieldDialog

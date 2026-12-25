@@ -5,6 +5,7 @@ import { safeRequest } from "../../lib/safe-fetch.js";
 import { resolveWebhookSecret } from "../webhook-signature.service.js";
 import { isDemoWorkspace } from "../../edition/demo.js";
 import { checkCapabilityRunPause, notifyAutomationPausedOnce } from "../../edition/entitlements.js";
+import { whoCanReadEvent } from "./event-access.js";
 
 // Spec 078 T218 — a delivery only stores the first slice of the response, so
 // the body is capped at 64 KB; a bigger one is refused (TOO_LARGE).
@@ -46,6 +47,7 @@ export async function deliverEvent(
       secret: true,
       secretEnc: true,
       workspaceId: true,
+      createdById: true,
       isActive: true,
       disabledAt: true,
       failureCount: true,
@@ -53,6 +55,14 @@ export async function deliverEvent(
   });
   if (!endpoint || !endpoint.url || !endpoint.isActive || endpoint.disabledAt) {
     return { ok: false, status: null, error: "Endpoint missing or disabled" };
+  }
+
+  // Asked for each attempt: the creator may have lost the project since the event, or since the last attempt (spec 086).
+  // Nothing is sent and nothing is counted as a failure of the address.
+  const { createdById } = endpoint;
+  const readers = await whoCanReadEvent(prisma, endpoint.workspaceId, createdById === null ? [] : [createdById], payload.event, payload.data);
+  if (createdById === null || !readers.has(createdById)) {
+    return { ok: false, status: null, error: "The person who made this subscription cannot open what the event is about" };
   }
 
   // Spec 078 T067 — defense in depth behind the event-bus skip: a delivery

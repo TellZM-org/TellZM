@@ -27,7 +27,7 @@ vi.mock("../../../../src/hooks/useCompanies", () => ({
 vi.mock("../../../../src/hooks/useActiveCompany", () => ({
   useActiveCompany: () => ({ companies, active: companies[0] ?? null, setActive: vi.fn() }),
 }));
-vi.mock("../../../../src/hooks/useWorkspace", () => ({ useWorkspaces: () => ({ data: [] }) }));
+vi.mock("../../../../src/hooks/useWorkspace", () => ({ useIsGuest: () => false, useWorkspaces: () => ({ data: [] }) }));
 vi.mock("../../../../src/components/layout/NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("../../../../src/components/process/StartProcessPalette", () => ({ StartProcessPalette: () => null }));
 vi.mock("../../../../src/components/theme/ThemeSwitcher", () => ({ ThemeSwitcherItems: () => null }));

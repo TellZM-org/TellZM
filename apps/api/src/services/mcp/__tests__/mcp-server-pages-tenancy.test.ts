@@ -44,6 +44,12 @@ vi.mock("../../permission-resolver.service.js", () => ({
   hasCapability: hasCapabilityMock,
 }));
 
+// Every page of the own workspace is open here; closed projects are the subject of tools.closed-project.test.ts.
+vi.mock("../../page/page-permission.service.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../page/page-permission.service.js")>();
+  return { ...actual, checkPageAccess: vi.fn(async () => true) };
+});
+
 vi.mock("../audit.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../audit.js")>();
   return { ...actual, recordInvocation: recordInvocationMock };
@@ -207,6 +213,10 @@ function makePrisma(store: { pages: FakePage[]; blocks: FakeBlock[]; comments: F
             (args.where.id === undefined || cm.id === args.where.id) &&
             (args.where.page?.workspaceId === undefined || matchesWorkspace(cm.pageId, args.where.page.workspaceId)),
         );
+        return c ? { id: c.id, pageId: c.pageId } : null;
+      }),
+      findUnique: vi.fn(async (args: { where: { id: string } }) => {
+        const c = store.comments.find((cm) => cm.id === args.where.id);
         return c ? { id: c.id, pageId: c.pageId } : null;
       }),
       update: vi.fn(async (args: { where: { id: string }; data: { resolved?: boolean } }) => {

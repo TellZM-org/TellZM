@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatFieldDisplayText, rowsOfView, type BaseField, type FilterOp, type FilterValue } from "@axon/shared-types";
 import { exampleRowFilter } from "../../data-table-api/RowFilterField";
 import { ColumnHeaderQuickFilter } from "../ColumnHeaderQuickFilter";
+import { CellEditor } from "../CellEditor";
 import { applyGroupBy } from "../helpers/applyGroupBy";
 
 vi.mock("../../../hooks/useWorkspace", () => ({
@@ -94,6 +95,19 @@ describe("the filter of a column", () => {
 it("people stand in groups under their names", () => {
   const groups = applyGroupBy(rows as never, { fieldId: "who" }, fields, "month", { u1: "Ada" });
   expect(groups.map((g) => [g.label, g.records.length])).toEqual([["(none)", 2], ["Ada", 1]]);
+});
+
+it("a person who is not in the list is Somebody, never an id: a guest's list does not hold everybody (spec 086)", () => {
+  const value = { userId: "hidden-id" };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CellEditor field={who} value={value} readOnly workspaceId="w" onCommit={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText("Somebody").title).toBe("Somebody");
+  const row = { id: "r9", values: { who: value } };
+  expect(applyGroupBy([row] as never, { fieldId: "who" }, fields, "month", { u1: "Ada" }).map((g) => g.label)).toEqual(["Somebody"]);
+  expect(formatFieldDisplayText(value, who, { userLabels: { u1: "Ada" } })).toBe("Somebody");
 });
 
 it("a value as text: names, file names and the time of day", () => {

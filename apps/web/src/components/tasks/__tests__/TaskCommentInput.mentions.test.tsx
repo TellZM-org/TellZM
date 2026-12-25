@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TaskCommentInput } from "../TaskCommentInput";
 
 vi.mock("../../../hooks/useWorkspace", () => ({
@@ -21,7 +22,7 @@ describe("TaskCommentInput @mentions", () => {
 
   it("opens a member list on @ and submits a Tiptap body with mention nodes", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
-    render(<TaskCommentInput workspaceId="ws-1" onSubmit={onSubmit} />);
+    render(<QueryClientProvider client={new QueryClient()}><TaskCommentInput workspaceId="ws-1" onSubmit={onSubmit} /></QueryClientProvider>);
     const field = screen.getByRole("textbox");
     fireEvent.change(field, { target: { value: "@al", selectionStart: 3 } });
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Alex Morgan/i }));

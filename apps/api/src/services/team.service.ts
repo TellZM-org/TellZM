@@ -6,6 +6,10 @@ import type {
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal, type ProjectAccess } from "./project-access/index.js";
+import { hasCapability } from "./permission-resolver.service.js";
+import { logRoleAudit } from "./role.service.js";
+import { getVisiblePeople, seesPerson, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -30,6 +34,19 @@ async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: st
 
 function isAdminOrOwner(role: string): boolean {
   return role === "OWNER" || role === "ADMIN";
+}
+
+/** A guest changes nothing, also as the lead of a team. */
+function leads({ team, member }: { team: { leadId: string | null }; member: { userId: string; role: string } }): boolean {
+  return team.leadId === member.userId && member.role !== "GUEST";
+}
+
+type TeamLead = { id: string; name: string | null; email: string };
+
+/** The lead, when the viewer may see this person. */
+function visibleLead(visible: VisiblePeople, lead: TeamLead | null) {
+  const shown = lead !== null && seesPerson(visible, lead.id) ? withoutAddress(visible, lead) : null;
+  return { leadId: shown?.id ?? null, lead: shown };
 }
 
 const teamListInclude = {
@@ -62,15 +79,15 @@ export async function listTeams(
     include: teamListInclude,
     orderBy: { name: "asc" },
   });
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
 
   const result = teams.map((t) => ({
     id: t.id,
     name: t.name,
     description: t.description,
-    leadId: t.leadId,
     color: t.color,
     memberCount: t._count.members,
-    lead: t.lead,
+    ...visibleLead(visible, t.lead),
   }));
 
   return { data: result };
@@ -90,7 +107,11 @@ export async function getTeam(
   const member = await verifyWorkspaceMember(prisma, team.workspaceId, userId);
   if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
 
-  return { data: team };
+  const visible = await getVisiblePeople(prisma, userId, team.workspaceId);
+  const members = team.members
+    .filter((m) => seesPerson(visible, m.userId))
+    .map((m) => ({ ...m, user: withoutAddress(visible, m.user) }));
+  return { data: { ...team, ...visibleLead(visible, team.lead), members } };
 }
 
 export async function createTeam(
@@ -126,7 +147,7 @@ export async function updateTeam(
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
   const { team, member } = access;
-  const isLead = team.leadId === userId;
+  const isLead = leads(access);
   if (!isAdminOrOwner(member.role) && !isLead) {
     return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can update this team" };
   }
@@ -158,7 +179,8 @@ export async function deleteTeam(
   prisma: PrismaClient,
   teamId: string,
   userId: string,
-): Promise<ServiceResult<{ deleted: true }>> {
+  confirmed?: string,
+): Promise<ServiceResult<{ deleted: true }> | AccessLossRefusal> {
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
@@ -166,11 +188,30 @@ export async function deleteTeam(
     return { error: "FORBIDDEN", message: "Only admins and owners can delete teams" };
   }
 
-  await prisma.team.delete({ where: { id: teamId } });
+  const { workspaceId } = access.team;
+  const saved = await changeAccess(prisma, { workspaceId, actorId: userId, confirmed }, (tx) =>
+    tx.team.delete({ where: { id: teamId }, select: { name: true, roleId: true } }),
+  );
+  if ("error" in saved) return saved;
+  await logRoleAudit(prisma, workspaceId, userId, "team_deleted", {
+    targetType: "team",
+    targetId: teamId,
+    before: saved.value,
+    closed: saved.closed,
+  });
   return { data: { deleted: true } };
 }
 
 // ─── Members ─────────────────────────────────────────────────
+
+class OpensMore extends Error {}
+
+function opensMore(before: ProjectAccess, after: ProjectAccess): boolean {
+  if (before.all) return false;
+  if (after.all) return true;
+  const known = new Set(before.projectIds);
+  return after.projectIds.some((id) => !known.has(id));
+}
 
 export async function addMember(
   prisma: PrismaClient,
@@ -182,7 +223,7 @@ export async function addMember(
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
   const { team, member } = access;
-  const isLead = team.leadId === userId;
+  const isLead = leads(access);
   if (!isAdminOrOwner(member.role) && !isLead) {
     return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can add members" };
   }
@@ -196,17 +237,29 @@ export async function addMember(
   });
   if (existing) return { error: "CONFLICT", message: "User is already a member of this team" };
 
-  const teamMember = await prisma.teamMember.create({
-    data: {
-      teamId,
-      userId: data.userId,
-      role: data.role,
-    },
-    include: {
-      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
-    },
-  });
+  const { workspaceId } = team;
+  const mayOpenMore = isAdminOrOwner(member.role) || (await hasCapability(prisma, userId, workspaceId, "manage_teams"));
+  const teamMember = await prisma
+    .$transaction(async (tx) => {
+      const before = await getProjectAccess(tx, userId, workspaceId);
+      const created = await tx.teamMember.create({
+        data: { teamId, userId: data.userId, role: data.role },
+        include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+      });
+      // With the setting "team" a lead could open everybody's projects by adding them.
+      if (!mayOpenMore && opensMore(before, await getProjectAccess(tx, userId, workspaceId))) throw new OpensMore();
+      return created;
+    })
+    .catch((err: unknown) => {
+      if (err instanceof OpensMore) return null;
+      throw err;
+    });
+  if (teamMember === null) {
+    return { error: "FORBIDDEN", message: "This person would open projects to you that are closed to you. Ask an admin to add them to the team." };
+  }
 
+  // Projects can open to the new member and to the others of the team.
+  await projectAccessChanged({ workspaceId });
   return { data: teamMember };
 }
 
@@ -215,12 +268,13 @@ export async function removeMember(
   teamId: string,
   userId: string,
   targetUserId: string,
-): Promise<ServiceResult<{ deleted: true }>> {
+  confirmed?: string,
+): Promise<ServiceResult<{ deleted: true }> | AccessLossRefusal> {
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
   const { team, member } = access;
-  const isLead = team.leadId === userId;
+  const isLead = leads(access);
   if (!isAdminOrOwner(member.role) && !isLead) {
     return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can remove members" };
   }
@@ -234,8 +288,16 @@ export async function removeMember(
   const memberCount = await prisma.teamMember.count({ where: { teamId } });
   if (memberCount <= 1) return { error: "FORBIDDEN", message: "Cannot remove the last member of a team" };
 
-  await prisma.teamMember.delete({
-    where: { teamId_userId: { teamId, userId: targetUserId } },
+  const { workspaceId } = team;
+  const saved = await changeAccess(prisma, { workspaceId, actorId: userId, confirmed }, (tx) =>
+    tx.teamMember.delete({ where: { teamId_userId: { teamId, userId: targetUserId } } }),
+  );
+  if ("error" in saved) return saved;
+  await logRoleAudit(prisma, workspaceId, userId, "team_member_removed", {
+    targetType: "team",
+    targetId: teamId,
+    before: { userId: targetUserId },
+    closed: saved.closed,
   });
 
   return { data: { deleted: true } };

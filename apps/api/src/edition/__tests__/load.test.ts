@@ -9,6 +9,7 @@ import {
   resetLoadedEditionForTests,
 } from "../load.js";
 import { resetEditionForTests } from "../registry.js";
+import { CORE_SCHEDULES } from "../../lib/schedules.js";
 
 const API_SRC = path.resolve(import.meta.dirname, "../..");
 const HAS_CLOUD = existsSync(path.join(API_SRC, "cloud"));
@@ -198,6 +199,75 @@ export default mod;
     await writeFile(path.join(cloudDir, "index.ts"), body.replace("__NAME__", "cloud"), "utf8");
     try {
       await expect(loadEdition(editionDir)).rejects.toThrow(/filled by both/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("the schedules of the repository's edition are the core list and those of its cloud module", async () => {
+    delete process.env["TELLZM_EDITION"];
+    delete process.env["TELLZM_REQUIRE_EDITION"];
+    const loaded = await loadEdition();
+    expect(loaded.schedules.slice(0, CORE_SCHEDULES.length)).toEqual([...CORE_SCHEDULES]);
+    expect(loaded.schedules).toHaveLength(CORE_SCHEDULES.length + (HAS_CLOUD ? 2 : 0));
+    if (HAS_CLOUD) {
+      expect(loaded.schedules.map((schedule) => schedule.queue)).toEqual(
+        expect.arrayContaining(["billing-maintenance", "demo-sandbox-prune"]),
+      );
+    }
+  });
+
+  it("a module's schedules follow the core list, in load order", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "axon-edition-sched-"));
+    const editionDir = path.join(root, "edition");
+    await mkdir(editionDir, { recursive: true });
+    await mkdir(path.join(root, "ee"), { recursive: true });
+    const queue = `edition-test-ee-${process.pid}`;
+    await writeFile(
+      path.join(root, "ee", "index.ts"),
+      `export default { name: "ee", ports: {}, schedules: [{ queue: "${queue}", key: "tick", name: "tick", data: {}, timing: { every: 60000 }, options: {}, source: { kind: "built-in" } }] };\n`,
+      "utf8",
+    );
+    try {
+      const loaded = await loadEdition(editionDir);
+      expect(loaded.schedules).toHaveLength(CORE_SCHEDULES.length + 1);
+      expect(loaded.schedules[loaded.schedules.length - 1]).toMatchObject({ queue, key: "tick", name: "tick" });
+      expect(loaded.modules.find((mod) => mod.name === "ee")?.schedules).toHaveLength(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("throws when two loaded modules give the same schedule", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "axon-edition-sched-dup-"));
+    const editionDir = path.join(root, "edition");
+    await mkdir(editionDir, { recursive: true });
+    await mkdir(path.join(root, "ee"), { recursive: true });
+    await mkdir(path.join(root, "cloud"), { recursive: true });
+    const queue = `edition-test-dup-${process.pid}`;
+    const body = `export default { name: "__NAME__", ports: {}, schedules: [{ queue: "${queue}", key: "tick", name: "tick", data: {}, timing: { every: 60000 }, options: {}, source: { kind: "built-in" } }] };\n`;
+    await writeFile(path.join(root, "ee", "index.ts"), body.replace("__NAME__", "ee"), "utf8");
+    await writeFile(path.join(root, "cloud", "index.ts"), body.replace("__NAME__", "cloud"), "utf8");
+    try {
+      await expect(loadEdition(editionDir)).rejects.toThrow(/Duplicate schedule "tick" on queue .* from edition module "cloud"/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("throws when a module repeats a core schedule", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "axon-edition-sched-core-"));
+    const editionDir = path.join(root, "edition");
+    await mkdir(editionDir, { recursive: true });
+    await mkdir(path.join(root, "ee"), { recursive: true });
+    const core = CORE_SCHEDULES.find((schedule) => schedule.queue === "heartbeat");
+    await writeFile(
+      path.join(root, "ee", "index.ts"),
+      `export default { name: "ee", ports: {}, schedules: [{ queue: "heartbeat", key: "${core?.key}", name: "heartbeat-tick", data: {}, timing: { every: 300000 }, options: {}, source: { kind: "built-in" } }] };\n`,
+      "utf8",
+    );
+    try {
+      await expect(loadEdition(editionDir)).rejects.toThrow(/Duplicate schedule .* on queue "heartbeat" from edition module "ee"/);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

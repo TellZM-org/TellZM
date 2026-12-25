@@ -42,7 +42,9 @@ export default function PermissionMatrix({
       (p) =>
         p.subjectId === subjectId &&
         p.resourceType === resourceType &&
-        p.resourceId === null,
+        p.resourceId === null &&
+        // About one project that is closed to the reader, not about all of them.
+        !p.closed,
     );
     return perm?.level ?? "None";
   };

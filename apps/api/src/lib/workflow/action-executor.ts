@@ -17,6 +17,16 @@ import { isActiveWorkspaceMember } from "../workspace-guard.js";
 import { resolveEmailRecipients } from "./email-recipients.js";
 import { isMailAvailable } from "../../services/mail/transport.js";
 import { endDateFromTrigger, startDateFromTrigger, titleFromTrigger } from "./trigger-answers.js";
+import { createProjectWithOwner } from "../../services/project-create.js";
+import { publishProjectsCreated } from "../../services/project-events.js";
+import { openPlace } from "../../services/page/page-place.js";
+import { openProject, openTask } from "../../services/project-access/index.js";
+import { assigneeRefusal } from "../../services/task.service.js";
+import { whoMayBeTold, type NotificationAbout } from "../../services/notification-about.js";
+import { createNotification } from "../../services/notification.service.js";
+
+/** `about`: the item of the run. Messages about it go to people who can open it (spec 086). */
+export type ExecutorContext = WorkflowContext & { about: NonNullable<NotificationAbout> };
 
 type Queues = {
   emails: Queue;
@@ -38,7 +48,7 @@ function isBranchAction(action: WorkflowAction): action is BranchAction {
  */
 async function demoSandboxBlocked(
   prisma: PrismaClient,
-  context: WorkflowContext,
+  context: ExecutorContext,
   actionLabel: string,
 ): Promise<boolean> {
   if (await isDemoWorkspace(prisma, context.workspace.id)) {
@@ -73,12 +83,10 @@ function notInWorkspace(type: string, what: string): ActionResult {
   };
 }
 
-async function projectInWorkspace(prisma: PrismaClient, projectId: string, workspaceId: string): Promise<boolean> {
-  const row = await prisma.project.findFirst({
-    where: { id: projectId, workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  return row !== null;
+/** A project the config names: of the rule's workspace, and one the actor can open (spec 086). */
+async function projectOpenToActor(prisma: PrismaClient, projectId: string, context: ExecutorContext): Promise<boolean> {
+  const opened = await openProject(prisma, projectId, context.actor.id, "change");
+  return !("error" in opened) && opened.project.workspaceId === context.workspace.id;
 }
 
 async function sectionInProject(prisma: PrismaClient, sectionId: string, projectId: string): Promise<boolean> {
@@ -92,7 +100,7 @@ async function sectionInProject(prisma: PrismaClient, sectionId: string, project
 async function executeStandardAction(
   prisma: PrismaClient,
   action: StandardAction,
-  context: WorkflowContext,
+  context: ExecutorContext,
   dryRun: boolean,
   queues: Queues,
 ): Promise<ActionResult> {
@@ -104,6 +112,13 @@ async function executeStandardAction(
   const taskWorkspaceId = context.task["workspaceId"];
   if (typeof taskWorkspaceId === "string" && taskWorkspaceId !== ruleWorkspaceId) {
     return notInWorkspace(action.type, "The task");
+  }
+  // Every task action but a plain create writes the task itself: the actor must be able to open it, and its project too
+  // when the task is moved (an assigned task of a closed project stays where it is).
+  if (action.type.startsWith("task.") && action.type !== "task.create" && taskId) {
+    const opened = await openTask(prisma, taskId, context.actor.id, "change");
+    const moves = action.type === "task.move_section" || action.type === "task.move_project";
+    if ("error" in opened || (moves && opened.via !== "project")) return notInWorkspace(action.type, "The task");
   }
 
   switch (action.type) {
@@ -137,6 +152,8 @@ async function executeStandardAction(
       if (assigneeId && !(await isActiveWorkspaceMember(prisma, ruleWorkspaceId, assigneeId))) {
         return notInWorkspace(action.type, "The assignee");
       }
+      const refusal = assigneeId ? await assigneeRefusal(prisma, ruleWorkspaceId, assigneeId) : null;
+      if (refusal) return { type: action.type, status: "error", details: { error: refusal.message, code: refusal.error } };
       if (dryRun) {
         return { type: action.type, status: "dry_run", details: { taskId, assigneeId } };
       }
@@ -189,7 +206,7 @@ async function executeStandardAction(
       if (workspaceId && workspaceId !== ruleWorkspaceId) {
         return notInWorkspace(action.type, "The target workspace");
       }
-      if (!projectId || !(await projectInWorkspace(prisma, projectId, ruleWorkspaceId))) {
+      if (!projectId || !(await projectOpenToActor(prisma, projectId, context))) {
         return notInWorkspace(action.type, "The project");
       }
       const updateData: Record<string, unknown> = { projectId };
@@ -213,7 +230,7 @@ async function executeStandardAction(
         return notInWorkspace(action.type, "The target workspace");
       }
       const workspaceId = ruleWorkspaceId;
-      if (!projectId || !(await projectInWorkspace(prisma, projectId, ruleWorkspaceId))) {
+      if (!projectId || !(await projectOpenToActor(prisma, projectId, context))) {
         return notInWorkspace(action.type, "The project");
       }
       const newTaskSectionId = config["sectionId"] as string | undefined;
@@ -275,30 +292,23 @@ async function executeStandardAction(
         requestedUserIds.push(toConfig);
       }
 
-      // Only active members of the rule's workspace are notified; anyone else
-      // named in the config (or a former member on the task) is left out.
-      const targetUserIds: string[] = [];
-      for (const userId of new Set(requestedUserIds)) {
-        if (await isActiveWorkspaceMember(prisma, ruleWorkspaceId, userId)) targetUserIds.push(userId);
-      }
-
+      // Only members of the workspace who can open the item; anyone else named in the config (or a former member on
+      // the task) is left out.
+      const requested = [...new Set(requestedUserIds)];
       if (dryRun) {
+        const targetUserIds = [...(await whoMayBeTold(prisma, requested, context.about))];
         return { type: action.type, status: "dry_run", details: { targetUserIds, message } };
       }
-
-      const createData = targetUserIds.map((userId) => ({
-        userId,
+      const told = await createNotification(prisma, {
+        userIds: requested,
         type: "workflow",
         title: "Workflow Notification",
         body: message,
-        data: { taskId, workflowTrigger: context.trigger.type } as Prisma.InputJsonValue,
-      }));
-
-      if (createData.length > 0) {
-        await prisma.notification.createMany({ data: createData });
-      }
-
-      return { type: action.type, status: "executed", details: { notifiedUsers: targetUserIds.length } };
+        data: { taskId, workflowTrigger: context.trigger.type },
+        about: context.about,
+      });
+      const leftOut = requested.length - told.size;
+      return { type: action.type, status: "executed", details: { notifiedUsers: told.size, ...(leftOut > 0 ? { leftOut } : {}) } };
     }
 
     case "email.send": {
@@ -311,7 +321,7 @@ async function executeStandardAction(
       // The job is built here, never taken from the config: the config is
       // written by whoever may edit workflows, and a job passed through as
       // stored could carry any template, any address and any button link.
-      const { members } = await resolveEmailRecipients(prisma, ruleWorkspaceId, config["to"], context.task);
+      const { members, refused } = await resolveEmailRecipients(prisma, context.about, config["to"], context.task);
       if (dryRun) {
         return { type: action.type, status: "dry_run", details: { recipientUserIds: members.map((m) => m.userId) } };
       }
@@ -326,11 +336,16 @@ async function executeStandardAction(
           type: "workflow_email",
           to: member.email,
           userId: member.userId,
+          about: context.about,
           title: subject || "A message from a workflow",
           body: text,
         });
       }
-      return { type: action.type, status: "executed", details: { queued: members.length } };
+      return {
+        type: action.type,
+        status: "executed",
+        details: { queued: members.length, ...(refused.length > 0 ? { leftOut: refused.length } : {}) },
+      };
     }
 
     case "webhook.deliver": {
@@ -485,16 +500,15 @@ async function executeStandardAction(
       }
 
       const slug = await generateProjectSlug(prisma, name);
-      const project = await prisma.project.create({
-        data: {
-          workspaceId,
-          name,
-          slug,
-          color,
-          defaultView: "BOARD",
-          templateId,
-        },
+      const project = await createProjectWithOwner(prisma, context.actor.id, {
+        workspaceId,
+        name,
+        slug,
+        color,
+        defaultView: "BOARD",
+        templateId,
       });
+      await publishProjectsCreated(prisma, workspaceId, [project.id]);
       return {
         type: action.type,
         status: "executed",
@@ -716,17 +730,9 @@ async function executeStandardAction(
       const parentPageId = (config["parentPageId"] as string | undefined) ?? null;
       const projectId = (config["projectId"] as string | undefined) ?? null;
 
-      // A parent page or a project named in the config must be this workspace's.
-      if (parentPageId) {
-        const parent = await prisma.page.findFirst({
-          where: { id: parentPageId, workspaceId, deletedAt: null },
-          select: { id: true },
-        });
-        if (!parent) return notInWorkspace(action.type, "The parent page");
-      }
-      if (projectId && !(await projectInWorkspace(prisma, projectId, workspaceId))) {
-        return notInWorkspace(action.type, "The project");
-      }
+      // A parent page or a project named in the config must be this workspace's, and open to the actor.
+      const place = await openPlace(prisma, { workspaceId, userId: context.actor.id, parentPageId, projectId });
+      if ("error" in place) return notInWorkspace(action.type, parentPageId ? "The parent page" : "The project");
 
       if (dryRun) {
         return { type: action.type, status: "dry_run", details: { workspaceId, title } };
@@ -748,7 +754,7 @@ async function executeStandardAction(
           workspaceId,
           title,
           parentPageId,
-          projectId,
+          projectId: place.projectId,
           ownerId: context.actor.id,
         },
       });
@@ -791,7 +797,7 @@ async function generateProjectSlug(prisma: PrismaClient, name: string): Promise<
 export async function executeAction(
   prisma: PrismaClient,
   action: WorkflowAction,
-  context: WorkflowContext,
+  context: ExecutorContext,
   dryRun: boolean,
   queues: Queues,
 ): Promise<ActionResult> {

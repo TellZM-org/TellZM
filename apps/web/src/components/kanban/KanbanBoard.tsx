@@ -18,7 +18,8 @@ import { CSS } from "@dnd-kit/utilities";
 import { useSectionReorder, useSectionReparent, computeSectionReorder } from "../../hooks/useSectionReorder";
 import { kanbanCollisionDetection } from "../../lib/dnd/collisionDetection";
 import { dropPlace } from "../../lib/dnd/dropPlace";
-import { ApiError } from "../../lib/api-client";
+import { ProjectUnavailable } from "../access/ProjectUnavailable";
+import { isClosedAnswer } from "../../lib/closed-answer";
 import { KanbanColumn } from "./KanbanColumn";
 import { TaskCardGhost } from "./TaskCardGhost";
 import { GroupBySelector } from "./GroupBySelector";
@@ -32,6 +33,7 @@ import { useWorkspaces, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTaskPanel } from "../../hooks/useTaskPanel";
 import { Loader2, Plus, Settings2, CheckSquare, X, Trash2 } from "lucide-react";
+import { useViewOnly } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -61,6 +63,7 @@ const PRIORITIES = ["URGENT", "HIGH", "MEDIUM", "LOW", "NONE"] as const;
 
 export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
   const { openTask } = useTaskPanel();
+  const isViewOnly = useViewOnly();
   const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
   const [groupBy, setGroupBy] = useState(() => {
     if (typeof window === "undefined") return "section";
@@ -122,8 +125,9 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
     [views],
   );
 
-  const hasNoSections = !sectionsLoading && (!sections || sections.length === 0);
-  const hasNoTasks = !tasksLoading && (!tasks || tasks.length === 0);
+  // Only an answer of the server makes a board empty. A refused or failed request must not offer to set it up.
+  const hasNoSections = sections?.length === 0;
+  const hasNoTasks = tasks?.length === 0;
 
   useEffect(() => {
     if (hasNoSections && hasNoTasks) {
@@ -156,7 +160,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
       setGroupBy(field);
       localStorage.setItem(getStorageKey(projectId), field);
 
-      if (boardView) {
+      if (boardView && !isViewOnly) {
         const existing = (boardView.config ?? {}) as Record<string, unknown>;
         updateViewConfig.mutate({
           viewId: boardView.id,
@@ -164,7 +168,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         });
       }
     },
-    [projectId, boardView, updateViewConfig],
+    [projectId, boardView, updateViewConfig, isViewOnly],
   );
 
   const handleHideEmptyToggle = useCallback(
@@ -172,7 +176,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
       setHideEmptyColumns(hide);
       localStorage.setItem(`${getStorageKey(projectId)}_hideEmpty`, String(hide));
 
-      if (boardView) {
+      if (boardView && !isViewOnly) {
         const existing = (boardView.config ?? {}) as Record<string, unknown>;
         updateViewConfig.mutate({
           viewId: boardView.id,
@@ -180,7 +184,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         });
       }
     },
-    [projectId, boardView, updateViewConfig],
+    [projectId, boardView, updateViewConfig, isViewOnly],
   );
 
   const sensors = useSensors(
@@ -524,19 +528,9 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
     [customFieldData, visibleFieldIds],
   );
 
-  const accessDenied =
-    (sectionsError instanceof ApiError && sectionsError.status === 403) ||
-    (tasksError instanceof ApiError && tasksError.status === 403);
+  if (isClosedAnswer(sectionsError) || isClosedAnswer(tasksError)) return <ProjectUnavailable />;
 
-  if (accessDenied) {
-    return (
-      <div className="flex h-full items-center justify-center px-6 text-center">
-        <p className="text-sm text-text-muted">This page is no longer available to you.</p>
-      </div>
-    );
-  }
-
-  if (showSetup && hasNoSections) {
+  if (showSetup && hasNoSections && !isViewOnly) {
     return <BoardSetup onApplyTemplate={handleApplyTemplate} />;
   }
 
@@ -544,6 +538,14 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader2 size={24} className="animate-spin text-accent" />
+      </div>
+    );
+  }
+
+  if (!sections || !tasks) {
+    return (
+      <div role="alert" className="flex h-full items-center justify-center px-6 text-center">
+        <p className="text-sm text-text-muted">The board could not be loaded. Try again in a moment.</p>
       </div>
     );
   }
@@ -610,17 +612,19 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         </div>
 
         {/* Bulk select toggle */}
-        <button
-          onClick={toggleSelectMode}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs border rounded-md transition-colors ${
-            selectMode
-              ? "bg-accent/20 text-accent border-accent"
-              : "text-text-muted hover:text-text bg-surface hover:bg-surface-2 border-border"
-          }`}
-        >
-          <CheckSquare size={14} />
-          {selectMode ? `${selectedIds.size} selected` : "Select"}
-        </button>
+        {!isViewOnly && (
+          <button
+            onClick={toggleSelectMode}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs border rounded-md transition-colors ${
+              selectMode
+                ? "bg-accent/20 text-accent border-accent"
+                : "text-text-muted hover:text-text bg-surface hover:bg-surface-2 border-border"
+            }`}
+          >
+            <CheckSquare size={14} />
+            {selectMode ? `${selectedIds.size} selected` : "Select"}
+          </button>
+        )}
       </div>
 
       <div className="flex-1 min-h-0">
@@ -691,13 +695,15 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
               {(!sections || sections.length === 0) && !isAddingSection && (
                 <div className="flex flex-col items-center justify-center w-72 shrink-0 py-8">
                   <p className="text-sm text-text-muted mb-3">No sections yet</p>
-                  <button
-                    onClick={() => setShowSetup(true)}
-                    className="flex items-center gap-2 px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
-                  >
-                    <Plus size={16} />
-                    Set up board
-                  </button>
+                  {!isViewOnly && (
+                    <button
+                      onClick={() => setShowSetup(true)}
+                      className="flex items-center gap-2 px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+                    >
+                      <Plus size={16} />
+                      Set up board
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -706,7 +712,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
               </DragOverlay>
             </DndContext>
 
-            {!showSetup && !isAddingSection && sections && sections.length > 0 && (
+            {!isViewOnly && !showSetup && !isAddingSection && sections && sections.length > 0 && (
               <div className="flex items-start pt-2">
                 <button
                   onClick={() => setIsAddingSection(true)}
@@ -863,6 +869,7 @@ function SortableKanbanColumn({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sectionId,
+    disabled: useViewOnly(),
     // kind + parentSectionId mirror the table/list view shape so a single
     // onDragEnd discriminator works across all three views. A kanban column
     // is always a top-level section (parentSectionId: null).

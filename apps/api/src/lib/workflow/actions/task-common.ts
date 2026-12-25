@@ -1,10 +1,9 @@
 import type { Prisma, PrismaClient, Task } from "@prisma/client";
-import type { MoveTaskInput, UpdateTaskInput } from "@axon/shared-types";
-import { insertTaskRow, moveTask, updateTask } from "../../../services/task.service.js";
+import { ASSIGNEE_CANNOT_SEE, type MoveTaskInput, type UpdateTaskInput } from "@axon/shared-types";
+import { assigneeRefusal, insertTaskRow, moveTask, updateTask } from "../../../services/task.service.js";
 import { publishTaskChange } from "../../../services/task-events.js";
 import { reportError } from "../../instrument.js";
-import { verifyProjectMembership } from "../../../services/task-access.js";
-import { getAccessibleProjectIds } from "../../../services/permission-check.js";
+import { openProject, openTask } from "../../../services/project-access/index.js";
 import { decideScopedAccess, getCapabilityScope } from "../../../services/permission-resolver.service.js";
 import { listProjectStatuses } from "../../../services/project.service.js";
 import { computeAppendSortOrder } from "../../sort-order.js";
@@ -45,8 +44,8 @@ export async function ownerHolds(owner: OwnerContext, capability: string, reason
 
 /** Whether the owner may see the project (VIEW), which every project-scoped task action needs. */
 export async function ownerSeesProject(owner: OwnerContext, projectId: string): Promise<boolean> {
-  const visible = await getAccessibleProjectIds(owner.prisma, owner.ownerId, owner.workspaceId);
-  return visible.includes(projectId);
+  const opened = await openProject(owner.prisma, projectId, owner.ownerId, "read");
+  return !("error" in opened) && opened.project.workspaceId === owner.workspaceId;
 }
 
 /**
@@ -98,6 +97,8 @@ export function serviceFailure(error: string | undefined): StepOutcome {
       return failed(CANNOT_CHANGE_THIS_TASK);
     case "NOT_FOUND":
       return failed(NOT_FOUND_REASON);
+    case ASSIGNEE_CANNOT_SEE:
+      return failed("This person cannot be given a task: they are no active member, or their role shows no projects");
     default:
       return failed("The change was refused");
   }
@@ -157,6 +158,10 @@ export async function resolveAssignee(
     const name = await displayName(ctx.prisma, userId);
     return { ok: false, outcome: failed(`${name} is not a member of this workspace`) };
   }
+  if ((await assigneeRefusal(ctx.prisma, ctx.workspaceId, userId)) !== null) {
+    const name = await displayName(ctx.prisma, userId);
+    return { ok: false, outcome: failed(`The role of ${name} shows no projects, so they cannot be given a task`) };
+  }
   return { ok: true, value: userId };
 }
 
@@ -202,6 +207,8 @@ export async function applyTaskMove(
 ): Promise<StepOutcome> {
   const found = await itemTaskFor(ctx, "edit_tasks");
   if (!found.ok) return found.outcome;
+  // A task that is open only because it is assigned to the owner stays where it is.
+  if (!(await ownerSeesProject(ctx, found.value.projectId))) return failed(CANNOT_CHANGE_THIS_TASK);
   const move = await prepare(found.value);
   if (!move.ok) return move.outcome;
   const taskId = found.value.id;
@@ -242,11 +249,14 @@ export async function createOnce(
     return { status: "succeeded", details: { taskId: prior.itemId, reused: true }, outputs: { taskId: prior.itemId } };
   }
 
-  // The same checks createTask makes: a member of the project, not a guest. A dry run makes them too
-  // (R16), so a refusal in the test is the refusal the run would give; only the write is left out.
+  // The same checks createTask makes: the owner can open the project, or the task above, and is no guest. A dry run
+  // makes them too (R16), so a refusal in the test is the refusal the run would give; only the write is left out.
   // (createTask itself is unchanged; this is its write-side core, run inside the step's transaction.)
-  const membership = await verifyProjectMembership(ctx.prisma, input.projectId, ctx.ownerId);
-  if (membership === null || membership.member.role === "GUEST") return failed(CANNOT_CREATE_HERE);
+  const access =
+    input.parentTaskId === undefined
+      ? await openProject(ctx.prisma, input.projectId, ctx.ownerId, "change")
+      : await openTask(ctx.prisma, input.parentTaskId, ctx.ownerId, "change");
+  if ("error" in access) return failed(CANNOT_CREATE_HERE);
   if (dry) return dryRunOutcome(details);
 
   const sortOrder = await appendSortOrder(ctx.prisma, {
@@ -263,7 +273,7 @@ export async function createOnce(
       tx,
       {
         projectId: input.projectId,
-        workspaceId: membership.project.workspaceId,
+        workspaceId: ctx.workspaceId,
         sectionId: input.sectionId ?? null,
         parentTaskId: input.parentTaskId ?? null,
         title: input.title,

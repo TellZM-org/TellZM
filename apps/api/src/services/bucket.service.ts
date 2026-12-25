@@ -13,9 +13,61 @@ import type {
   BucketGroupItem,
   BucketGroupedResponse,
 } from "@axon/shared-types";
-import { verifyTaskAccess } from "./task-access.js";
+import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "./project-access/index.js";
 
 const MAX_BUCKETS_PER_USER = 20;
+
+/** Buckets belong to a person and hold things of all their workspaces. */
+async function accessEverywhere(prisma: PrismaClient, userId: string): Promise<ProjectAccess[]> {
+  const memberships = await prisma.workspaceMember.findMany({
+    where: { userId, isActive: true, workspace: { deletedAt: null } },
+    select: { workspaceId: true },
+  });
+  return Promise.all(memberships.map(({ workspaceId }) => getProjectAccess(prisma, userId, workspaceId)));
+}
+
+/**
+ * The entries whose thing is open to the person (spec 086). A bucket keeps the ids of what was put in, also when it
+ * closed later. Closed, deleted and invented projects, sections and tasks are all left out; other kinds always stay.
+ */
+async function openEntries<T extends { entityType: string; entityId: string }>(
+  prisma: PrismaClient,
+  userId: string,
+  entries: readonly T[],
+  known?: ProjectAccess[],
+): Promise<T[]> {
+  const accesses = known ?? (await accessEverywhere(prisma, userId));
+  const named = (type: BucketEntityType) => ({ id: { in: entries.filter((e) => e.entityType === type).map((e) => e.entityId) }, deletedAt: null });
+  const [projects, sections, tasks] = await Promise.all([
+    prisma.project.findMany({ where: { AND: [named("PROJECT"), { OR: accesses.map((a) => projectWhere(a)) }] }, select: { id: true } }),
+    prisma.section.findMany({ where: { ...named("SECTION"), project: { OR: accesses.map((a) => projectWhere(a)) } }, select: { id: true } }),
+    prisma.task.findMany({ where: { AND: [named("TASK"), { OR: accesses.map((a) => taskWhere(a, { assigned: true })) }] }, select: { id: true } }),
+  ]);
+  const ids = (rows: { id: string }[]) => new Set(rows.map((row) => row.id));
+  const open: Record<string, Set<string>> = { PROJECT: ids(projects), SECTION: ids(sections), TASK: ids(tasks) };
+  return entries.filter((entry) => open[entry.entityType]?.has(entry.entityId) ?? true);
+}
+
+/**
+ * How many things of each bucket are open. For somebody who sees every project that is the number of entries, things
+ * that were deleted meanwhile included.
+ */
+async function countOpen(
+  prisma: PrismaClient,
+  userId: string,
+  buckets: readonly { id: string; _count: { assignments: number } }[],
+): Promise<Map<string, number>> {
+  const counts = new Map(buckets.map((bucket) => [bucket.id, bucket._count.assignments]));
+  const accesses = await accessEverywhere(prisma, userId);
+  if (accesses.every((access) => access.all)) return counts;
+  const entries = await prisma.bucketAssignment.findMany({
+    where: { userId, bucketId: { in: [...counts.keys()] } },
+    select: { bucketId: true, entityType: true, entityId: true },
+  });
+  const open = await openEntries(prisma, userId, entries, accesses);
+  for (const id of counts.keys()) counts.set(id, open.filter((entry) => entry.bucketId === id).length);
+  return counts;
+}
 
 // ─── Bucket CRUD ──────────────────────────────────────────────
 
@@ -28,6 +80,7 @@ export async function listBuckets(
     include: { _count: { select: { assignments: true } } },
     orderBy: { sortOrder: "asc" },
   });
+  const counts = await countOpen(prisma, userId, buckets);
 
   return {
     data: buckets.map((b) => ({
@@ -35,7 +88,7 @@ export async function listBuckets(
       name: b.name,
       color: b.color,
       sortOrder: b.sortOrder,
-      assignmentCount: b._count.assignments,
+      assignmentCount: counts.get(b.id) ?? 0,
     })),
   };
 }
@@ -121,7 +174,7 @@ export async function updateBucket(
       name: updated.name,
       color: updated.color,
       sortOrder: updated.sortOrder,
-      assignmentCount: updated._count.assignments,
+      assignmentCount: (await countOpen(prisma, userId, [updated])).get(bucketId) ?? 0,
     } satisfies BucketDTO,
   };
 }
@@ -171,6 +224,9 @@ export async function assignToBucket(
   const bucket = await prisma.bucket.findUnique({ where: { id: bucketId } });
   if (!bucket || bucket.userId !== userId) {
     return { error: "NOT_FOUND" as const, message: "Bucket not found" };
+  }
+  if ((await openEntries(prisma, userId, items)).length < items.length) {
+    return { error: "NOT_FOUND" as const, message: "Item not found" };
   }
 
   // Upsert each assignment (userId+entityType+entityId is unique)
@@ -240,7 +296,7 @@ export async function listAssignments(
   });
 
   return {
-    data: assignments.map((a) => ({
+    data: (await openEntries(prisma, userId, assignments)).map((a) => ({
       id: a.id,
       bucketId: a.bucketId,
       bucketName: a.bucket.name,
@@ -253,6 +309,19 @@ export async function listAssignments(
 }
 
 export async function getEffectiveBucket(
+  prisma: PrismaClient,
+  userId: string,
+  entityType: string,
+  entityId: string,
+): Promise<{ data: EffectiveBucketDTO }> {
+  const [open] = await openEntries(prisma, userId, [{ entityType, entityId }]);
+  return open === undefined ? { data: NO_BUCKET } : effectiveBucketOf(prisma, userId, entityType, entityId);
+}
+
+const NO_BUCKET: EffectiveBucketDTO = { bucketId: null, bucketName: null, bucketColor: null, source: "none" };
+
+/** The bucket of something that is open to the person: the caller has asked. */
+async function effectiveBucketOf(
   prisma: PrismaClient,
   userId: string,
   entityType: string,
@@ -320,20 +389,13 @@ export async function getEffectiveBucket(
     // Check TAG-based rules
     const tagRules = rules.filter((r) => r.conditionType === "TAG");
     if (tagRules.length > 0) {
-      // Determine which tags are on this entity. Reading a task's tags is a
-      // read of that task: unless the caller can access it (same active
-      // membership floor as everywhere else — spec 078 R5), the answer is
-      // exactly what a task with no tags would produce.
       let tagNames: string[] = [];
       if (entityType === "TASK") {
-        const canAccess = (await verifyTaskAccess(prisma, entityId, userId)) !== null;
-        if (canAccess) {
-          const taskTags = await prisma.taskTag.findMany({
-            where: { taskId: entityId },
-            include: { tag: { select: { name: true } } },
-          });
-          tagNames = taskTags.map((tt) => tt.tag.name);
-        }
+        const taskTags = await prisma.taskTag.findMany({
+          where: { taskId: entityId },
+          include: { tag: { select: { name: true } } },
+        });
+        tagNames = taskTags.map((tt) => tt.tag.name);
       }
 
       for (const rule of tagRules) {
@@ -352,14 +414,7 @@ export async function getEffectiveBucket(
   }
 
   // 4) None found
-  return {
-    data: {
-      bucketId: null,
-      bucketName: null,
-      bucketColor: null,
-      source: "none",
-    },
-  };
+  return { data: NO_BUCKET };
 }
 
 // ─── Grouped View ─────────────────────────────────────────────
@@ -392,17 +447,14 @@ export async function getGroupedView(
   }
 
   const items: BucketGroupItem[] = [];
+  const accesses = await Promise.all(workspaceIds.map((id) => getProjectAccess(prisma, userId, id)));
 
   const shouldInclude = (type: string) => !filters.entityType || filters.entityType === type;
 
   // Fetch tasks assigned to user
   if (shouldInclude("TASK")) {
     const tasks = await prisma.task.findMany({
-      where: {
-        assigneeId: userId,
-        project: { workspaceId: { in: workspaceIds } },
-        deletedAt: null,
-      },
+      where: { OR: accesses.map((access) => taskWhere(access, { assigned: true }, { assigneeId: userId, deletedAt: null })) },
       include: {
         project: { select: { workspaceId: true, slug: true } },
       },
@@ -411,6 +463,7 @@ export async function getGroupedView(
     for (const t of tasks) {
       const ws = workspaceMap.get(t.project.workspaceId);
       if (!ws) continue;
+      const open = accesses.some((a) => a.workspaceId === t.workspaceId && canOpen(a, { projectId: t.projectId }));
       items.push({
         entityType: "TASK",
         entityId: t.id,
@@ -421,7 +474,8 @@ export async function getGroupedView(
         status: t.status ?? undefined,
         priority: t.priority ?? undefined,
         dueDate: t.dueDate?.toISOString() ?? null,
-        slug: t.project.slug ?? undefined,
+        // The address of its project, unless that one is closed.
+        ...(open ? { slug: t.project.slug } : {}),
       });
     }
   }
@@ -431,7 +485,7 @@ export async function getGroupedView(
     const projectMembers = await prisma.projectMember.findMany({
       where: {
         userId,
-        project: { workspaceId: { in: workspaceIds }, deletedAt: null },
+        project: { OR: accesses.map((access) => projectWhere(access)) },
       },
       include: {
         project: {
@@ -529,7 +583,7 @@ export async function getGroupedView(
     orderBy: { sortOrder: "asc" },
   });
 
-  // Group items by bucket using getEffectiveBucket
+  // Group items by bucket: everything here is open to the person
   const groupMap = new Map<string | null, Array<BucketGroupItem & { source?: string }>>();
   for (const b of buckets) {
     groupMap.set(b.id, []);
@@ -537,7 +591,7 @@ export async function getGroupedView(
   groupMap.set(null, []);
 
   for (const item of items) {
-    const effective = await getEffectiveBucket(prisma, userId, item.entityType, item.entityId);
+    const effective = await effectiveBucketOf(prisma, userId, item.entityType, item.entityId);
     const groupId = effective.data.bucketId;
 
     if (!groupMap.has(groupId)) {

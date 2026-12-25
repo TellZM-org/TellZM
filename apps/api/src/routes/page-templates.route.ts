@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { CreatePageTemplateInput } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
+import { pageInUrlOpens } from "../services/page/page-permission.service.js";
 import { workspaceGuard, resolvePageTemplate, resolvePage } from "../lib/workspace-guard.js";
 import * as templateService from "../services/page/page-template.service.js";
 import * as versionService from "../services/page/page-template-version.service.js";
@@ -41,6 +42,7 @@ export default async function pageTemplatesRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { templateId: resolvePageTemplate, pageId: resolvePage },
+      opens: pageInUrlOpens(),
       rights: {
         "POST /workspaces/:workspaceId/page-templates": { minRole: "MEMBER" },
         "PATCH /page-templates/:templateId": { minRole: "MEMBER" },
@@ -118,7 +120,7 @@ export default async function pageTemplatesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as { blocks: unknown[]; variables: unknown[]; actions: unknown[]; conditions: unknown[]; changelog?: string };
-      const result = await versionService.publishVersion(fastify.prisma, request.params.templateId, body);
+      const result = await versionService.publishVersion(fastify.prisma, request.params.templateId, request.user.id, body);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(201).send(success(result.data));
     },

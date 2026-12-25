@@ -1,27 +1,9 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { CreateTimeEntryInput, TaskTimeTrackingDTO, TimeEntryDTO } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
+import { asMissing, getProjectAccess, openTask, taskWhere } from "./project-access/index.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
-
-async function verifyTaskAccess(prisma: PrismaClient, taskId: string, userId: string) {
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!task) return null;
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: task.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return null;
-
-  return task;
-}
 
 function toEntryDTO(entry: {
   id: string;
@@ -54,8 +36,8 @@ export async function getTaskTimeEntries(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<TaskTimeTrackingDTO>> {
-  const task = await verifyTaskAccess(prisma, taskId, userId);
-  if (!task) return { error: "NOT_FOUND", message: "Task not found or access denied" };
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return access;
 
   const entries = await prisma.timeEntry.findMany({
     where: { taskId },
@@ -99,8 +81,8 @@ export async function createTimeEntry(
   userId: string,
   data: CreateTimeEntryInput,
 ): Promise<ServiceResult<TimeEntryDTO>> {
-  const task = await verifyTaskAccess(prisma, taskId, userId);
-  if (!task) return { error: "NOT_FOUND", message: "Task not found or access denied" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const entry = await prisma.timeEntry.create({
     data: {
@@ -128,6 +110,8 @@ export async function deleteTimeEntry(
     where: { id: entryId },
   });
   if (!entry) return { error: "NOT_FOUND", message: "Time entry not found" };
+  const access = await openTask(prisma, entry.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Time entry not found");
 
   if (entry.userId !== userId) {
     return { error: "FORBIDDEN", message: "Only the entry owner can delete this time entry" };
@@ -148,14 +132,9 @@ export async function getUserTimeEntries(
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
 
-  const where: {
-    userId: string;
-    task: { workspaceId: string };
-    createdAt?: { gte: Date; lte: Date };
-  } = {
-    userId,
-    task: { workspaceId },
-  };
+  // Work on a task that is closed by now is not in the list; it stays with the task.
+  const access = await getProjectAccess(prisma, userId, workspaceId);
+  const where: Prisma.TimeEntryWhereInput = { userId, task: taskWhere(access, { assigned: true }) };
 
   if (dateRange) {
     where.createdAt = {

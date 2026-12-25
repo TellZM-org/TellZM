@@ -7,7 +7,7 @@ import {
   Download, ChevronRight, Globe, Lock, Archive, Users, Shield, X, Settings,
 } from "lucide-react";
 import { useUpdatePage, useDeletePage, useDuplicatePage, useMovePage, usePages, usePagePermissions, useGrantPermission, useRevokePermission } from "../../hooks/usePages";
-import { useMe, useWorkspaceBySlug, useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { useIsGuest, useMe, useWorkspaceBySlug, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { EntitySettingsDialog } from "../ui/EntitySettingsDialog";
 import { AssignedToCard } from "../assignments/AssignedToCard";
 import { useDebounce } from "../../hooks/useDebounce";
@@ -69,6 +69,7 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
   const updatePage = useUpdatePage(page.id);
   const deletePage = useDeletePage(page.workspaceId);
   const duplicatePage = useDuplicatePage(page.id);
+  const isGuest = useIsGuest(page.workspaceId);
   const movePage = useMovePage(page.id);
   const openVersions = useVersionsStore((s) => s.open);
   const { data: permissions = [] } = usePagePermissions(showSharePanel ? page.id : undefined);
@@ -329,7 +330,9 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
             <button type="button" onClick={() => setShowMenu(!showMenu)} className="p-1.5 rounded hover:bg-surface-2 transition-colors"><MoreHorizontal size={15} /></button>
             {showMenu && (
               <div ref={menuRef} className="absolute right-0 mt-1 w-44 bg-surface border border-border rounded-lg shadow-lg z-50 py-1">
-                <button type="button" onClick={handleDuplicate} className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-text hover:bg-surface-2"><Copy size={14} />Duplicate</button>
+                {!isGuest && (
+                  <button type="button" onClick={handleDuplicate} className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-text hover:bg-surface-2"><Copy size={14} />Duplicate</button>
+                )}
                 <button type="button" className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-text hover:bg-surface-2" onClick={handleOpenMove}><FolderInput size={14} />Move to...</button>
                 {product.severalCompanies ? (
                   <button type="button" className="flex items-center gap-2 w-full px-3 py-1.5 text-sm text-text hover:bg-surface-2" onClick={() => { setShowMenu(false); setShowSettings(true); }}><Settings size={14} />Settings…</button>

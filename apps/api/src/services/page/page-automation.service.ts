@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { CreatePageAutomationInput, UpdatePageAutomationInput } from "@axon/shared-types";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
@@ -6,6 +6,9 @@ import { assertCapability } from "../../edition/entitlements.js";
 import { checkCapabilityRunPause, notifyAutomationPausedOnce } from "../../edition/entitlements.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
+import { checkPageAccess } from "./page-permission.service.js";
+import { actionProjectRefusal, openPlace } from "./page-place.js";
+import { createNotification } from "../notification.service.js";
 
 export async function createAutomation(
   prisma: PrismaClient,
@@ -21,6 +24,9 @@ export async function createAutomation(
     actorUserId: userId,
   });
   if (!capGate.ok) return capGate.error;
+
+  const closed = await actionProjectRefusal(prisma, { workspaceId: page.workspaceId, userId }, input.actions);
+  if (closed) return closed;
 
   const automation = await prisma.pageAutomation.create({
     data: {
@@ -50,10 +56,16 @@ export async function listAutomations(
 export async function updateAutomation(
   prisma: PrismaClient,
   automationId: string,
+  userId: string,
   input: UpdatePageAutomationInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  const automation = await prisma.pageAutomation.findUnique({ where: { id: automationId } });
+  const automation = await prisma.pageAutomation.findUnique({
+    where: { id: automationId },
+    select: { actions: true, page: { select: { workspaceId: true } } },
+  });
   if (!automation) return { error: "NOT_FOUND", message: "Automation not found" };
+  const closed = await actionProjectRefusal(prisma, { workspaceId: automation.page.workspaceId, userId }, input.actions, automation.actions);
+  if (closed) return closed;
 
   await prisma.pageAutomation.update({
     where: { id: automationId },
@@ -140,7 +152,7 @@ export async function executePageAutomations(
 
     for (const action of actions.sort((a, b) => a.order - b.order)) {
       try {
-        results.push(await executeAutomationAction(prisma, action, triggerEvent, userId, page.workspaceId));
+        results.push(await executeAutomationAction(prisma, action, triggerEvent, userId, { id: pageId, workspaceId: page.workspaceId }));
       } catch (err) {
         results.push({ type: action.type, status: "error", error: (err as Error).message });
       }
@@ -166,22 +178,18 @@ async function executeAutomationAction(
   action: { type: string; config: Record<string, unknown> },
   context: Record<string, unknown>,
   userId: string,
-  workspaceId: string,
+  page: { id: string; workspaceId: string },
 ): Promise<{ type: string; status: string; output?: unknown; error?: string }> {
+  const { workspaceId } = page;
   const config = action.config;
 
   switch (action.type) {
     case "create_task": {
       // The task is created in the page's workspace whatever the config says,
-      // and its project must be one of that workspace's projects.
+      // and its project must be one of that workspace's projects in which the
+      // person may change something (spec 086).
       const projectId = config.projectId as string | undefined;
-      const project = projectId
-        ? await prisma.project.findFirst({
-            where: { id: projectId, workspaceId, deletedAt: null },
-            select: { id: true },
-          })
-        : null;
-      if (!project) {
+      if (!projectId || "error" in (await openPlace(prisma, { workspaceId, userId, projectId }))) {
         return { type: action.type, status: "error", error: "The project is not in this workspace" };
       }
       const change = await insertTaskRow(
@@ -189,7 +197,7 @@ async function executeAutomationAction(
         {
           title: resolveStr(config.title as string, context),
           description: config.description ? { text: resolveStr(config.description as string, context) } : undefined,
-          projectId: project.id,
+          projectId,
           workspaceId,
           status: (config.status as string) ?? "todo",
           priority: ((config.priority as string) ?? "NONE") as any,
@@ -201,33 +209,27 @@ async function executeAutomationAction(
       return { type: action.type, status: "success", output: { taskId: change.task.id } };
     }
     case "send_notification": {
-      // Only active members of the page's workspace are notified.
+      // Only people who can read the page are notified.
       const requested = Array.isArray(config.userIds)
         ? (config.userIds as unknown[]).filter((id): id is string => typeof id === "string")
         : [];
-      const userIds: string[] = [];
-      for (const uid of new Set(requested)) {
-        if (await isActiveWorkspaceMember(prisma, workspaceId, uid)) userIds.push(uid);
-      }
-      if (userIds.length > 0) {
-        await prisma.notification.createMany({
-          data: userIds.map(uid => ({
-            userId: uid,
-            type: "page_automation",
-            title: resolveStr((config.title as string) ?? "Automation triggered", context),
-            body: config.message ? resolveStr(config.message as string, context) : null,
-            data: context as object,
-          })),
-        });
-      }
-      return { type: action.type, status: "success", output: { notified: userIds.length } };
+      const told = await createNotification(prisma, {
+        userIds: requested,
+        type: "page_automation",
+        title: resolveStr((config.title as string) ?? "Automation triggered", context),
+        body: config.message ? resolveStr(config.message as string, context) : null,
+        data: context as Prisma.InputJsonObject,
+        about: { pageId: page.id },
+      });
+      return { type: action.type, status: "success", output: { notified: told.size } };
     }
     case "change_status": {
       if (context.pageId) {
-        await prisma.page.update({
-          where: { id: context.pageId as string },
-          data: { status: config.status as string },
-        });
+        const pageId = context.pageId as string;
+        if (!(await checkPageAccess(prisma, pageId, userId, "edit"))) {
+          return { type: action.type, status: "error", error: "No edit access" };
+        }
+        await prisma.page.update({ where: { id: pageId }, data: { status: config.status as string } });
       }
       return { type: action.type, status: "success" };
     }

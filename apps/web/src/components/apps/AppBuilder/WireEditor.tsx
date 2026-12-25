@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Plus, Pencil, Trash2, Power, PowerOff, Sparkles } from "lucide-react";
 import type { AppComponent, AppWire } from "@axon/shared-types";
 import { useDeleteWire, useUpdateWire } from "../../../hooks/useAppBuilder";
+import { componentText } from "../../../lib/closed-app-parts";
 import { WireDialog } from "./WireDialog";
 
 export function WireEditor({
@@ -23,8 +24,11 @@ export function WireEditor({
   const updateWire = useUpdateWire(appId);
   const deleteWire = useDeleteWire(appId);
 
-  const componentLabel = (id: string | null) =>
-    id ? (components.find((c) => c.id === id)?.label ?? "(unknown)") : "(any)";
+  const componentLabel = (id: string | null) => {
+    if (id === null) return "(any)";
+    const component = components.find((c) => c.id === id);
+    return component ? componentText(component) : "(unknown)";
+  };
 
   const hasPrimaryAlready = wires.some((w) => w.isPrimaryActionWire);
 
@@ -94,26 +98,35 @@ export function WireEditor({
                   Writes resulting id → instance.{w.instancePointerField}
                 </div>
               )}
+              {w.closed && (
+                <div className="text-[11px] text-text-muted mt-0.5">
+                  It uses a project or page you cannot open, so you cannot change it.
+                </div>
+              )}
             </div>
 
             {canEdit && (
               <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
-                <button
-                  type="button"
-                  onClick={() => updateWire.mutate({ id: w.id, input: { enabled: !w.enabled } })}
-                  className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
-                  title={w.enabled ? "Disable" : "Enable"}
-                >
-                  {w.enabled ? <Power size={11} /> : <PowerOff size={11} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEdit(w)}
-                  className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
-                  title="Edit"
-                >
-                  <Pencil size={11} />
-                </button>
+                {!w.closed && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => updateWire.mutate({ id: w.id, input: { enabled: !w.enabled } })}
+                      className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
+                      title={w.enabled ? "Disable" : "Enable"}
+                    >
+                      {w.enabled ? <Power size={11} /> : <PowerOff size={11} />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(w)}
+                      className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
+                      title="Edit"
+                    >
+                      <Pencil size={11} />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={() => {

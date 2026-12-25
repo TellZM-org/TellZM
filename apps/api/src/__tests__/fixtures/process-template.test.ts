@@ -51,7 +51,7 @@ describe("sample template fixture integrity", () => {
       nodes: tpl.nodes as never,
       edges: tpl.edges as never,
       nameTemplate: tpl.nameTemplate ?? undefined,
-    } as never);
+    } as never, null);
     const hardErrors = errors.filter((e: { severity: string }) => e.severity === "error");
     expect(hardErrors).toEqual([]);
   });

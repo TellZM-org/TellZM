@@ -6,6 +6,7 @@ import { useSpaceMutation } from "./useSpaces";
 
 type Project = {
   id: string;
+  workspaceId: string;
   slug: string;
   name: string;
   description: string | null;
@@ -15,6 +16,8 @@ type Project = {
   defaultView: string;
   sortOrder: number;
   _count: { sections: number; tasks: number };
+  /** In the list of a workspace: may the person change who is in this project? */
+  canManageMembers?: boolean;
 };
 
 type Section = {

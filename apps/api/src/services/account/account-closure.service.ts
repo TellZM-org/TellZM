@@ -43,6 +43,7 @@ import { isPendingInvite } from "../invite.service.js";
 import { dispatchNotification } from "../notification-dispatcher.service.js";
 import { endUserAccess, endWorkspaces } from "../access-cutoff.service.js";
 import { handleOwnerLeft, notifyOwnerLeft } from "../workflow/owner-left.service.js";
+import { projectAccessChanged } from "../project-access/index.js";
 import { deleteIdentity } from "../../edition/auth.js";
 import { getPort } from "../../edition/registry.js";
 import { purgeLocalAuthData } from "../auth/local-auth-cleanup.service.js";
@@ -321,6 +322,7 @@ async function notifyPlatformAdminsOfPromotions(
         typeKey: "system.sole_owner_promoted",
         userId: admin.id,
         workspaceId: null,
+        about: null,
         title: "Ownership transferred after account deletion",
         body: `A deleted account was the sole owner of: ${summary}. The longest-standing admin was promoted to OWNER.`,
         data: { closedUserId, promotions },
@@ -363,7 +365,7 @@ async function applyAccountClosure(
   // this same transaction so the handover commits atomically with the
   // membership deactivations.
   const now = new Date();
-  const { promotions, ownerLeft } = await prisma.$transaction(async (tx) => {
+  const { promotions, ownerLeft, workspaceIds } = await prisma.$transaction(async (tx) => {
     // Resolve the sole-ownership handovers FIRST — the deactivations below
     // flip the closing user's own rows, and the promotion queries match them
     // by isActive.
@@ -372,6 +374,7 @@ async function applyAccountClosure(
       where: { userId, isActive: true },
       data: { isActive: false },
     });
+    const memberships = await tx.workspaceMember.findMany({ where: { userId, isActive: true }, select: { workspaceId: true } });
     await tx.workspaceMember.updateMany({
       where: { userId, isActive: true },
       data: { isActive: false },
@@ -401,10 +404,12 @@ async function applyAccountClosure(
         deletedAt: now,
       },
     });
-    return { promotions: handovers, ownerLeft: notices };
+    return { promotions: handovers, ownerLeft: notices, workspaceIds: memberships.map((row) => row.workspaceId) };
   });
 
   await endUserAccess({ prisma, redis: opts.redis }, userId);
+  // Teammates saw projects through this person, and a promoted owner sees all of them now (spec 086).
+  for (const workspaceId of workspaceIds) await projectAccessChanged({ workspaceId });
   await notifyOwnerLeft(prisma, ownerLeft);
 
   await queuePersonalDataForPurge(prisma, userId);

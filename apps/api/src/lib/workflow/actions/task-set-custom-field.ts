@@ -3,7 +3,7 @@ import { setValue } from "../../../services/custom-field.service.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { parseDueDate } from "./task-set-due-date.js";
-import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure } from "./task-common.js";
+import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, ownerSeesProject, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.set_custom_field (catalogue "Task actions"): edit_tasks covering the task; runs through customFieldService.setValue
@@ -115,11 +115,8 @@ async function authorityFor(owner: OwnerContext, config: unknown): Promise<Autho
   if (!held.allowed) return held;
   const target = readConfig(Config, config);
   if (target === null) return { allowed: false, reason: SETTINGS_INVALID, requirement: "edit_tasks", kind: "boundary" };
-  const field = await owner.prisma.customField.findUnique({
-    where: { id: target.fieldId },
-    select: { project: { select: { workspaceId: true } } },
-  });
-  if (field === null || field.project.workspaceId !== owner.workspaceId) {
+  const field = await owner.prisma.customField.findUnique({ where: { id: target.fieldId }, select: { projectId: true } });
+  if (field === null || !(await ownerSeesProject(owner, field.projectId))) {
     return { allowed: false, reason: FIELD_ELSEWHERE, requirement: "edit_tasks", kind: "boundary" };
   }
   return { allowed: true };

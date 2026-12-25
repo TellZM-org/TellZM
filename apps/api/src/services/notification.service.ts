@@ -1,4 +1,5 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { asSeenBy, storedAbout, whoMayBeTold, type NotificationAbout } from "./notification-about.js";
 
 export async function getNotifications(
   prisma: PrismaClient,
@@ -25,7 +26,7 @@ export async function getNotifications(
     where: { userId, isRead: false },
   });
 
-  return { data: items, meta: { nextCursor, unreadCount } };
+  return { data: await asSeenBy(prisma, userId, items), meta: { nextCursor, unreadCount } };
 }
 
 export async function markRead(
@@ -43,7 +44,8 @@ export async function markRead(
     data: { isRead: true, readAt: new Date() },
   });
 
-  return { data: updated };
+  const [seen] = await asSeenBy(prisma, userId, [updated]);
+  return { data: seen ?? updated };
 }
 
 export async function markAllRead(
@@ -58,25 +60,22 @@ export async function markAllRead(
   return { data: { count: result.count } };
 }
 
+/** An entry in the list of each person who can open what it is about. Answers who got one. */
 export async function createNotification(
   prisma: PrismaClient,
-  data: {
-    userId: string;
+  input: {
+    userIds: readonly string[];
     type: string;
     title: string;
-    body?: string;
-    data?: Prisma.InputJsonValue;
+    body?: string | null;
+    data?: Prisma.InputJsonObject;
+    about: NotificationAbout;
   },
-) {
-  const notification = await prisma.notification.create({
-    data: {
-      userId: data.userId,
-      type: data.type,
-      title: data.title,
-      body: data.body,
-      data: data.data,
-    },
-  });
-
-  return { data: notification };
+): Promise<Set<string>> {
+  const told = await whoMayBeTold(prisma, [...new Set(input.userIds)], input.about);
+  if (told.size === 0) return told;
+  const { type, title, body = null } = input;
+  const stored = await storedAbout(prisma, input.about, input.data);
+  await prisma.notification.createMany({ data: [...told].map((userId) => ({ userId, type, title, body, ...stored })) });
+  return told;
 }

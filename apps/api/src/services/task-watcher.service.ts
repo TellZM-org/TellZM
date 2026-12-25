@@ -1,9 +1,10 @@
 import type { PrismaClient } from "@prisma/client";
-import { verifyTaskAccess } from "./task-access.js";
-import { checkPermission, getAccessibleProjectIds } from "./permission-check.js";
+import { CANNOT_SEE_TASK, taskPath } from "@axon/shared-types";
+import { checkPermission } from "./permission-check.js";
+import { openTask, whoCanOpen } from "./project-access/index.js";
 import { dispatchNotification } from "./notification-dispatcher.service.js";
 import type { TaskChange, TaskSnapshot } from "./task-events.js";
-import { getRealtimeSocketService } from "../lib/realtime-slot.js";
+import { emitAboutTask } from "./task-live.js";
 import { reportError } from "../lib/instrument.js";
 import { appUrl } from "../lib/public-urls.js";
 
@@ -12,17 +13,16 @@ import { appUrl } from "../lib/public-urls.js";
 // and its new comments (task.watched_update), except the person who made the change.
 //
 // Access (contracts/api.md "Task watchers"):
-//   - list, and watch for yourself: you must see the task. An active member sees every project but
-//     a GUEST, who sees only the projects it is granted.
+//   - list, and watch for yourself: you must see the task, through its project or an assignment (spec 086).
 //   - watch someone else, or unwatch someone else: the task must be visible to you and you need
 //     edit access to it (not a GUEST, and the project's EDIT level).
-//   - the person added must be an active member who can see the task; otherwise the answer is INVALID_WATCHER.
+//   - the person added must be an active member who can see the task; otherwise the answer is CANNOT_SEE_TASK.
 // A task that is in the trash, or one the caller cannot see, answers NOT_FOUND, the same as a missing task.
 
 export type TaskWatcherDTO = { userId: string; name: string | null; createdAt: Date };
 
 export type WatcherFailure = {
-  error: "NOT_FOUND" | "FORBIDDEN" | "INVALID_WATCHER";
+  error: "NOT_FOUND" | "FORBIDDEN" | typeof CANNOT_SEE_TASK;
   message: string;
 };
 
@@ -50,22 +50,6 @@ function toWatcher(row: { userId: string; createdAt: Date; user: { name: string 
   return { userId: row.userId, name: row.user.name, createdAt: row.createdAt };
 }
 
-/** Whether the person may see the task's project: an active member, and for a GUEST a granted project. */
-async function canSee(prisma: PrismaClient, task: TaskRef, userId: string): Promise<boolean> {
-  const visible = await getAccessibleProjectIds(prisma, userId, task.workspaceId);
-  return visible.includes(task.projectId);
-}
-
-/** The task, when the person may see it and it is not in the trash. */
-async function viewableTask(prisma: PrismaClient, taskId: string, userId: string): Promise<Access | null> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return null;
-  const live = await prisma.task.findFirst({ where: { id: taskId, deletedAt: null }, select: { id: true } });
-  if (!live) return null;
-  if (!(await canSee(prisma, access.task, userId))) return null;
-  return access;
-}
-
 /** Edit access, as the task writes check it: not a GUEST, and the project's EDIT level. */
 async function canEdit(prisma: PrismaClient, access: Access, userId: string): Promise<boolean> {
   if (access.member.role === "GUEST") return false;
@@ -74,17 +58,13 @@ async function canEdit(prisma: PrismaClient, access: Access, userId: string): Pr
 
 /**
  * The socket event for a watcher change. It goes out as `task:updated` carrying the full list of
- * watcher ids, so the open task panels in the workspace can refresh. Never throws.
+ * watcher ids, so the open task panels can refresh. Never throws.
  */
 async function publishWatchers(prisma: PrismaClient, task: TaskRef, opts: WatcherOptions): Promise<void> {
   try {
     const rows = await prisma.taskWatcher.findMany({ where: { taskId: task.id }, select: { userId: true } });
-    getRealtimeSocketService()?.emitToWorkspace(
-      task.workspaceId,
-      "task:updated",
-      { taskId: task.id, changes: { watcherIds: rows.map((row) => row.userId) } },
-      opts.senderSocketId,
-    );
+    const payload = { taskId: task.id, changes: { watcherIds: rows.map((row) => row.userId) } };
+    await emitAboutTask(prisma, task.id, "task:updated", payload, opts.senderSocketId);
   } catch (err) {
     reportError(err, { tags: { area: "task-watchers", sink: "socket", taskId: task.id } });
   }
@@ -96,8 +76,8 @@ export async function listWatchers(
   taskId: string,
   userId: string,
 ): Promise<{ data: TaskWatcherDTO[] } | WatcherFailure> {
-  const access = await viewableTask(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND", message: "Task not found" };
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return access;
   const rows = await prisma.taskWatcher.findMany({
     where: { taskId },
     orderBy: { createdAt: "asc" },
@@ -117,13 +97,13 @@ export async function watchTask(
   userId: string = actorId,
   opts: WatcherOptions = {},
 ): Promise<{ data: TaskWatcherDTO } | WatcherFailure> {
-  const access = await viewableTask(prisma, taskId, actorId);
-  if (!access) return { error: "NOT_FOUND", message: "Task not found" };
+  const access = await openTask(prisma, taskId, actorId, "read");
+  if ("error" in access) return access;
 
   if (userId !== actorId) {
     if (!(await canEdit(prisma, access, actorId))) return { error: "FORBIDDEN", message: "Insufficient permissions" };
-    if (!(await canSee(prisma, access.task, userId))) {
-      return { error: "INVALID_WATCHER", message: "That person cannot see this task" };
+    if (!(await whoCanOpen(prisma, access.task.workspaceId, [userId], { taskId })).has(userId)) {
+      return { error: CANNOT_SEE_TASK, message: "That person cannot see this task" };
     }
   }
 
@@ -138,8 +118,7 @@ export async function watchTask(
 }
 
 /**
- * Removes a watcher. Yourself: any active member of the task's workspace may. Someone else: the
- * task must be visible to you and you need edit access. Removing a watch that is not there is not an error.
+ * Removes a watcher. The task must be visible to you; for someone else you also need edit access. Removing a watch that is not there is not an error.
  */
 export async function unwatchTask(
   prisma: PrismaClient,
@@ -148,10 +127,9 @@ export async function unwatchTask(
   userId: string,
   opts: WatcherOptions = {},
 ): Promise<{ data: { deleted: true } } | WatcherFailure> {
-  const access = userId === actorId
-    ? await verifyTaskAccess(prisma, taskId, actorId)
-    : await viewableTask(prisma, taskId, actorId);
-  if (!access) return { error: "NOT_FOUND", message: "Task not found" };
+  // Your own watch can also be taken off a task in the trash.
+  const access = await openTask(prisma, taskId, actorId, "read", userId === actorId ? { withDeleted: true } : {});
+  if ("error" in access) return access;
   if (userId !== actorId && !(await canEdit(prisma, access, actorId))) {
     return { error: "FORBIDDEN", message: "Insufficient permissions" };
   }
@@ -173,12 +151,9 @@ export function watchedChangesOf(change: TaskChange<TaskSnapshot>): WatchedChang
   return changes;
 }
 
-/**
- * The absolute link to a task: the project's board with the task panel open. The web reads the panel's
- * task from the `taskId` query parameter (useTaskPanel), the same as the space notices build theirs from APP_URL.
- */
-export function taskUrl(workspaceSlug: string, projectId: string, taskId: string): string {
-  return `${appUrl()}/${workspaceSlug}/projects/${projectId}/board?taskId=${taskId}`;
+/** The absolute link to a task, for everybody who can open it (`taskPath`). */
+export function taskUrl(workspaceSlug: string, taskId: string): string {
+  return `${appUrl()}${taskPath(workspaceSlug, taskId)}`;
 }
 
 /** The plain sentences a watcher reads for a set of changes. */
@@ -220,27 +195,28 @@ export async function notifyTaskWatchers(
       where: { taskId: task.id, userId: { notIn: [...(args.actorId === null ? [] : [args.actorId]), ...(args.except ?? [])] } },
       select: { userId: true },
     });
-    if (watchers.length === 0) return;
+    const seeing = await whoCanOpen(prisma, task.workspaceId, watchers.map((watcher) => watcher.userId), { taskId: task.id });
+    if (seeing.size === 0) return;
 
     const sentences = await sentencesFor(prisma, args.changes);
     const workspace = await prisma.workspace.findUnique({ where: { id: task.workspaceId }, select: { slug: true } });
     if (!workspace) return;
-    const url = taskUrl(workspace.slug, task.projectId, task.id);
-    for (const watcher of watchers) {
+    const url = taskUrl(workspace.slug, task.id);
+    for (const watcherId of seeing) {
       try {
-        if (!(await canSee(prisma, task, watcher.userId))) continue;
         let sentenceIdx = 0;
         const watcherSentences: string[] = [];
         for (const change of args.changes) {
           const sentence = sentences[sentenceIdx++] ?? "";
-          if (change.kind === "assignee" && change.toUserId === watcher.userId) continue;
+          if (change.kind === "assignee" && change.toUserId === watcherId) continue;
           if (sentence) watcherSentences.push(sentence);
         }
         if (watcherSentences.length === 0) continue;
         await dispatchNotification(prisma, {
           typeKey: "task.watched_update",
-          userId: watcher.userId,
+          userId: watcherId,
           workspaceId: task.workspaceId,
+          about: { workspaceId: task.workspaceId, projectId: task.projectId, taskId: task.id },
           title: `Update on a task you follow: ${task.title}`,
           body: watcherSentences.join(". "),
           data: {
@@ -295,12 +271,13 @@ export async function notifyTaskAssigned(
       actorId === null
         ? null
         : await prisma.user.findUnique({ where: { id: actorId }, select: { name: true } });
-    const url = taskUrl(workspace.slug, task.projectId, task.id);
+    const url = taskUrl(workspace.slug, task.id);
 
     await dispatchNotification(prisma, {
       typeKey: "task_assigned",
       userId: assigneeId,
       workspaceId: task.workspaceId,
+      about: { workspaceId: task.workspaceId, projectId: task.projectId, taskId: task.id },
       title: `Assigned: ${task.title}`,
       body: `${actor?.name?.trim() || "Someone"} assigned you “${task.title}” in ${project?.name ?? "a project"}.`,
       data: { taskId: task.id, projectId: task.projectId, url },

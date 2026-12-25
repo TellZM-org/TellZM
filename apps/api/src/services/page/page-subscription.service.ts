@@ -1,4 +1,4 @@
-import type { PrismaClient, Prisma } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 
 // ─── Toggle Subscription ───────────────────────────────────────
@@ -35,32 +35,4 @@ export async function isSubscribed(
     where: { pageId_userId: { pageId, userId } },
   });
   return { data: { subscribed: !!sub } };
-}
-
-// ─── Notify Subscribers ────────────────────────────────────────
-
-export async function notifySubscribers(
-  prisma: PrismaClient,
-  pageId: string,
-  excludeUserId: string,
-  event: { type: string; title: string; body?: string; data?: Record<string, unknown> },
-): Promise<{ notified: number }> {
-  const subs = await prisma.pageSubscription.findMany({
-    where: { pageId, userId: { not: excludeUserId } },
-    select: { userId: true },
-  });
-
-  if (subs.length === 0) return { notified: 0 };
-
-  await prisma.notification.createMany({
-    data: subs.map(s => ({
-      userId: s.userId,
-      type: event.type,
-      title: event.title,
-      body: event.body ?? null,
-      data: (event.data ?? { pageId }) as Prisma.InputJsonValue,
-    })),
-  });
-
-  return { notified: subs.length };
 }

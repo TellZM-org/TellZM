@@ -31,3 +31,5 @@ import "./data-export.worker.js";
 import "./invite-expiry.worker.js";
 // Built-in sign-in retention (spec 081).
 import "./auth-cleanup.worker.js";
+// Saved figures of reports (spec 084).
+import "./report-snapshots.worker.js";

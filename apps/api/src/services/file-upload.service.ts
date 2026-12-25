@@ -18,7 +18,7 @@ import type { PrismaClient } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { extname } from "node:path";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
-import { verifyTaskAccess } from "./task-access.js";
+import { asMissing, openTask } from "./project-access/index.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { safeFetchBytes, safeRequest } from "../lib/safe-fetch.js";
 import { checkStorageLimitBeforeUpload } from "./storage-usage.service.js";
@@ -207,22 +207,17 @@ async function resolveTargetWorkspace(
     return { workspaceId: target.workspaceId, taskId: null, commentId: null };
   }
   if (target.kind === "task") {
-    const access = await verifyTaskAccess(prisma, target.taskId, userId);
-    if (!access) return { error: "FORBIDDEN", message: "Task not accessible" };
-    const task = await prisma.task.findUnique({
-      where: { id: target.taskId },
-      select: { workspaceId: true },
-    });
-    if (!task) return { error: "NOT_FOUND", message: "Task not found" };
-    return { workspaceId: task.workspaceId, taskId: target.taskId, commentId: null };
+    const access = await openTask(prisma, target.taskId, userId, "change");
+    if ("error" in access) return access;
+    return { workspaceId: access.task.workspaceId, taskId: target.taskId, commentId: null };
   }
   const comment = await prisma.comment.findUnique({
     where: { id: target.commentId },
     include: { task: { select: { id: true, workspaceId: true } } },
   });
   if (!comment) return { error: "NOT_FOUND", message: "Comment not found" };
-  const access = await verifyTaskAccess(prisma, comment.taskId, userId);
-  if (!access) return { error: "FORBIDDEN", message: "Comment not accessible" };
+  const access = await openTask(prisma, comment.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Comment not found");
   return { workspaceId: comment.task.workspaceId, taskId: comment.task.id, commentId: comment.id };
 }
 
@@ -469,6 +464,11 @@ export async function deleteAttachment(
   const workspaceId =
     att.workspaceId ?? att.task?.workspaceId ?? att.comment?.task?.workspaceId ?? null;
   if (!workspaceId) return { error: "NOT_FOUND", message: "Workspace not resolved" };
+  const taskId = att.taskId ?? att.comment?.taskId ?? null;
+  if (taskId !== null) {
+    const access = await openTask(prisma, taskId, userId, "change");
+    if ("error" in access) return asMissing(access, "Attachment not found");
+  }
 
   // Author can always delete — but only as an ACTIVE member of the
   // attachment's LIVE workspace (spec 078 R5); a deactivated uploader is
@@ -600,8 +600,8 @@ export async function listAttachmentsForTask(
   userId: string,
   taskId: string,
 ): Promise<{ error: string; message: string } | { data: AttachmentDTO[] }> {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN", message: "Task not accessible" };
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return access;
   const rows = await prisma.attachment.findMany({
     where: { taskId, deletedAt: null },
     orderBy: { createdAt: "desc" },

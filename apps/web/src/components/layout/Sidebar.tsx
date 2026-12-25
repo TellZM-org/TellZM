@@ -6,113 +6,21 @@ import Link from "next/link";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useKeyboardShortcut } from "../../hooks/useKeyboardShortcut";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
-import { LayoutGrid, Zap, Plug, Settings, ChevronRight, ChevronDown, Folder, FolderTree, Shield, RefreshCw, Users, Database, Workflow, Layers, BarChart3, Briefcase, Tag, Radio, ListChecks, Plus, Boxes, FileText, LayoutTemplate, BookOpen, UserCircle, MoreHorizontal, Trash2, Copy, ClipboardList, Calendar, AppWindow, Pen, GitBranch, Inbox, PanelLeftClose, PanelLeftOpen, FlaskConical, HelpCircle, Mail } from "lucide-react";
+import { ChevronRight, ChevronDown, Compass, Plus, Boxes, FileText, LayoutTemplate, BookOpen, UserCircle, PanelLeftClose, PanelLeftOpen, HelpCircle, Mail } from "lucide-react";
 import { GtdQuickAdd } from "../gtd/GtdQuickAdd";
-import { api } from "../../lib/api-client";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
-import { useWorkspaces } from "../../hooks/useWorkspace";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { usePages } from "../../hooks/usePages";
+import { useSpaces } from "../../hooks/useSpaces";
+import { useIsGuest, useWorkspaces } from "../../hooks/useWorkspace";
 import { parseRoute } from "../../lib/route-segments";
 import { pickDefaultWorkspaceSlug } from "../../lib/last-workspace";
 import { useLayoutStore } from "../../stores/layout.store";
+import { useGuideStore } from "../../stores/guide.store";
 import { HELP_LINKS } from "../../lib/help-links";
+import { isShownTo, NAV_ITEMS } from "../../lib/nav-items";
 import { isFeatureHidden } from "../../lib/hidden-features";
 
-
-type NavItem = {
-  icon: typeof Database;
-  label: string;
-  href: string;
-  capability?: string;
-};
-
-const NAV_ITEMS: NavItem[] = [
-  // Your work (Radar | Items | Activities | All work) — single home for doers.
-  { icon: Inbox, label: "Your work", href: "work" },
-  { icon: ListChecks, label: "Get Things Done", href: "gtd" },
-  { icon: Folder, label: "Projects", href: "projects", capability: "view_projects" },
-  { icon: RefreshCw, label: "Routines", href: "routines", capability: "view_routines" },
-  { icon: Calendar, label: "Calendar", href: "calendar" },
-  { icon: AppWindow, label: "Apps", href: "apps" },
-  { icon: ClipboardList, label: "Forms", href: "forms", capability: "view_forms" },
-  { icon: Pen, label: "Whiteboards", href: "whiteboards" },
-  { icon: GitBranch, label: "Diagrams", href: "diagrams" },
-  { icon: Database, label: "Data", href: "data" },
-  { icon: FlaskConical, label: "Formulas", href: "formulas", capability: "view_formulas" },
-  { icon: BarChart3, label: "Reports", href: "reports", capability: "view_reports" },
-  // The library: authors manage processes there, everybody else finds the ones to start.
-  { icon: Workflow, label: "Processes", href: "processes/library", capability: "view_processes" },
-  { icon: Zap, label: "Workflows", href: "workflows", capability: "manage_workflows" },
-];
-
-type SidebarTeam = {
-  id: string;
-  name: string;
-  color: string | null;
-};
-
-type ChildLink = {
-  id: string;
-  componentKey: string | null;
-  childProject: { id: string; name: string; color: string | null };
-};
-
-type ProjectWithLinks = {
-  id: string;
-  slug?: string;
-  name: string;
-  color: string | null;
-  childLinks?: ChildLink[];
-};
-
-function ProjectItem({ project, isCollapsed, workspaceSlug }: { project: ProjectWithLinks; isCollapsed: boolean; workspaceSlug: string }) {
-  const companySlug = useCompanySlug();
-  const [isExpanded, setIsExpanded] = useState(false);
-  const hasChildren = (project.childLinks?.length ?? 0) > 0;
-
-  return (
-    <div>
-      <Link
-        href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${project.slug ?? project.id}`}
-        className="flex items-center gap-1 px-2 py-1.5 rounded-md text-sm text-text hover:bg-surface-2 transition-colors cursor-pointer no-underline"
-      >
-        {hasChildren && !isCollapsed && (
-          <button
-            type="button"
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setIsExpanded(!isExpanded); }}
-            className="p-0.5 text-text-muted hover:text-text"
-          >
-            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
-        )}
-        {!hasChildren && !isCollapsed && <span className="w-5" />}
-        <div
-          className="w-2 h-2 rounded-sm flex-shrink-0"
-          style={{ backgroundColor: project.color ?? "var(--color-accent)" }}
-        />
-        {!isCollapsed && <span className="truncate">{project.name}</span>}
-      </Link>
-
-      {isExpanded && !isCollapsed && project.childLinks && (
-        <div className="ml-6 space-y-0.5">
-          {project.childLinks.map((link) => (
-            <div
-              key={link.id}
-              className="flex items-center gap-2 px-2 py-1 rounded-md text-xs text-text-muted hover:text-text hover:bg-surface-2 transition-colors cursor-pointer"
-            >
-              <FolderTree size={12} />
-              <span className="truncate">{link.childProject.name}</span>
-              {link.componentKey && (
-                <span className="ml-auto text-[10px] bg-surface-2 px-1.5 py-0.5 rounded text-text-muted flex-shrink-0">
-                  {link.componentKey.split(".").pop()}
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
 type SidebarPage = { id: string; title: string; icon: string | null; status: string; childPages?: SidebarPage[] };
 
@@ -178,21 +86,17 @@ export function Sidebar() {
   const [userToggled, setUserToggled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  const [projects, setProjects] = useState<ProjectWithLinks[]>([]);
-  const [teams, setTeams] = useState<SidebarTeam[]>([]);
-  const [teamsExpanded, setTeamsExpanded] = useState(true);
   const [workspaceSlug, setWorkspaceSlug] = useState("");
   const { data: myWorkspaces } = useWorkspaces();
-  const [isSystemAdmin, setIsSystemAdmin] = useState(false);
-  const [capabilities, setCapabilities] = useState<Record<string, unknown>>({});
-  const [isPersonalWs, setIsPersonalWs] = useState(false);
-  const [spaces, setSpaces] = useState<Array<{ id: string; name: string; slug: string; color: string | null; icon: string | null }>>([]);
+  const workspaceId = myWorkspaces?.find((workspace) => workspace.slug === workspaceSlug)?.id;
+  const { capabilities } = useMyCapabilities(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
+  const spaces = (useSpaces(workspaceId).data ?? []).slice(0, 10);
+  const pages = (usePages(workspaceId, { parentPageId: null, includeChildren: true }).data ?? []).slice(0, 20);
   const [spacesExpanded, setSpacesExpanded] = useState(true);
-  const [pages, setPages] = useState<Array<{ id: string; title: string; icon: string | null; status: string; childPages?: Array<{ id: string; title: string; icon: string | null; status: string; childPages?: unknown[] }> }>>([]);
   const [pagesExpanded, setPagesExpanded] = useState(true);
-  const [workspaceId, setWorkspaceId] = useState("");
   const pathname = usePathname();
-
+  const openGuide = useGuideStore((state) => state.openList);
 
   const toggle = useCallback(() => {
     // User explicitly chose a state — pin their preference so route changes
@@ -278,85 +182,6 @@ export function Sidebar() {
     else setWorkspaceSlug((current) => current || (pickDefaultWorkspaceSlug(myWorkspaces) ?? ""));
   }, [pathname, myWorkspaces]);
 
-  // Check if the current user is a system admin
-  useEffect(() => {
-    void (async () => {
-      try {
-        const me = await api.get<{ isSystemAdmin?: boolean }>("/users/me");
-        setIsSystemAdmin(Boolean(me.isSystemAdmin));
-      } catch {
-        setIsSystemAdmin(false);
-      }
-    })();
-  }, []);
-
-  // Fetch projects for the workspace
-  useEffect(() => {
-    if (!workspaceSlug) return;
-    // The lists below belong to ONE workspace. Empty them the moment the
-    // workspace changes, and let only the newest load write: otherwise the
-    // previous workspace's projects, spaces and pages stay on screen next to
-    // the new workspace's content (for good, when the new one fails to load),
-    // and a slow answer for the old workspace can land on top of the new one.
-    let stale = false;
-    setProjects([]);
-    setTeams([]);
-    setSpaces([]);
-    setPages([]);
-    setWorkspaceId("");
-    setCapabilities({});
-    setIsPersonalWs(false);
-    void (async () => {
-      try {
-        // First get workspace ID from slug
-        const workspaces = await api.get<{ id: string; slug: string }[]>("/workspaces");
-        if (stale) return;
-        const workspace = workspaces.find((w: Record<string, unknown>) => w.slug === workspaceSlug) as { id: string; slug: string; isPersonal?: boolean } | undefined;
-        if (!workspace) return;
-        setIsPersonalWs(Boolean(workspace.isPersonal));
-
-        const projData = await api.get<ProjectWithLinks[]>(`/workspaces/${workspace.id}/projects`);
-        if (stale) return;
-        setProjects(projData);
-
-        // Fetch teams
-        const teamsData = await api.get<SidebarTeam[]>(`/workspaces/${workspace.id}/teams`);
-        if (stale) return;
-        setTeams(teamsData.slice(0, 5));
-
-        setWorkspaceId(workspace.id);
-
-        // Fetch spaces
-        try {
-          const spacesData = await api.get<Array<{ id: string; name: string; slug: string; color: string | null; icon: string | null }>>(`/workspaces/${workspace.id}/spaces`);
-          if (stale) return;
-          setSpaces(spacesData.slice(0, 10));
-        } catch {}
-
-        // Fetch pages
-        try {
-          const pagesData = await api.get<{ items: Array<{ id: string; title: string; icon: string | null; status: string; childPages?: unknown[] }> }>(`/workspaces/${workspace.id}/pages?parentPageId=null&includeChildren=1`);
-          if (stale) return;
-          setPages((pagesData.items ?? []).slice(0, 20) as typeof pages);
-        } catch {}
-
-        // Fetch capabilities
-        try {
-          const capsData = await api.get<{ capabilities: Record<string, unknown> }>(`/workspaces/${workspace.id}/my-capabilities`);
-          if (stale) return;
-          setCapabilities(capsData.capabilities ?? {});
-        } catch {
-          // default to showing all items
-        }
-      } catch {
-        // ignore
-      }
-    })();
-    return () => {
-      stale = true;
-    };
-  }, [workspaceSlug]);
-
   // On mobile, hide sidebar unless mobileOpen
   if (isMobile && !mobileOpen) {
     return null;
@@ -380,7 +205,7 @@ export function Sidebar() {
       {/* Workspace header */}
       <div className="p-3 border-b border-border">
         <div className={`flex items-center ${isCollapsed ? "flex-col gap-2" : "gap-2"}`}>
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0" data-guide="workspace">
             <WorkspaceSwitcher isCollapsed={isCollapsed} />
           </div>
           <button
@@ -396,24 +221,19 @@ export function Sidebar() {
       </div>
 
       {/* Single unified navigation */}
-      <nav className="flex-1 overflow-y-auto p-2 space-y-0.5">
+      <nav className="flex-1 overflow-y-auto p-2 space-y-0.5" data-guide="menu">
         {/* GTD quick add */}
         {!isCollapsed && (
-          <div className="px-2 py-1">
+          <div className="px-2 py-1" data-guide="quick-gtd">
             <GtdQuickAdd variant="button" />
           </div>
         )}
 
         {/* Main nav items */}
-        {NAV_ITEMS.filter((item) => {
-          if (!item.capability) return true;
-          const val = capabilities[item.capability];
-          if (val === undefined) return true;
-          if (typeof val === "boolean") return val;
-          return val !== "none";
-        }).map((item) => (
+        {NAV_ITEMS.filter((item) => isShownTo(item, { capabilities, isGuest })).map((item) => (
           <Link
             key={item.label}
+            data-guide={`nav-${item.href}`}
             href={workspaceSlug ? `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/${item.href}` : "#"}
             className={`flex items-center gap-3 px-2 py-1.5 rounded-md text-sm transition-colors no-underline ${
               `${pathname ?? ""}/`.includes(`/${item.href}/`) ? "bg-accent/10 text-accent font-medium" : "text-text-muted hover:text-text hover:bg-surface-2"
@@ -426,7 +246,7 @@ export function Sidebar() {
 
         {/* Spaces section */}
         {spaces.length > 0 && !isCollapsed && (
-          <div className="mt-4 pt-3 border-t border-border">
+          <div className="mt-4 pt-3 border-t border-border" data-guide="nav-spaces">
             <div className="flex items-center justify-between px-2 mb-1">
               <button
                 type="button"
@@ -465,7 +285,7 @@ export function Sidebar() {
           </div>
         )}
         {spaces.length === 0 && !isCollapsed && (
-          <div className="mt-4 pt-3 border-t border-border">
+          <div className="mt-4 pt-3 border-t border-border" data-guide="nav-spaces">
             <Link
               href={workspaceSlug ? `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/spaces` : "#"}
               className={`flex items-center gap-3 px-2 py-1.5 rounded-md text-sm transition-colors no-underline ${
@@ -537,6 +357,7 @@ export function Sidebar() {
               type="button"
               aria-label="Help"
               title="Help"
+              data-guide="help"
               className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-md text-sm text-text-muted hover:text-text hover:bg-surface-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 isCollapsed ? "justify-center" : ""
               }`}
@@ -555,6 +376,17 @@ export function Sidebar() {
               <DropdownMenu.Label className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
                 Help
               </DropdownMenu.Label>
+              <DropdownMenu.Item
+                onSelect={() => {
+                  setMobileOpen(false);
+                  openGuide();
+                }}
+                className="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-text hover:bg-surface-2 focus:bg-surface-2 cursor-pointer outline-none"
+              >
+                <Compass size={14} className="text-accent shrink-0" aria-hidden />
+                <span className="truncate">Show me around</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator className="h-px bg-border my-1" />
               {HELP_LINKS.filter((item) => item.kind === "doc").map((item) => (
                 <DropdownMenu.Item key={item.id} asChild>
                   <Link

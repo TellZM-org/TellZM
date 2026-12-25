@@ -201,7 +201,7 @@ describe("search reads PageBlock.plainText, and today's expression where it is e
   it("advancedSearch finds the same words, and ranks and highlights from plain text", async () => {
     const s = await searchWorld();
     const find = async (text: string) => {
-      const r = await advancedSearch(prisma, s.ctx.workspaceId, { text });
+      const r = await advancedSearch(prisma, s.ctx.workspaceId, s.ctx.userId, { text });
       if ("error" in r) throw new Error(r.message);
       return r.data;
     };
@@ -211,7 +211,7 @@ describe("search reads PageBlock.plainText, and today's expression where it is e
     expect((await find("wombat")).map((p) => p.pageId)).toEqual([s.columnPage.id]);
     expect((await find("platypus")).map((p) => p.pageId)).toEqual([s.legacyPage.id]);
     expect((await find("paragraph")).map((p) => p.pageId)).toEqual([]);
-    const other = await advancedSearch(prisma, s.w.b.workspace.id, { text: "quokka" });
+    const other = await advancedSearch(prisma, s.w.b.workspace.id, s.w.b.owner.id, { text: "quokka" });
     expect("data" in other && other.data).toEqual([]);
   });
 });
@@ -241,7 +241,7 @@ describe("search text follows the page order (fix round 2, N4)", () => {
     const legacy = await searchPages(prisma, s.ctx.workspaceId, s.ctx.userId, { query: "kiwi kakapo" });
     expect("data" in legacy && legacy.data.map((p) => p.id)).toEqual([page.id]);
 
-    const advanced = await advancedSearch(prisma, s.ctx.workspaceId, { text: "echidna" });
+    const advanced = await advancedSearch(prisma, s.ctx.workspaceId, s.ctx.userId, { text: "echidna" });
     if ("error" in advanced) throw new Error(advanced.message);
     const excerpt = advanced.data.find((p) => p.pageId === page.id)!.excerpt;
     expect(excerpt.indexOf("echidna")).toBeGreaterThan(-1);
@@ -341,7 +341,7 @@ describe("recomputeBacklinks uses blockMentions", () => {
     });
     await prisma.page.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
 
-    const r = await listBacklinks(prisma, target.id);
+    const r = await listBacklinks(prisma, target.id, w.a.owner.id);
     expect("data" in r && r.data.map((x) => [x.sourcePageId, x.sourcePageTitle])).toEqual([[good.id, "Good source"]]);
     expect(JSON.stringify(r)).not.toContain("Foreign secret title");
     expect(await prisma.pageBacklink.count({ where: { targetPageId: target.id } })).toBe(3); // nothing deleted

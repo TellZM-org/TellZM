@@ -139,7 +139,7 @@ const WRITES: Write[] = [
   { what: "create an entry", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries`, payload: (s) => ({ values: { [s.nameFieldId]: "New" } }) },
   { what: "comment", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/comments`, payload: () => ({ content: "Hello" }) },
   { what: "tag an entry", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/tags/${s.tagId}` },
-  { what: "link an entry", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/links`, payload: () => ({ targetType: "task", targetId: "t2" }) },
+  { what: "link an entry", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/links`, payload: (s) => ({ targetType: "project", targetId: s.projectId }) },
   { what: "remove a link", needs: "contributor", method: "DELETE", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/links/${s.linkId}` },
   { what: "turn an entry into a task", needs: "contributor", method: "POST", url: (s) => `/spaces/${s.spaceId}/entries/${s.entryId}/convert-to-task`, payload: (s) => ({ projectId: s.projectId }) },
   { what: "create an entry as a record", needs: "contributor", method: "POST", url: (s) => `/base-tables/${s.tableId}/records`, payload: (s) => ({ values: { [s.nameFieldId]: "New" } }) },

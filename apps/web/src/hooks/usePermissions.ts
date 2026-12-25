@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { confirmAccessLoss, withConfirmation } from "../lib/access-loss";
 import { qk } from "../lib/queryKeys";
 
 type Permission = {
@@ -12,6 +13,8 @@ type Permission = {
   resourceType: string;
   resourceId: string | null;
   level: string;
+  /** About a project that is closed to the reader. */
+  closed?: true;
 };
 
 type EffectivePermission = {
@@ -55,7 +58,10 @@ export function useGrantPermission(workspaceId: string) {
       resourceType: string;
       resourceId?: string | null;
       level: string;
-    }) => api.post<Permission>(`/workspaces/${workspaceId}/permissions`, data),
+    }) =>
+      confirmAccessLoss((confirmation) =>
+        api.post<Permission>(`/workspaces/${workspaceId}/permissions`, { ...data, ...confirmation }),
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.permissions(workspaceId) });
       void qc.invalidateQueries({ queryKey: qk.permissionAudit(workspaceId) });
@@ -67,7 +73,9 @@ export function useRevokePermission(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (permissionId: string) =>
-      api.delete(`/workspaces/${workspaceId}/permissions/${permissionId}`),
+      confirmAccessLoss((confirmation) =>
+        api.delete(withConfirmation(`/workspaces/${workspaceId}/permissions/${permissionId}`, confirmation)),
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.permissions(workspaceId) });
       void qc.invalidateQueries({ queryKey: qk.permissionAudit(workspaceId) });

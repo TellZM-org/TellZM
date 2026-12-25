@@ -22,7 +22,7 @@ export default function ProjectCalendarRedirectPage(props: { params: Promise<{ w
     router.replace(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/calendar?projectId=${projectId}`);
   }, [companySlug, params.workspaceSlug, projectId, router]);
 
-  if (isError) return <p className="p-6 text-text-muted">This project was not found.</p>;
+  if (isError) return <p className="p-6 text-text-muted">The project could not be loaded. Try again in a moment.</p>;
   return (
     <div className="flex h-full items-center justify-center">
       <Loader2 className="animate-spin text-text-muted" size={24} />

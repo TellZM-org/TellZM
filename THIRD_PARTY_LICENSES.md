@@ -1,6 +1,6 @@
 # Third-party licences
 
-TellZM contains 1026 packages of other authors. Each is listed under its licence, with the text of its author. The fonts follow at the end.
+TellZM contains 1027 packages of other authors. Each is listed under its licence, with the text of its author. The fonts follow at the end.
 
 ## (MIT AND Zlib)
 
@@ -1268,6 +1268,7 @@ TellZM contains 1026 packages of other authors. Each is listed under its licence
 ## 0BSD
 
 - tslib 2.8.1
+- tslib 2.9.1
 
     Copyright (c) Microsoft Corporation.
 
@@ -2185,7 +2186,6 @@ TellZM contains 1026 packages of other authors. Each is listed under its licence
 - @img/sharp-linux-riscv64 0.35.6
 - @img/sharp-linux-s390x 0.35.6
 - @img/sharp-linuxmusl-arm64 0.35.6
-- @img/sharp-linuxmusl-x64 0.35.6
 - @img/sharp-webcontainers-wasm32 0.35.6
 
 The package ships no licence text of its own.
@@ -2790,6 +2790,7 @@ The package ships no licence text of its own.
 ## Apache-2.0
 
 - @img/sharp-linux-x64 0.35.6
+- @img/sharp-linuxmusl-x64 0.35.6
 - sharp 0.35.6
 
     Apache License
@@ -6969,7 +6970,7 @@ The package ships no licence text of its own.
 - @img/sharp-libvips-linux-s390x 1.3.5
 - @img/sharp-libvips-linux-x64 1.3.5 (Lovell Fuller <npm@lovell.info>)
 - @img/sharp-libvips-linuxmusl-arm64 1.3.5
-- @img/sharp-libvips-linuxmusl-x64 1.3.5
+- @img/sharp-libvips-linuxmusl-x64 1.3.5 (Lovell Fuller <npm@lovell.info>)
 
 The package ships no licence text of its own.
 
@@ -9578,7 +9579,7 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- bullmq 5.81.6
+- bullmq 6.7.14
 
     MIT License
 
@@ -10226,11 +10227,11 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- cron-parser 4.9.0
+- cron-parser 5.10.7
 
     The MIT License (MIT)
 
-    Copyright (c) 2014-2016 Harri Siirak
+    Copyright (c) 2014-2023 Harri Siirak
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -13642,7 +13643,7 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- msgpackr 2.0.5
+- msgpackr 2.1.4
 - msgpackr-extract 3.0.7
 
     MIT License

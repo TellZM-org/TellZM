@@ -20,11 +20,7 @@ async function moveProject(ctx: ActionRunContext, dry: boolean): Promise<StepOut
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
   return applyTaskMove(ctx, dry, async () => {
-    const project = await ctx.prisma.project.findFirst({
-      where: { id: config.projectId, workspaceId: ctx.workspaceId, deletedAt: null },
-      select: { id: true },
-    });
-    if (project === null) return { ok: false, outcome: failed("The target project no longer exists") };
+    if (!(await ownerSeesProject(ctx, config.projectId))) return { ok: false, outcome: failed(CANNOT_MOVE_TO_PROJECT) };
     if (config.sectionId !== undefined) {
       const section = await ctx.prisma.section.findFirst({
         where: { id: config.sectionId, projectId: config.projectId, deletedAt: null },

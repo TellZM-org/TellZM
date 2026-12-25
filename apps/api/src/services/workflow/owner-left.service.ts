@@ -73,7 +73,7 @@ async function activeMembers(
 }
 
 /** The person a workflow of this workspace is handed to: the workspace owner, else the oldest admin. Null when none. */
-async function successorOf(
+export async function successorOf(
   tx: Prisma.TransactionClient,
   workspaceId: string,
   leavingUserId: string,
@@ -187,6 +187,7 @@ export async function notifyOwnerLeft(prisma: PrismaClient, notices: readonly Ow
           typeKey: "workflow.owner_left",
           userId,
           workspaceId: notice.workspaceId,
+          about: { workspaceId: notice.workspaceId },
           title,
           body,
           data,

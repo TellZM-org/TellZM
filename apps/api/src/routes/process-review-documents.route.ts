@@ -98,7 +98,7 @@ export default async function processReviewDocumentsRoute(fastify: FastifyInstan
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
       }
 
-      const result = await svc.getReviewDocumentByInstance(fastify.prisma, instanceId);
+      const result = await svc.getReviewDocumentByInstance(fastify.prisma, instanceId, request.user.id);
       if (isServiceError(result)) {
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       }

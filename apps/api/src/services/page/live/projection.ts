@@ -216,7 +216,8 @@ export function prepareDocument(
 
 export type AfterProjectionDeps = {
   prisma: PrismaClient;
-  emitToWorkspace?: (workspaceId: string, event: string, payload: unknown) => void;
+  /** Tells the people who can open the page that it changed. */
+  pageUpdated?: (page: { pageId: string; workspaceId: string }) => Promise<void> | void;
   warn: (obj: Record<string, unknown>, msg: string) => void;
   /** The debounce of page.updated (spec 080, T116). Without it no page.updated is published. */
   redis?: Redis;
@@ -244,7 +245,7 @@ export async function afterProjection(
     deps.warn({ pageId: page.pageId, errorClass: errorClass(err) }, "after projection: snapshot failed");
   }
   try {
-    deps.emitToWorkspace?.(page.workspaceId, "page:updated", { pageId: page.pageId });
+    await deps.pageUpdated?.(page);
   } catch (err) {
     deps.warn({ pageId: page.pageId, errorClass: errorClass(err) }, "after projection: page:updated failed");
   }

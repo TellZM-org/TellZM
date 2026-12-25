@@ -234,6 +234,7 @@ describe("dispatcher × opt-out", () => {
       typeKey: "task_overdue",
       userId: user.id,
       workspaceId: null,
+      about: null,
       title: "Task overdue",
     });
     const notifications = await prisma.notification.findMany({ where: { userId: user.id } });
@@ -252,6 +253,7 @@ describe("dispatcher × opt-out", () => {
         typeKey,
         userId: user.id,
         workspaceId: null,
+        about: null,
         title: "Notice",
       });
       expect(queueAddSpy).toHaveBeenCalledTimes(1);
@@ -268,6 +270,7 @@ describe("dispatcher × opt-out", () => {
       typeKey: "task_overdue",
       userId: user.id,
       workspaceId: null,
+      about: null,
       title: "Task overdue",
     });
     expect(queueAddSpy).not.toHaveBeenCalled();
@@ -280,6 +283,7 @@ describe("dispatcher × opt-out", () => {
       typeKey: "task_overdue",
       userId: user.id,
       workspaceId: null,
+      about: null,
       title: "Task overdue",
     });
     expect(queueAddSpy).not.toHaveBeenCalled();

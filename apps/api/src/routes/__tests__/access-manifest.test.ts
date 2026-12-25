@@ -45,6 +45,7 @@ vi.hoisted(() => {
 import { prisma } from "../../__tests__/setup.js";
 import { buildAppAndCollectRoutes } from "../collect-registered-routes.js";
 import { ACCESS_MANIFEST, accessManifest } from "../../lib/access-manifest.js";
+import { PROJECT_CONTENT_OF_ROUTES, projectContentOfRoute } from "../../lib/project-content.js";
 import { loadEdition } from "../../edition/load.js";
 
 // The three health routes are inline in index.ts and are the only manifest
@@ -124,5 +125,23 @@ describe("access manifest covers every registered route", () => {
       .filter(([, entry]) => "pending" in entry)
       .map(([k]) => k);
     expect(pending).toEqual([]);
+  });
+
+  it("every route says what it does with projects (lib/project-content.ts, spec 086)", () => {
+    const silent = Object.entries(accessManifest())
+      .filter(([k, entry]) => !projectContentOfRoute(k) && !entry.projects)
+      .map(([k]) => k);
+    expect(silent, `no line in PROJECT_CONTENT_OF_ROUTES fits:\n  ${silent.join("\n  ")}`).toEqual([]);
+  });
+
+  it("every line about projects counts for at least one route of the core", () => {
+    const used = new Set(Object.keys(ACCESS_MANIFEST).map(projectContentOfRoute));
+    const unused = PROJECT_CONTENT_OF_ROUTES.filter((line) => !used.has(line)).map(([, pattern]) => pattern);
+    expect(unused).toEqual([]);
+  });
+
+  it("content of all projects needs a reason", () => {
+    const silent = PROJECT_CONTENT_OF_ROUTES.filter(([value, , reason]) => value.endsWith("complete") && !reason);
+    expect(silent).toEqual([]);
   });
 });

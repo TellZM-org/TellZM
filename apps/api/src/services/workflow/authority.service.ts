@@ -5,12 +5,15 @@ import {
   getActionModule,
   type ActionModule,
   type OwnerContext,
+  type RefusalKind,
 } from "../../lib/workflow/actions/registry.js";
 import { ownerCanCreateInProject, ownerSeesProject } from "../../lib/workflow/actions/task-common.js";
 // The action modules register themselves on import. The worker imports them; the API process (where saves and
 // dry runs run this analysis) does not, so without this every step would find no module and pass unchecked.
 import "../../lib/workflow/actions/index.js";
 import { callerMayEditSubCalendar } from "../calendar/calendar-event.service.js";
+import { openPlace } from "../page/page-place.js";
+import { canOpen, getProjectAccess } from "../project-access/index.js";
 import { decideScopedAccess, getCapabilityScope } from "../permission-resolver.service.js";
 
 // The authority service (spec 080, T088, R6). Three jobs:
@@ -34,7 +37,7 @@ export type DefinitionAnalysis = { elevated: ElevatedStep[]; boundary: ElevatedS
 export type StepCheck =
   | { kind: "allowed" }
   | { kind: "approved"; approvalId: string }
-  | { kind: "refused"; reason: string };
+  | { kind: "refused"; reason: string; refusal: RefusalKind };
 
 /** The rules of a definition, with the id each one is known by. Ids are the stored rule ids. */
 export type AnalysableDefinition = {
@@ -42,7 +45,7 @@ export type AnalysableDefinition = {
 };
 
 /** The workflow fields the analysis reads. */
-export type AnalysedWorkflow = { id: string; workspaceId: string; ownerId: string };
+export type AnalysedWorkflow = { id: string; workspaceId: string; ownerId: string; projectId?: string | null };
 
 const ElevatedStepSchema = z.object({
   ruleId: z.string(),
@@ -73,12 +76,34 @@ function actionStepsOf(steps: readonly workflowV2.Step[]): workflowV2.ActionStep
   return found;
 }
 
-type Refused = { reason: string; kind: "capability" | "boundary" };
+type Refused = { reason: string; kind: RefusalKind };
 
 /** The refusal for an owner or saver, or null when they may do it. */
 async function refusalFor(owner: OwnerContext, module: ActionModule, config: unknown): Promise<Refused | null> {
   const result = await module.authority(owner, config);
   return result.allowed ? null : { reason: result.reason, kind: result.kind };
+}
+
+const OWNER_SEES_MORE: Refused = {
+  reason: "The person who changed this rule sees fewer projects than the workflow's owner",
+  kind: "capability",
+};
+
+/**
+ * Whether the workflow meets things that its owner can open and the saver cannot. Such a saver could have the values of
+ * a closed project written to a place they can read, so an admin decides (spec 086). A workflow of one project meets
+ * nothing outside it.
+ */
+async function ownerSeesMore(prisma: PrismaClient, workflow: AnalysedWorkflow, saverId: string): Promise<boolean> {
+  const { workspaceId, ownerId, projectId } = workflow;
+  const saver = await getProjectAccess(prisma, saverId, workspaceId);
+  if (saver.all || (projectId && canOpen(saver, { projectId }))) return false;
+  const owner = await getProjectAccess(prisma, ownerId, workspaceId);
+  return (
+    owner.all ||
+    owner.projectIds.some((id) => !canOpen(saver, { projectId: id })) ||
+    owner.taskIds.some((id) => !canOpen(saver, { taskId: id }))
+  );
 }
 
 /**
@@ -94,6 +119,7 @@ export async function analyseDefinition(
   saverId?: string,
 ): Promise<DefinitionAnalysis> {
   const analysis: DefinitionAnalysis = { elevated: [], boundary: [] };
+  const borrows = saverId !== undefined && saverId !== workflow.ownerId && (await ownerSeesMore(prisma, workflow, saverId));
   for (const rule of definition.rules) {
     // The rule's trigger is part of each context: a step whose permission depends on the item the trigger names reads it.
     const trigger = rule.trigger === undefined ? {} : { trigger: rule.trigger };
@@ -110,15 +136,16 @@ export async function analyseDefinition(
       const parsed = catalogue.configSchema.safeParse(step.config);
       if (!parsed.success) continue;
 
-      const refusals = [
-        await refusalFor(owner, module, parsed.data),
-        saver === null ? null : await refusalFor(saver, module, parsed.data),
-      ].filter((refusal): refusal is Refused => refusal !== null);
+      const ownerRefusal = await refusalFor(owner, module, parsed.data);
+      const saverRefusal = saver === null ? null : ((await refusalFor(saver, module, parsed.data)) ?? (borrows ? OWNER_SEES_MORE : null));
+      const refusals = [ownerRefusal, saverRefusal].filter((refusal): refusal is Refused => refusal !== null);
       const boundary = refusals.find((refusal) => refusal.kind === "boundary");
       const capability = refusals.find((refusal) => refusal.kind === "capability");
       const entry = { ruleId: rule.id, stepId: step.id, actionType: step.type };
       if (boundary !== undefined) analysis.boundary.push({ ...entry, reason: boundary.reason });
-      else if (capability !== undefined) analysis.elevated.push({ ...entry, reason: capability.reason });
+      // An approval cannot help a step the owner may never take. One that is closed only to the saver may stand in a
+      // rule they left as it is, and what the owner lacks for it still needs the decision.
+      if (capability !== undefined && ownerRefusal?.kind !== "boundary") analysis.elevated.push({ ...entry, reason: capability.reason });
     }
   }
   return analysis;
@@ -279,19 +306,30 @@ function isFound(row: unknown): boolean {
 }
 
 /**
- * One lookup per legacy id the action reads (action-executor.ts), each scoped to the wire's workspace.
+ * Whether the person can open the project and the page above that the settings name (spec 086). The answer for something
+ * closed is the one for a name outside the workspace.
+ */
+async function opensTargets(person: OwnerContext, action: string, config: Record<string, unknown>): Promise<boolean> {
+  const projectId = idIn(config, "projectId");
+  if (action === "page.create") {
+    const place = await openPlace(person.prisma, {
+      workspaceId: person.workspaceId,
+      userId: person.ownerId,
+      parentPageId: idIn(config, "parentPageId"),
+      projectId,
+    });
+    return !("error" in place);
+  }
+  if (projectId === undefined || !["task.create", "task.move_project"].includes(action)) return true;
+  return ownerSeesProject(person, projectId);
+}
+
+/**
+ * One lookup per other legacy id the action reads (action-executor.ts), each scoped to the wire's workspace.
  * An action names the keys it reads; a key it does not read is not looked at.
  */
 function workspaceNameLookups(prisma: PrismaClient, workspaceId: string, action: string, config: Record<string, unknown>): Promise<boolean>[] {
   const lookups: Promise<boolean>[] = [];
-  const projectId = idIn(config, "projectId");
-  if (projectId !== undefined && ["task.create", "task.move_project", "page.create"].includes(action)) {
-    lookups.push(prisma.project.findFirst({ where: { id: projectId, workspaceId }, select: { id: true } }).then(isFound));
-  }
-  const parentPageId = idIn(config, "parentPageId");
-  if (parentPageId !== undefined && action === "page.create") {
-    lookups.push(prisma.page.findFirst({ where: { id: parentPageId, workspaceId, deletedAt: null }, select: { id: true } }).then(isFound));
-  }
   const integrationId = idIn(config, "integrationId");
   if (integrationId !== undefined && action === "integration.push") {
     lookups.push(prisma.integration.findFirst({ where: { id: integrationId, workspaceId }, select: { id: true } }).then(isFound));
@@ -312,8 +350,8 @@ function workspaceNameLookups(prisma: PrismaClient, workspaceId: string, action:
 }
 
 /**
- * The capability part of a wire's authority only (a): the reason the person has no right the action needs, or
- * null. A wire is saved by someone whose rights are checked here, with no item in sight.
+ * The part of a wire's authority that needs no item: the reason the person has no right the action needs, or cannot
+ * open what the settings name, or null. Asked for whoever saves the wire.
  */
 export async function wireCapabilityRefusal(
   person: OwnerContext,
@@ -328,9 +366,12 @@ export async function wireCapabilityRefusal(
     const scope = await getCapabilityScope(person.prisma, person.ownerId, person.workspaceId, requirement.capability);
     if (scope === "none") return youDoNotHold(requirement.capability);
   }
+  const config = isRecord(actionConfig) ? actionConfig : {};
+  // The wire later acts as the app's creator: nobody lets it write where they cannot look themselves.
+  if (!(await opensTargets(person, targetAction, config))) return WIRE_NAME_OUTSIDE_WORKSPACE;
   // The sub-calendar check at save, when the settings already name one (the same check as at run).
   if (targetAction === "calendar.create_event") {
-    const subId = idIn(isRecord(actionConfig) ? actionConfig : {}, "subCalendarId");
+    const subId = idIn(config, "subCalendarId");
     if (subId !== undefined) return calendarRefusal(person, subId, "you");
   }
   return null;
@@ -405,8 +446,11 @@ export async function wireAuthority(
 
   const config = isRecord(wire.actionConfig) ? wire.actionConfig : {};
 
-  // (c): every id the legacy settings name is a row of the workspace.
-  const found = await Promise.all(workspaceNameLookups(prisma, workspaceId, action, config));
+  // (c): every id the legacy settings name is a row of the workspace, and a project or page is open to the creator.
+  const found = await Promise.all([
+    opensTargets(creator, action, config),
+    ...workspaceNameLookups(prisma, workspaceId, action, config),
+  ]);
   if (!found.every(Boolean)) return WIRE_NAME_OUTSIDE_WORKSPACE;
 
   // (b): creating a task needs the right to create in its project: the settings' project, or the event task's
@@ -416,11 +460,7 @@ export async function wireAuthority(
     if (target !== undefined && !(await ownerCanCreateInProject(creator, target))) return WIRE_CANNOT_CREATE_IN_PROJECT;
   }
 
-  // (b): moving a task needs the creator to see the target project.
-  if (action === "task.move_project") {
-    const target = idIn(config, "projectId");
-    if (target === undefined || !(await ownerSeesProject(creator, target))) return WIRE_CANNOT_MOVE_TO_PROJECT;
-  }
+  if (action === "task.move_project" && idIn(config, "projectId") === undefined) return WIRE_CANNOT_MOVE_TO_PROJECT;
 
   // (c) and (b): a sub-calendar the settings name must be in the workspace and one the creator may edit. Naming none
   // passes here: the executor fails that step itself ("subCalendarId required").
@@ -447,7 +487,8 @@ export async function wireAuthority(
 
 /**
  * Whether one step may run now. The owner's own authority decides. A step the owner cannot do is refused
- * with the owner's reason. No approval lifts a refusal while APPROVED_AUTHORITY_ENABLED is false (T102).
+ * with the owner's reason. An approval lifts a missing right only, never a boundary: nobody approves a way into a
+ * project the owner cannot open (spec 086, R16).
  */
 export async function checkStep(
   prisma: PrismaClient,
@@ -467,7 +508,7 @@ export async function checkStep(
   if (own.allowed) return { kind: "allowed" };
 
   // T102: the approved path, for a run of a definition (a dry run has no hash, so no approval covers it).
-  if (APPROVED_AUTHORITY_ENABLED && input.definitionHash !== undefined) {
+  if (own.kind === "capability" && APPROVED_AUTHORITY_ENABLED && input.definitionHash !== undefined) {
     const approvalId = await approvedStepFor(prisma, {
       workflowId: input.workflowId,
       ruleId: input.ruleId,
@@ -478,5 +519,5 @@ export async function checkStep(
     if (approvalId !== null) return { kind: "approved", approvalId };
   }
 
-  return { kind: "refused", reason: own.reason };
+  return { kind: "refused", reason: own.reason, refusal: own.kind };
 }

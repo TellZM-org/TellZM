@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 import { qk } from "../lib/queryKeys";
 
-type CustomField = {
+export type CustomField = {
   id: string;
   name: string;
   type: string;

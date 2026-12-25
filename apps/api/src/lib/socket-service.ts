@@ -1,4 +1,14 @@
 import type { Server } from "socket.io";
+import { allProjectsRoom, projectRoom, taskRoom } from "../services/project-access/rooms.js";
+
+/**
+ * What may be told to a whole workspace. Tasks, sections, projects and notifications are not in the list: their events
+ * go through `emitToProject`, `emitToUser` or the helpers on top of them (spec 086). An event about something that can
+ * lie in a project, such as a page, goes to the whole workspace only when it lies in none (`emitAboutPage`).
+ */
+export type WorkspaceEvent = `${
+  | "app" | "app_component" | "app_instance" | "app_wire" | "base" | "billing" | "calendar" | "calendar_event" | "formula"
+  | "item" | "page" | "portal" | "report" | "snapshot" | "space" | "subcalendar" | "whiteboard" | "wiki" | "workflow"}:${string}`;
 
 type Logger = { info: (obj: unknown, msg?: string) => void } | null;
 
@@ -30,13 +40,30 @@ export class SocketService {
     }
   }
 
-  emitToWorkspace(workspaceId: string, event: string, payload: unknown, excludeSocketId?: string) {
+  emitToWorkspace(workspaceId: string, event: WorkspaceEvent, payload: unknown, excludeSocketId?: string) {
     const room = `workspace:${workspaceId}`;
     if (excludeSocketId) {
       this.io.to(room).except(excludeSocketId).emit(event, payload);
     } else {
       this.io.to(room).emit(event, payload);
     }
+  }
+
+  /**
+   * An event with something of a project in it: reaches only people who can open the project, and people one of the
+   * tasks is assigned to. For an event about a task, name the task and all tasks above it. Somebody in several of the
+   * rooms gets it once.
+   */
+  emitToProject(
+    workspaceId: string,
+    about: { projectId: string; taskIds?: readonly string[] },
+    event: string,
+    payload: unknown,
+    excludeSocketId?: string,
+  ) {
+    const rooms = [allProjectsRoom(workspaceId), projectRoom(about.projectId), ...(about.taskIds ?? []).map(taskRoom)];
+    const people = this.io.to(rooms);
+    (excludeSocketId ? people.except(excludeSocketId) : people).emit(event, payload);
   }
 
   emitToUser(userId: string, event: string, payload: unknown) {

@@ -23,8 +23,11 @@ import type {
   QuarterlyRadarItem,
   RadarRoutineInfo,
 } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
 import { api } from "../../lib/api-client";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { NoProjects } from "../access/NoProjects";
 
 type Props = {
   workspaceId: string;
@@ -198,7 +201,7 @@ function TaskRow({ task, workspaceSlug, dateLabel }: {
   const companySlug = useCompanySlug();
   return (
     <Link
-      href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${task.projectSlug}/board?task=${task.id}`}
+      href={taskPath(workspaceSlug, task.id, companySlug)}
       className="flex items-center gap-2 px-3 py-1.5 hover:bg-surface-2/50 transition-colors no-underline group"
     >
       {/* Priority */}
@@ -299,6 +302,8 @@ function UpcomingWeekPanel({ label, dateRange, tasks, workspaceSlug, color }: {
 }
 
 export function RadarView({ workspaceId, workspaceSlug }: Props) {
+  const { hasOpenProjects, hasCapability } = useMyCapabilities(workspaceId);
+  const mayAddRoutines = hasCapability("create_routines");
   const companySlug = useCompanySlug();
   const router = useRouter();
   const [filters, setFilters] = useState<RadarFilterState>({
@@ -518,7 +523,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
     const projects: FlatProject[] = allWorkTree.projects
       .filter((p) => {
         const pct = p.totalTasks > 0 ? p.completedTasks / p.totalTasks : 0;
-        if (pct >= 1) return false;
+        if (pct >= 1 || p.slug === "") return false; // Without an address the project is closed.
         // Check if any task in this project has a due date in the 5–15 week range
         const projectTasks = tasks.filter((t) => t.projectId === p.id);
         return projectTasks.some((t) => {
@@ -587,9 +592,11 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
                 <span className="text-[11px] text-text-muted/60">{filteredData.daily.length}</span>
               )}
             </div>
-            <button type="button" onClick={() => handleAddRoutine("daily")} className="p-0.5 rounded hover:bg-surface-2 transition-colors">
-              <Plus size={14} className="text-text-muted" />
-            </button>
+            {mayAddRoutines && (
+              <button type="button" aria-label="Add a daily routine" onClick={() => handleAddRoutine("daily")} className="p-0.5 rounded hover:bg-surface-2 transition-colors">
+                <Plus size={14} className="text-text-muted" aria-hidden />
+              </button>
+            )}
           </div>
           {isLoading ? (
             <SkeletonGrid />
@@ -615,7 +622,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
                 title="Weekly"
                 items={filteredData?.weekly ?? []}
                 workspaceSlug={workspaceSlug}
-                onAddClick={() => handleAddRoutine("weekly")}
+                onAddClick={mayAddRoutines ? () => handleAddRoutine("weekly") : undefined}
                 onSelectAll={() => selectAll(weeklyIds)}
                 {...bulkProps}
               />
@@ -627,7 +634,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
                 title="Monthly"
                 items={filteredData?.monthly ?? []}
                 workspaceSlug={workspaceSlug}
-                onAddClick={() => handleAddRoutine("monthly")}
+                onAddClick={mayAddRoutines ? () => handleAddRoutine("monthly") : undefined}
                 onSelectAll={() => selectAll(monthlyIds)}
                 {...bulkProps}
               />
@@ -642,7 +649,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
               <QuarterlyBucketGrid
                 items={filteredData?.quarterly ?? []}
                 workspaceSlug={workspaceSlug}
-                onAddClick={() => handleAddRoutine("quarterly")}
+                onAddClick={mayAddRoutines ? () => handleAddRoutine("quarterly") : undefined}
                 onSelectAll={() => selectAll(quarterlyIds)}
                 {...bulkProps}
               />
@@ -651,6 +658,9 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
         )}
 
         {/* Row 4: Overdue Tasks + This Week Tasks — side by side */}
+        {hasOpenProjects === false && overdueTasks.length + thisWeekTasks.length === 0 ? (
+          <NoProjects workspaceId={workspaceId} />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Overdue Tasks */}
           <div className="bg-surface border border-border rounded-lg overflow-hidden">
@@ -701,6 +711,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
             )}
           </div>
         </div>
+        )}
 
         {/* Row 5: Upcoming Work — 4 weeks in 2x2 grid */}
         {(week2Tasks.length > 0 || week3Tasks.length > 0 || week4Tasks.length > 0) && (

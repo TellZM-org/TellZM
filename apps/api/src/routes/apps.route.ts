@@ -7,6 +7,7 @@ import * as wireService from "../services/apps/wire.service.js";
 import * as instanceService from "../services/apps/instance.service.js";
 import * as templateService from "../services/apps/template.service.js";
 import * as permissionOverrideService from "../services/apps/permission-override.service.js";
+import { appReader } from "../services/apps/parts.js";
 import { PLAN_LIMIT_EXCEEDED, type AppPermissionLevel } from "@axon/shared-types";
 import type {
   AppInstanceStatus,
@@ -100,9 +101,10 @@ export default async function appsRoute(fastify: FastifyInstance) {
     const result = await appService.getApp(fastify.prisma, request.params.appId, ctx);
     if (!result.ok) return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));
     // Bundle components + wires in the response — the App Builder always wants all three together
+    const reader = await appReader(fastify.prisma, ctx.userId, app.workspaceId);
     const [components, wires] = await Promise.all([
-      componentService.listComponents(fastify.prisma, request.params.appId),
-      wireService.listWires(fastify.prisma, request.params.appId),
+      componentService.listComponents(fastify.prisma, request.params.appId, reader),
+      wireService.listWires(fastify.prisma, request.params.appId, reader),
     ]);
     return reply.send(success({ ...result.data, components, wires }));
   });
@@ -372,7 +374,11 @@ export default async function appsRoute(fastify: FastifyInstance) {
     if (!app) return reply.status(404).send(error("NOT_FOUND", "Not found"));
     const ctx = await resolveCaller(fastify, request, app.workspaceId);
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
-    const data = await permissionOverrideService.listPermissions(fastify.prisma, request.params.appId);
+    const data = await permissionOverrideService.listPermissions(
+      fastify.prisma,
+      { id: request.params.appId, workspaceId: app.workspaceId },
+      ctx.userId,
+    );
     return reply.send(success(data));
   });
 

@@ -7,6 +7,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TransferPreview, TransferResult, TransferRootType } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { boardPageIsOpen } from "../../lib/whiteboard-permissions.js";
 import { collectDescendants, countOf, type Descendants, type FolderTree } from "./folder-tree.js";
 
 export type TransferTarget =
@@ -46,6 +47,13 @@ async function loadTarget(
         ? await tx.whiteboardFolder.findFirst({ where, select })
         : await tx.diagramFolder.findFirst({ where, select });
   return row ? { ...row, kind: target.kind } : null;
+}
+
+/** A board on a page that this person cannot read is not there for them (spec 086 R15). `collectDescendants` leaves boards on pages out of a folder. */
+async function isClosed(prisma: PrismaClient, userId: string, target: TransferTarget): Promise<boolean> {
+  if (target.kind !== "whiteboard") return false;
+  const board = await prisma.whiteboard.findUnique({ where: { id: target.id }, select: { homePageId: true } });
+  return board !== null && !(await boardPageIsOpen(prisma, userId, board.homePageId));
 }
 
 /**
@@ -239,6 +247,7 @@ export async function transferOwnership(
   target: TransferTarget,
   recipientId: string,
 ): Promise<ServiceResult<TransferOutcome>> {
+  if (await isClosed(prisma, performedById, target)) return { error: "NOT_FOUND", message: "Not found" };
   return prisma.$transaction(async (tx) => {
     const item = await loadTarget(tx, target);
     if (!item) return { error: "NOT_FOUND", message: "Not found" };
@@ -348,7 +357,7 @@ export async function previewTransfer(
   target: TransferTarget,
 ): Promise<ServiceResult<TransferPreview>> {
   const item = await loadTarget(prisma, target);
-  if (!item) return { error: "NOT_FOUND", message: "Not found" };
+  if (!item || (await isClosed(prisma, performedById, target))) return { error: "NOT_FOUND", message: "Not found" };
 
   const allowed = await resolveTransferAuthority(prisma, performedById, item);
   if (!allowed) {

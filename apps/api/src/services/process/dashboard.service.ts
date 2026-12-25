@@ -1,41 +1,10 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { getProjectAccess, projectWhere, taskWhere } from "../project-access/index.js";
+import { openProcess, type OpenedProcess } from "./open-process.js";
 
-type Template = { id: string; workspaceId: string; slaHours: number; projectId: string };
-type VerifyResult =
-  | { ok: true; template: Template }
-  | { ok: false; error: "NOT_FOUND" | "FORBIDDEN"; message: string };
-
-async function verifyTemplateMember(
-  prisma: PrismaClient,
-  templateId: string,
-  userId: string,
-): Promise<VerifyResult> {
-  const template = await prisma.processTemplate.findUnique({
-    where: { id: templateId },
-    select: { id: true, workspaceId: true, slaHours: true, projectId: true },
-  });
-  if (!template) return { ok: false, error: "NOT_FOUND", message: "Process template not found" };
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: template.workspaceId, userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member) return { ok: false, error: "NOT_FOUND", message: "Process template not found" };
-  return { ok: true, template };
-}
-
-// Project IDs that count toward the template's instances: the template's own
-// project + every cloned project. The template's own project is included so
-// metrics aggregate across template + clones (per spec clarification Q1).
-async function getInstanceProjectIds(prisma: PrismaClient, template: { id: string; projectId: string }) {
-  const clones = await prisma.project.findMany({
-    where: { processTemplateId: template.id },
-    select: { id: true },
-  });
-  const ids = new Set<string>([template.projectId, ...clones.map((c) => c.id)]);
-  return Array.from(ids);
+/** The process's own project and its copies: the runs whose figures are shown. */
+function instancesOf(process: OpenedProcess["process"]): Prisma.ProjectWhereInput {
+  return { OR: [{ id: process.projectId }, { processTemplateId: process.id }] };
 }
 
 export async function getDashboard(
@@ -44,51 +13,50 @@ export async function getDashboard(
   userId: string,
   days = 30,
 ) {
-  const result = await verifyTemplateMember(prisma, templateId, userId);
-  if (!result.ok) return { error: result.error, message: result.message };
-  const { template } = result;
+  const opened = await openProcess(prisma, templateId, userId, "read");
+  if ("error" in opened) return opened;
+  const template = opened.process;
+  const access = await getProjectAccess(prisma, userId, template.workspaceId);
 
   const clampedDays = Math.max(1, Math.min(365, days));
   const since = new Date(Date.now() - clampedDays * 24 * 60 * 60 * 1000);
   const slaCutoff = new Date(Date.now() - template.slaHours * 60 * 60 * 1000);
 
-  const projectIds = await getInstanceProjectIds(prisma, template);
+  // Only the runs this person can open count.
+  const tasks = (...and: Prisma.TaskWhereInput[]) =>
+    taskWhere(access, { assigned: false }, { project: instancesOf(template) }, ...and);
 
   // Current snapshot — computed live so the dashboard never lags by a day.
   const [totalTasks, tasksWithGuidance, allInstanceProjects, completedInRange, errorRows, reworkCount, flaggedItems] =
     await Promise.all([
-      prisma.task.count({ where: { projectId: { in: projectIds } } }),
+      prisma.task.count({ where: tasks() }),
       prisma.task.count({
-        where: {
-          projectId: { in: projectIds },
+        where: tasks({
           OR: [
             { processGuidance: { not: undefined } },
             { checklistItems: { some: {} } },
           ],
-        },
+        }),
       }),
       prisma.project.findMany({
-        where: { id: { in: projectIds }, archivedAt: null },
+        where: projectWhere(access, instancesOf(template), { archivedAt: null }),
         select: { id: true, createdAt: true, processCompletedAt: true },
       }),
       prisma.project.findMany({
-        where: {
-          id: { in: projectIds },
-          processCompletedAt: { gte: since },
-        },
+        where: projectWhere(access, instancesOf(template), { processCompletedAt: { gte: since } }),
         select: { id: true, createdAt: true, processCompletedAt: true },
       }),
       prisma.processErrorLog.groupBy({
         by: ["reasonCategory"],
-        where: { processTemplateId: templateId, createdAt: { gte: since } },
+        where: { processTemplateId: templateId, createdAt: { gte: since }, task: taskWhere(access, { assigned: false }) },
         _count: { id: true },
       }),
       prisma.task.count({
-        where: { projectId: { in: projectIds }, reopenedAt: { gte: since } },
+        where: tasks({ reopenedAt: { gte: since } }),
       }),
       prisma.checklistItem.findMany({
         where: {
-          task: { projectId: { in: projectIds } },
+          task: tasks(),
           flagCount: { gt: 0 },
           feedbackFlags: { some: { resolvedAt: null } },
         },
@@ -135,11 +103,14 @@ export async function getDashboard(
 
   // Trend — read pre-computed snapshots for the requested window. The worker
   // populates one row per day (UTC midnight). Today's data point is computed
-  // live above; older points come from snapshots.
-  const snapshots = await prisma.processMetricSnapshot.findMany({
-    where: { processTemplateId: templateId, date: { gte: since } },
-    orderBy: { date: "asc" },
-  });
+  // live above; older points come from snapshots. The saved figures count every
+  // run, so they are for people who see every project.
+  const snapshots = access.all
+    ? await prisma.processMetricSnapshot.findMany({
+        where: { processTemplateId: templateId, date: { gte: since } },
+        orderBy: { date: "asc" },
+      })
+    : [];
 
   const trend = snapshots.map((s) => ({
     date: s.date.toISOString().slice(0, 10),
@@ -183,22 +154,22 @@ export async function getQueue(
   userId: string,
   status: "active" | "overdue" | "all" = "active",
 ) {
-  const result = await verifyTemplateMember(prisma, templateId, userId);
-  if (!result.ok) return { error: result.error, message: result.message };
-  const { template } = result;
+  const opened = await openProcess(prisma, templateId, userId, "read");
+  if ("error" in opened) return opened;
+  const template = opened.process;
+  const access = await getProjectAccess(prisma, userId, template.workspaceId);
 
   const slaCutoff = new Date(Date.now() - template.slaHours * 60 * 60 * 1000);
 
   const projects = await prisma.project.findMany({
-    where: {
-      OR: [{ id: template.projectId }, { processTemplateId: templateId }],
+    where: projectWhere(access, instancesOf(template), {
       archivedAt: null,
       ...(status === "active" && { processCompletedAt: null }),
       ...(status === "overdue" && {
         processCompletedAt: null,
         createdAt: { lt: slaCutoff },
       }),
-    },
+    }),
     include: {
       _count: { select: { tasks: true } },
       tasks: {

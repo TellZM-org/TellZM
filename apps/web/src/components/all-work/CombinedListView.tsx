@@ -1,13 +1,16 @@
 "use client";
 
 import { useMemo } from "react";
-import { Layers, Plus } from "lucide-react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { CombinedWorkspaceTree } from "@axon/shared-types";
 import { useAllWorkStore } from "../../stores/all-work.store";
 import { projectTree, filterAndSortRows } from "./tree-projection";
 import { CombinedTreeRow } from "./CombinedTreeRow";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useTaskPanel } from "../../hooks/useTaskPanel";
+import { useWorkspaceBySlug } from "../../hooks/useWorkspace";
+import { NoProjects } from "../access/NoProjects";
 
 type Props = {
   workspaceSlug: string;
@@ -18,6 +21,10 @@ type Props = {
 export function CombinedListView({ workspaceSlug, tree, isLoading }: Props) {
   const store = useAllWorkStore();
   const { openTask } = useTaskPanel();
+  const { data: workspace } = useWorkspaceBySlug(workspaceSlug);
+  const router = useRouter();
+  const companySlug = useCompanySlug();
+  const { hasOpenProjects } = useMyCapabilities(workspace?.id);
 
   const rows = useMemo(() => {
     if (!tree) return [];
@@ -57,20 +64,10 @@ export function CombinedListView({ workspaceSlug, tree, isLoading }: Props) {
   }
 
   if (!tree || tree.projects.length === 0) {
-    return (
-      <div className="text-center py-16 border border-dashed border-border rounded-lg mx-4 my-6">
-        <Layers size={32} className="mx-auto mb-3 text-text-muted opacity-40" />
-        <h2 className="text-sm font-medium text-text mb-1">No projects yet</h2>
-        <p className="text-xs text-text-muted mb-4 max-w-sm mx-auto">
-          Create your first project to see all your work in one place.
-        </p>
-        <Link
-          href={`/${workspaceSlug}`}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover"
-        >
-          <Plus size={14} /> Create a project
-        </Link>
-      </div>
+    return hasOpenProjects === false ? (
+      <NoProjects workspaceId={workspace?.id} onCreate={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects`)} />
+    ) : (
+      <div className="text-center py-12 text-sm text-text-muted">No matching tasks. Try adjusting your filters.</div>
     );
   }
 

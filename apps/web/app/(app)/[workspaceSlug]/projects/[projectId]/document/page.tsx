@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { ArrowLeft, FileText, Settings, Loader2 } from "lucide-react";
 import { api } from "../../../../../../src/lib/api-client";
+import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
 import { Markdown } from "../../../../../../src/components/ui/Markdown";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
@@ -19,6 +20,7 @@ type Project = {
 
 export default function ProjectDocumentPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
   const params = use(props.params);
+  const isViewOnly = useViewOnly();
   const companySlug = useCompanySlug();
   const { data: project } = useQuery({
     queryKey: ["project", params.projectId],
@@ -40,12 +42,14 @@ export default function ProjectDocumentPage(props: { params: Promise<{ workspace
           >
             <ArrowLeft size={12} /> Project home
           </Link>
-          <Link
-            href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`}
-            className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text border border-border rounded-md px-2 py-1"
-          >
-            <Settings size={12} /> Edit document
-          </Link>
+          {!isViewOnly && (
+            <Link
+              href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`}
+              className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text border border-border rounded-md px-2 py-1"
+            >
+              <Settings size={12} /> Edit document
+            </Link>
+          )}
         </div>
 
         <header className="flex items-start gap-3">

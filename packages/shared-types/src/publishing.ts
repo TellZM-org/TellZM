@@ -146,7 +146,8 @@ export type GuestPortalDTO = {
   logoUrl: string | null;
   primaryColor: string | null;
   footerText: string | null;
-  rootPageId: string;
+  /** Null when the page is closed to the reader. */
+  rootPageId: string | null;
   canComment: boolean;
   canDownload: boolean;
   createdById: string;
@@ -192,7 +193,8 @@ export type WikiDTO = {
   workspaceId: string;
   name: string;
   description: string | null;
-  homePageId: string;
+  /** Null when the page is closed to the reader. */
+  homePageId: string | null;
   reviewCadenceDays: number | null;
   createdById: string;
   pageCount: number;

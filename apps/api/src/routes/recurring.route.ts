@@ -22,7 +22,7 @@ export default async function recurringRoute(fastify: FastifyInstance) {
       );
       if (isPlanError(result)) return sendPlanError(reply, result);
       if (isServiceError(result)) {
-        const status = result.error === "CONFLICT" ? 409 : 403;
+        const status = result.error === "CONFLICT" ? 409 : result.error === "NOT_FOUND" ? 404 : 403;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.status(201).send(success(result.data));

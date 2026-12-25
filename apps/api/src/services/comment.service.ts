@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient, Prisma } from "@prisma/client";
-import { verifyTaskAccess } from "./task-access.js";
+import { asMissing, openTask } from "./project-access/index.js";
 import { notifyTaskWatchers } from "./task-watcher.service.js";
 import { notifyNewMentionsOnCommentEdit, notifyTaskCommentMentions } from "./comment-mention.service.js";
 import { publishTaskCommentEvent } from "./task-events.js";
@@ -22,8 +22,8 @@ const COMMENT_INCLUDE = {
 } satisfies Prisma.CommentInclude;
 
 export async function listComments(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return access;
 
   const comments = await prisma.comment.findMany({
     where: { taskId },
@@ -41,9 +41,8 @@ export async function createComment(
   body: Prisma.InputJsonValue,
   opts: CommentWriteOptions = {},
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const comment = await prisma.comment.create({
     data: { taskId, authorId: userId, body },
@@ -72,15 +71,16 @@ export async function createComment(
   }], opts.source?.origin);
 
   // The watchers of the task hear of the comment, not its author (T120). After the commit; never fails the write.
-  const mentioned = await notifyTaskCommentMentions(prisma, { taskId, actorId: userId, commentId: comment.id, body });
-  await notifyTaskWatchers(prisma, { taskId, actorId: userId, changes: [{ kind: "comment" }], except: mentioned });
-  publishTaskCommentEvent(
-    { taskId, workspaceId: access.task.workspaceId },
+  const mentions = await notifyTaskCommentMentions(prisma, { taskId, actorId: userId, commentId: comment.id, body });
+  await notifyTaskWatchers(prisma, { taskId, actorId: userId, changes: [{ kind: "comment" }], except: mentions.told });
+  await publishTaskCommentEvent(
+    prisma,
+    taskId,
     { commentId: comment.id, action: "added" },
     opts.senderSocketId,
   );
 
-  return { data: comment };
+  return { data: { ...comment, notTold: mentions.notTold } };
 }
 
 export async function updateComment(
@@ -95,8 +95,8 @@ export async function updateComment(
   // The author shortcut (spec 078 R5) applies only to an ACTIVE member of the
   // task's LIVE workspace. A deactivated member — or anyone the task's
   // workspace cannot see — gets the same answer a missing comment gets.
-  const access = await verifyTaskAccess(prisma, comment.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Comment not found" };
+  const access = await openTask(prisma, comment.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Comment not found");
   if (comment.authorId !== userId) return { error: "FORBIDDEN" as const, message: "Can only edit your own comments" };
 
   const updated = await prisma.comment.update({
@@ -109,20 +109,21 @@ export async function updateComment(
     data: { taskId: comment.taskId, actorId: userId, type: "comment_edited", after: { commentId } },
   }).catch(() => {});
 
-  await notifyNewMentionsOnCommentEdit(prisma, {
+  const { notTold } = await notifyNewMentionsOnCommentEdit(prisma, {
     taskId: comment.taskId,
     actorId: userId,
     commentId,
     previousBody: comment.body,
     body,
   });
-  publishTaskCommentEvent(
-    { taskId: comment.taskId, workspaceId: access.task.workspaceId },
+  await publishTaskCommentEvent(
+    prisma,
+    comment.taskId,
     { commentId, action: "updated" },
     opts.senderSocketId,
   );
 
-  return { data: updated };
+  return { data: { ...updated, notTold } };
 }
 
 export async function deleteComment(
@@ -134,16 +135,17 @@ export async function deleteComment(
   const comment = await prisma.comment.findUnique({ where: { id: commentId } });
   if (!comment) return { error: "NOT_FOUND" as const, message: "Comment not found" };
   // Same active-membership floor as updateComment (spec 078 R5).
-  const access = await verifyTaskAccess(prisma, comment.taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Comment not found" };
+  const access = await openTask(prisma, comment.taskId, userId, "change");
+  if ("error" in access) return asMissing(access, "Comment not found");
   if (comment.authorId !== userId) return { error: "FORBIDDEN" as const, message: "Can only delete your own comments" };
 
   await prisma.comment.delete({ where: { id: commentId } });
   await prisma.activityLog.create({
     data: { taskId: comment.taskId, actorId: userId, type: "comment_deleted", before: { commentId } },
   }).catch(() => {});
-  publishTaskCommentEvent(
-    { taskId: comment.taskId, workspaceId: access.task.workspaceId },
+  await publishTaskCommentEvent(
+    prisma,
+    comment.taskId,
     { commentId, action: "deleted" },
     opts.senderSocketId,
   );

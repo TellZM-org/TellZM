@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import * as svc from "../services/form-process/draft-revision.service.js";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../lib/workspace-guard.js";
 
 function statusFor(code: string): number {
   switch (code) {
@@ -111,6 +112,9 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
       if (!acl.ok) {
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
       }
+      if (!(await mayChangeWorkspace(fastify.prisma, acl.workspaceId, request.user.id))) {
+        return reply.status(403).send(error(GUEST_REFUSED.error, GUEST_REFUSED.message));
+      }
       const v = Number.parseInt(version, 10);
       if (!Number.isFinite(v) || v <= 0) {
         return reply.status(400).send(error("BAD_REQUEST", "Invalid revision version."));
@@ -170,6 +174,9 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
       const acl = await assertCallerIsDraftMember(fastify, draftId, request.user.id);
       if (!acl.ok) {
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
+      }
+      if (!(await mayChangeWorkspace(fastify.prisma, acl.workspaceId, request.user.id))) {
+        return reply.status(403).send(error(GUEST_REFUSED.error, GUEST_REFUSED.message));
       }
       const v = Number.parseInt(version, 10);
       if (!Number.isFinite(v) || v <= 0) {

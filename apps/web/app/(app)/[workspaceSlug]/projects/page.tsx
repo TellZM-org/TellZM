@@ -7,8 +7,8 @@ import { Plus, Folder, Loader2, Workflow } from "lucide-react";
 import { api } from "../../../../src/lib/api-client";
 import { useWorkspaces, useWorkspaceMembers } from "../../../../src/hooks/useWorkspace";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
-import { isFeatureHidden } from "../../../../src/lib/hidden-features";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
+import { NoProjects } from "../../../../src/components/access/NoProjects";
 import { CreateProjectDialog } from "../../../../src/components/dashboard/CreateProjectDialog";
 
 type Project = {
@@ -87,7 +87,7 @@ export default function ProjectsIndexPage(props: { params: Promise<{ workspaceSl
     ).length;
   }, [allProjects, includeProcess]);
 
-  const { hasCapability } = useMyCapabilities(workspace?.id);
+  const { mayCreateProjects, hasOpenProjects } = useMyCapabilities(workspace?.id);
 
   return (
     <div className="flex flex-col h-full">
@@ -124,10 +124,11 @@ export default function ProjectsIndexPage(props: { params: Promise<{ workspaceSl
                 : "Show process projects"}
             </label>
           )}
-          {hasCapability("create_projects") && (
+          {mayCreateProjects && (
             <button
               type="button"
               onClick={() => setProjectDialogOpen(true)}
+              data-guide="new-project"
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
             >
               <Plus size={14} />
@@ -142,16 +143,20 @@ export default function ProjectsIndexPage(props: { params: Promise<{ workspaceSl
           <div className="flex items-center justify-center py-20">
             <Loader2 size={24} className="animate-spin text-text-muted" />
           </div>
+        ) : projects.length === 0 && hasOpenProjects === false ? (
+          <NoProjects workspaceId={workspace?.id} onCreate={() => setProjectDialogOpen(true)} />
         ) : projects.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <div className="w-12 h-12 rounded-xl bg-surface-2 flex items-center justify-center mb-4">
               <Folder size={24} className="text-text-muted" />
             </div>
-            <h3 className="text-sm font-medium text-text mb-1">No projects yet</h3>
+            <h3 className="text-sm font-medium text-text mb-1">No projects to show</h3>
             <p className="text-sm text-text-muted max-w-md">
-              {isFeatureHidden("project_template_composition")
-                ? "Create a project from scratch to organize work."
-                : "Create a project from scratch or start from a template in the gallery."}
+              {memberFilter
+                ? "No project matches the chosen member."
+                : hiddenProcessCount > 0
+                  ? "Only projects of processes are open to you. Turn on “process projects” above to see them."
+                  : "Nothing is open to you here."}
             </p>
           </div>
         ) : (

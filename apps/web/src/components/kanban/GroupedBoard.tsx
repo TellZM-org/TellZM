@@ -24,6 +24,7 @@ import { AddTaskInlineGrouped } from "./AddTaskInlineGrouped";
 import { TaskCardGhost } from "./TaskCardGhost";
 import { kanbanCollisionDetection } from "../../lib/dnd/collisionDetection";
 import { dropPlace } from "../../lib/dnd/dropPlace";
+import { useViewOnly } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -64,6 +65,7 @@ export function GroupedBoard({
   projectId,
   defaultSectionId,
 }: GroupedBoardProps) {
+  const isViewOnly = useViewOnly();
   const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
   const [addingTaskColumn, setAddingTaskColumn] = useState<string | null>(null);
   const [collapsedColumns, setCollapsedColumns] = useState<Set<string>>(() => {
@@ -260,12 +262,15 @@ export function GroupedBoard({
                   </span>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setAddingTaskColumn(col.key)}
-                    className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors shrink-0"
-                  >
-                    <Plus size={14} />
-                  </button>
+                  {!isViewOnly && (
+                    <button
+                      onClick={() => setAddingTaskColumn(col.key)}
+                      className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors shrink-0"
+                      aria-label={`Add a task to ${col.label}`}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  )}
                   <button
                     onClick={() => toggleCollapse(col.key)}
                     className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors shrink-0"

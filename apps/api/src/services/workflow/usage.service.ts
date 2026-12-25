@@ -278,6 +278,7 @@ async function notifyUsage(
           typeKey: input.level === 80 ? "workflow.usage_80" : "workflow.usage_100",
           userId,
           workspaceId: null,
+          about: null,
           title,
           body,
           data: {
@@ -465,6 +466,7 @@ async function notifyPlanPausedOwners(
         typeKey: "workflow.rule_paused",
         userId,
         workspaceId: null,
+        about: null,
         title: "Workflow rules paused by your plan",
         body: `Your plan allows ${allowance} turned-on workflow rules, so these were paused and kept as they are: ${names}. Turn them on again from the workflow builder when the plan has room, or change the plan here: ${link}`,
         data: {

@@ -105,6 +105,7 @@ export default function SettingsLayout(
             <Link
               key={item.href}
               href={href}
+              data-guide={`settings-${item.href}`}
               className={`flex items-center gap-2.5 px-2 py-1.5 rounded-md text-sm transition-colors no-underline ${
                 isActive
                   ? "bg-accent/10 text-accent font-medium"

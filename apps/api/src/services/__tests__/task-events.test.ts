@@ -369,15 +369,24 @@ describe("deriveTaskWorkflowEvents", () => {
   });
 });
 
+/** Where the event goes: the project, and the people the task is assigned to. */
+const ABOUT = { projectId: "p1", taskIds: ["t1"] };
+
 /** A socket service that records its emits, and can be made to throw. */
 class RecordingSocket extends SocketService {
   readonly calls: unknown[][] = [];
   constructor(private readonly shouldThrow = false) {
     super({} as Server);
   }
-  override emitToWorkspace(workspaceId: string, event: string, payload: unknown, excludeSocketId?: string): void {
+  override emitToProject(
+    _workspaceId: string,
+    about: { projectId: string; taskIds?: readonly string[] },
+    event: string,
+    payload: unknown,
+    excludeSocketId?: string,
+  ): void {
     if (this.shouldThrow) throw new Error("socket down");
-    this.calls.push([workspaceId, event, payload, excludeSocketId]);
+    this.calls.push([about, event, payload, excludeSocketId]);
   }
 }
 
@@ -405,7 +414,7 @@ describe("publishTaskChange", () => {
 
     await publishTaskChange(prisma, change, { senderSocketId: "sock-7" });
 
-    expect(socket.calls).toEqual([["ws1", "task:updated", { taskId: "t1", changes: { status: "done" } }, "sock-7"]]);
+    expect(socket.calls).toEqual([[ABOUT, "task:updated", { taskId: "t1", changes: { status: "done" } }, "sock-7"]]);
 
     expect(vi.mocked(emitEvent).mock.calls.map((c) => c[2])).toEqual(["task.updated", "task.completed"]);
     expect(vi.mocked(emitEvent).mock.calls[0]?.[1]).toBe("ws1");
@@ -434,7 +443,7 @@ describe("publishTaskChange", () => {
       actorId: null,
     });
     expect(socket.calls).toEqual([
-      ["ws1", "task:moved", { taskId: "t1", fromSection: "s1", toSection: "s2", sortOrder: 4 }, undefined],
+      [ABOUT, "task:moved", { taskId: "t1", fromSection: "s1", toSection: "s2", sortOrder: 4 }, undefined],
     ]);
     expect(vi.mocked(emitEvent)).not.toHaveBeenCalled();
   });
@@ -443,7 +452,7 @@ describe("publishTaskChange", () => {
     const socket = new RecordingSocket();
     vi.mocked(getRealtimeSocketService).mockReturnValue(socket);
     await publishTaskChange(prisma, { kind: "deleted", task: snapshot(), actorId: null });
-    expect(socket.calls).toEqual([["ws1", "task:deleted", { taskId: "t1", projectId: "p1" }, undefined]]);
+    expect(socket.calls).toEqual([[ABOUT, "task:deleted", { taskId: "t1", projectId: "p1" }, undefined]]);
     expect(vi.mocked(emitEvent).mock.calls[0]).toEqual([prisma, "ws1", "task.deleted", { id: "t1", projectId: "p1" }]);
   });
 

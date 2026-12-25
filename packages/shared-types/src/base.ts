@@ -401,11 +401,12 @@ export type BaseView = {
 
 // ─── Socket events ──────────────────────────────────────────
 
+/** Everybody in the workspace gets them, guests too, and tables are closed to guests: ids only, no names or values. */
 export type BaseSocketEvent =
-  | { type: "base:table_updated"; workspaceId: string; table: BaseTable }
+  | { type: "base:table_updated"; workspaceId: string; tableId: string }
   | { type: "base:table_deleted"; workspaceId: string; tableId: string }
-  | { type: "base:field_updated"; workspaceId: string; tableId: string; field: BaseField }
-  | { type: "base:record_upserted"; workspaceId: string; tableId: string; record: BaseRecord }
+  | { type: "base:field_updated"; workspaceId: string; tableId: string; fieldId: string; deleted?: boolean }
+  | { type: "base:record_upserted"; workspaceId: string; tableId: string; recordId: string }
   | { type: "base:record_deleted"; workspaceId: string; tableId: string; recordId: string }
   | {
       type: "base:records_bulk";
@@ -414,7 +415,7 @@ export type BaseSocketEvent =
       upserts: BaseRecord[];
       deletes: string[];
     }
-  | { type: "base:view_updated"; workspaceId: string; view: BaseView }
+  | { type: "base:view_updated"; workspaceId: string; viewId: string }
   | { type: "base:view_deleted"; workspaceId: string; viewId: string; createdById: string };
 
 // ─── 058 — view share + form + import + activity DTOs ───────

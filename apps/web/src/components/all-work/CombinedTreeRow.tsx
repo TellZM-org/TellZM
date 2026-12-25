@@ -120,14 +120,17 @@ function ProjectRow({
         <div className="h-full bg-success" style={{ width: `${pct}%` }} />
       </div>
       <span className="text-[10px] text-text-muted tabular-nums w-7 text-right">{pct}%</span>
-      <Link
-        href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${node.slug}`}
-        onClick={(e) => e.stopPropagation()}
-        className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-accent"
-        title="Open project"
-      >
-        <ExternalLink size={12} />
-      </Link>
+      {/* Without an address the project is closed: only the assigned tasks in it are here. */}
+      {node.slug !== "" && (
+        <Link
+          href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/projects/${node.slug}`}
+          onClick={(e) => e.stopPropagation()}
+          className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-accent"
+          title="Open project"
+        >
+          <ExternalLink size={12} />
+        </Link>
+      )}
     </div>
   );
 }

@@ -17,7 +17,7 @@
  *   1. hasCapability — the resolver directly, for a capability the role grants.
  *   2. Eleven representative routes from NINE route files covering every check
  *      family: requirePermission (permission-check), requireCapability,
- *      requireRecordAccess, task-access (task route), page permission + page
+ *      requireRecordAccess, project-access (task route), page permission + page
  *      create, project members (route-file lookup), tag, team, view-config,
  *      process drafts.
  *   3. Body-workspaceId attack on a requireCapability route: a member of B
@@ -241,7 +241,7 @@ describe("deactivated member (isActive=false) — resolver and routes", () => {
       await hasCapability(prisma, w.deactivated.id, wsId, "view_projects"),
       "deactivated ADMIN must hold no capabilities",
     ).toBe(false);
-    // CONTROL: A's active plain member (view_projects = "team") and owner keep theirs.
+    // CONTROL: A's active plain member (view_projects = "workspace") and owner keep theirs.
     expect(await hasCapability(prisma, w.world.a.member.id, wsId, "view_projects")).toBe(true);
     expect(await hasCapability(prisma, w.world.a.owner.id, wsId, "view_projects")).toBe(true);
   });

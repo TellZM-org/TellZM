@@ -6,7 +6,12 @@ import { workspaceDuplicationQueue } from "../services/workspace-duplication/que
 import type { JobState, DuplicateRequest } from "../services/workspace-duplication/types.js";
 import { assertDuplicationPreflight } from "../services/workspace-duplication/preflight.js";
 import { sendPlanError } from "../lib/service-result.js";
-import { authorizeDuplication, duplicationJobId, isJobActor } from "../services/workspace-duplication/access.js";
+import {
+  authorizeDuplication,
+  duplicationJobId,
+  isJobActor,
+  PROJECTS_CLOSED_MESSAGE,
+} from "../services/workspace-duplication/access.js";
 
 const EntitySchema = z.object({
   roles: z.enum(["skip", "include"]),
@@ -64,6 +69,7 @@ export default async function workspaceDuplicateRoute(fastify: FastifyInstance) 
           .status(403)
           .send(error("FORBIDDEN", "Only workspace owners and admins can duplicate a workspace"));
       }
+      if (authz === "projects_closed") return reply.status(403).send(error("FORBIDDEN", PROJECTS_CLOSED_MESSAGE));
       const reqPayload: DuplicateRequest = {
         sourceWorkspaceId: request.params.workspaceId,
         actorId: request.user.id,

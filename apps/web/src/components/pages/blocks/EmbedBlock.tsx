@@ -3,6 +3,9 @@
 import { useState, useCallback } from "react";
 import { Loader2, Settings, RefreshCw, Maximize2, Minimize2, Database, FolderKanban, BarChart3, MessageSquare, ExternalLink, AlertCircle, RotateCw } from "lucide-react";
 import { useEmbedData } from "../../../hooks/usePages";
+import { isClosedEntry } from "../../../lib/closed-entry";
+import { isClosedAnswer } from "../../../lib/closed-answer";
+import { EmbedEditMode } from "../embed/EmbedEditMode";
 import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 
@@ -73,6 +76,8 @@ export function EmbedBlock({ block, readOnly, onUpdate, unsaved = false }: Props
 
   const query = useEmbedData(pageId || undefined, sourceId && !unsaved ? block.id : undefined);
   const { data, isError } = query;
+  // Closed and deleted look the same: the text must not say which of the two it is.
+  const unavailable = !unsaved && (isClosedEntry(data) || isClosedAnswer(query.error));
   const isLoading = query.isLoading || (unsaved && sourceId !== "");
 
   const embedData = data as Record<string, unknown> | undefined;
@@ -173,6 +178,11 @@ export function EmbedBlock({ block, readOnly, onUpdate, unsaved = false }: Props
             <Loader2 size={20} className="animate-spin text-accent" />
             <span className="text-xs text-text-muted">Loading data...</span>
           </div>
+        ) : unavailable ? (
+          <div className="flex flex-col items-center justify-center py-12 px-6 gap-2 text-center">
+            <SourceIcon size={24} className="text-text-muted/30" aria-hidden />
+            <span className="text-sm text-text-muted">This content is not available. It was deleted, or you do not have access to it.</span>
+          </div>
         ) : isError && !unsaved ? (
           <div className="flex flex-col items-center justify-center py-12 gap-2">
             <AlertCircle size={20} className="text-danger" />
@@ -185,18 +195,24 @@ export function EmbedBlock({ block, readOnly, onUpdate, unsaved = false }: Props
             <span className="text-sm text-text-muted">No data found</span>
             {warnings.length > 0 && <span className="text-xs text-warning">{warnings[0]}</span>}
           </div>
-        ) : sourceType === "routine" ? (
-          <EmbedRoutineView records={records as any} routine={routine as any} aggregations={aggregations} editMode={viewConfig.editMode ?? "readonly"} layout={viewConfig.layout ?? "checklist"} />
-        ) : sourceType === "project" ? (
-          <EmbedProjectView records={records} editMode={viewConfig.editMode ?? "readonly"} sourceId={sourceId} />
-        ) : sourceType === "report" ? (
-          <EmbedReportView records={records} report={report} />
-        ) : sourceType === "space" ? (
-          <EmbedSpaceView records={records} editMode={viewConfig.editMode ?? "readonly"} />
-        ) : viewConfig.layout === "kanban" ? (
-          <EmbedKanbanView records={records} groupByFieldId={viewConfig.groupByFieldId ?? ""} fields={fields} editMode={viewConfig.editMode ?? "readonly"} sourceId={sourceId} />
         ) : (
-          <EmbedTableView fields={fields} records={records} aggregations={aggregations} editMode={viewConfig.editMode ?? "readonly"} sourceId={sourceId} />
+          <EmbedEditMode sourceType={sourceType} setting={viewConfig.editMode}>
+            {(editMode) =>
+              sourceType === "routine" ? (
+                <EmbedRoutineView records={records as any} routine={routine as any} aggregations={aggregations} editMode={editMode} layout={viewConfig.layout ?? "checklist"} />
+              ) : sourceType === "project" ? (
+                <EmbedProjectView records={records} editMode={editMode} sourceId={sourceId} />
+              ) : sourceType === "report" ? (
+                <EmbedReportView records={records} report={report} />
+              ) : sourceType === "space" ? (
+                <EmbedSpaceView records={records} editMode={editMode} />
+              ) : viewConfig.layout === "kanban" ? (
+                <EmbedKanbanView records={records} groupByFieldId={viewConfig.groupByFieldId ?? ""} fields={fields} editMode={editMode} sourceId={sourceId} />
+              ) : (
+                <EmbedTableView fields={fields} records={records} aggregations={aggregations} editMode={editMode} sourceId={sourceId} />
+              )
+            }
+          </EmbedEditMode>
         )}
       </div>
     </div>

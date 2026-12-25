@@ -599,7 +599,9 @@ export async function buildMcpServer(
       // serialize results as JSON). Tell the handler, so it can skip reading
       // bytes that would only be thrown away.
       // A page version a live write forces records the assistant as its source (spec 079, m4).
-      const data = await withWriteSource("MCP", () => tool.handler(args, via === "direct" ? ctx : { ...ctx, canReturnImages: false }));
+      const data = await withWriteSource("MCP", () =>
+        tool.handler(args, { ...ctx, purpose: isReadTool(tool) ? "read" : "change", ...(via === "direct" ? {} : { canReturnImages: false }) }),
+      );
       // Auto-snapshot any versioned-entity mutation (best-effort; the helper
       // swallows its own errors). Awaited so the snapshot row lands before the
       // invocation log.

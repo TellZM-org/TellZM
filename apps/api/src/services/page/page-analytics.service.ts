@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PageViewDTO } from "@axon/shared-types";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
 
 export async function recordView(
   prisma: PrismaClient,
@@ -126,10 +127,13 @@ type WorkspaceStats = {
 export async function getWorkspaceStats(
   prisma: PrismaClient,
   workspaceId: string,
+  userId: string,
   dateRange?: { from: Date; to: Date },
 ): Promise<ServiceResult<WorkspaceStats>> {
+  const access = await getPageAccess(prisma, userId, workspaceId);
   const viewWhere = {
     workspaceId,
+    page: pageWhere(access),
     ...(dateRange
       ? { createdAt: { gte: dateRange.from, lte: dateRange.to } }
       : {}),
@@ -159,7 +163,7 @@ export async function getWorkspaceStats(
   }));
 
   const stalestPages = await prisma.page.findMany({
-    where: { workspaceId, deletedAt: null },
+    where: pageWhere(access, { deletedAt: null }),
     orderBy: { updatedAt: "asc" },
     take: 10,
     select: { id: true, title: true, updatedAt: true },
@@ -167,7 +171,7 @@ export async function getWorkspaceStats(
 
   const commentsByPage = await prisma.pageComment.groupBy({
     by: ["pageId"],
-    where: { page: { workspaceId } },
+    where: { page: pageWhere(access) },
     _count: true,
     orderBy: { _count: { pageId: "desc" } },
     take: 10,

@@ -347,7 +347,7 @@ describe("pages actions — form submit and button actions refuse cross-workspac
 
   // ── deactivated colleagues — same workspace, not another tenant ──────────
 
-  it("(b)(c) control: a deactivated colleague stays assignable and notifiable in their own workspace", async () => {
+  it("(b)(c) control: a deactivated colleague does not stop the button, but gets neither task nor message", async () => {
     const button = await prisma.pageBlock.create({
       data: {
         pageId: rows.aPage.id,
@@ -365,6 +365,7 @@ describe("pages actions — form submit and button actions refuse cross-workspac
     });
     // The member has since been deactivated — but holds a membership row in
     // the button's own workspace, so the button keeps working for its users.
+    // Nobody is given a task or told about a page they cannot open (spec 086).
     await prisma.workspaceMember.update({
       where: { workspaceId_userId: { workspaceId: w.a.workspace.id, userId: w.a.member.id } },
       data: { isActive: false },
@@ -373,9 +374,12 @@ describe("pages actions — form submit and button actions refuse cross-workspac
     setActingUser(w.a.owner);
     const res = await app.inject({ method: "POST", url: `/pages/${rows.aPage.id}/blocks/${button.id}/execute` });
     expect(res.statusCode).toBe(200);
-    const task = await prisma.task.findFirst({ where: { projectId: rows.aProject.id, title: "left-the-team task" } });
-    expect(task?.assigneeId).toBe(w.a.member.id);
-    expect(await prisma.notification.count({ where: { userId: w.a.member.id, title: "left-the-team notify" } })).toBe(1);
+    expect(res.json().data).toMatchObject([
+      { type: "create_task", status: "error", error: "This person is not a member of the workspace" },
+      { type: "send_notification", status: "ok", data: { notified: 0 } },
+    ]);
+    expect(await prisma.task.count({ where: { title: "left-the-team task" } })).toBe(0);
+    expect(await prisma.notification.count({ where: { userId: w.a.member.id, title: "left-the-team notify" } })).toBe(0);
   });
 
   // ── open_page — the target page must be of the button's own workspace ────

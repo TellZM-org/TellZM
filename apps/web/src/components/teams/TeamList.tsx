@@ -13,6 +13,7 @@ import {
   UserCircle,
 } from "lucide-react";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { changeErrorText } from "../../lib/access-loss";
 
 type TeamListProps = {
   workspaceId: string;
@@ -25,6 +26,8 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
   const { data: teams, isLoading } = useTeams(workspaceId);
   const createMutation = useCreateTeam(workspaceId);
   const deleteMutation = useDeleteTeam(workspaceId);
+
+  const deleteError = changeErrorText(deleteMutation.error, "The team could not be deleted.");
 
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -83,6 +86,11 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">
+        {deleteError && (
+          <p role="alert" className="mb-4 text-sm text-danger">
+            {deleteError}
+          </p>
+        )}
         {/* Inline create form */}
         {showCreate && (
           <div className="flex items-center gap-2 mb-4 p-3 bg-surface border border-border rounded-lg">
@@ -227,7 +235,8 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
                             <div className="flex gap-2">
                               <button
                                 onClick={() => handleDelete(team.id)}
-                                className="px-2 py-1 text-xs text-white bg-danger rounded transition-colors hover:bg-danger/80"
+                                disabled={deleteMutation.isPending}
+                                className="px-2 py-1 text-xs text-white bg-danger rounded transition-colors hover:bg-danger/80 disabled:opacity-50"
                               >
                                 Delete
                               </button>

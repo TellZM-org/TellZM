@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
+import { useParams } from "next/navigation";
 import { MoreHorizontal, Copy, Trash2, FolderInput, CopyPlus, Lock, Clock, Tag, X } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -8,10 +9,11 @@ import { DatePicker } from "../ui/DatePicker";
 import { MemberPicker } from "../ui/MemberPicker";
 import { BucketPicker } from "../buckets/BucketPicker";
 import { TeamPicker } from "../teams/TeamPicker";
-import { useUpdateTask, useDeleteTask } from "../../hooks/useTasks";
+import { taskPath } from "@axon/shared-types";
+import { useUpdateTask, useDeleteTask, type TaskDetailData } from "../../hooks/useTasks";
+import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useSections } from "../../hooks/useProjects";
 import { useReopenTask } from "../../hooks/useProcessTemplates";
-import { useTaskPanel } from "../../hooks/useTaskPanel";
 import { useToast } from "../ui/Toast";
 import { ApiError, api } from "../../lib/api-client";
 import { ErrorReasonModal } from "../process/ErrorReasonModal";
@@ -21,8 +23,6 @@ type ChecklistBlockedDetails = {
   blockingItems: Array<{ id: string; title: string; sortOrder: number }>;
 };
 
-type TaskRecord = Record<string, unknown>;
-type ChecklistMini = { isCompleted: boolean; mandatory?: boolean };
 
 const PRIORITIES = [
   { value: "URGENT", label: "Urgent", color: "bg-priority-urgent" },
@@ -32,34 +32,42 @@ const PRIORITIES = [
   { value: "NONE", label: "None", color: "bg-priority-none" },
 ];
 
-const STATUS_LABEL_BY_KEY = Object.fromEntries(STATUS_COLUMNS.map((s) => [s.key, s.label]));
+const STANDARD_STATUSES = STATUS_COLUMNS.map((s) => ({ value: s.key, label: s.label }));
+
+type TaskTagEntry = { tag: { id: string; name: string; color: string | null } };
 
 type TaskHeaderProps = {
-  task: TaskRecord;
+  task: TaskDetailData & { startDate?: string | null; teamId?: string | null; estimateMinutes?: number | null; tags?: TaskTagEntry[] };
   members: { userId: string; name: string | null; avatarUrl: string | null }[];
+  onOpenTask: (taskId: string) => void;
+  onClose: () => void;
 };
 
-export function TaskHeader({ task, members }: TaskHeaderProps) {
-  const taskId = task["id"] as string;
-  const [title, setTitle] = useState((task["title"] as string) ?? "");
+export function TaskHeader({ task, members, onOpenTask, onClose }: TaskHeaderProps) {
+  const taskId = task.id;
+  // The project is closed to the person: nothing that needs more of it than this task.
+  const taskOnly = task.access === "assignment";
+  const statuses = task.project?.statuses ?? STANDARD_STATUSES;
+  const params = useParams<{ workspaceSlug?: string }>();
+  const companySlug = useCompanySlug();
+  const [title, setTitle] = useState(task.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [blockedItems, setBlockedItems] = useState<ChecklistBlockedDetails["blockingItems"] | null>(null);
   const [reopenPrompt, setReopenPrompt] = useState<{ targetStatus: string } | null>(null);
   const updateTask = useUpdateTask();
   const deleteTask = useDeleteTask();
   const reopenTask = useReopenTask();
-  const { closeTask, openTask } = useTaskPanel();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const handleDeleteTask = () => {
-    if (!window.confirm(`Delete "${task["title"]}"? Subtasks, comments, checklist items and attachments will be deleted with it. You can restore from Trash within 30 days.`)) {
+    if (!window.confirm(`Delete "${task.title}"? Subtasks, comments, checklist items and attachments will be deleted with it. You can restore from Trash within 30 days.`)) {
       return;
     }
     deleteTask.mutate(taskId, {
       onSuccess: () => {
         toast("success", "Task deleted — restore from Trash within 30 days");
-        closeTask();
+        onClose();
       },
       onError: (err: unknown) => {
         const msg = err instanceof ApiError ? err.message : "Failed to delete task";
@@ -74,7 +82,7 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
       toast("success", "Task duplicated");
       // Open the new task so the user lands in its detail panel.
-      if (dupe?.id) openTask(dupe.id);
+      if (dupe?.id) onOpenTask(dupe.id);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Failed to duplicate";
       toast("error", msg);
@@ -83,28 +91,22 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
 
   const handleCopyLink = async () => {
     try {
-      const url = window.location.href.includes("taskId=")
-        ? window.location.href
-        : `${window.location.origin}${window.location.pathname}?taskId=${taskId}`;
-      await navigator.clipboard.writeText(url);
+      const path = params?.workspaceSlug ? taskPath(params.workspaceSlug, taskId, companySlug) : window.location.pathname;
+      await navigator.clipboard.writeText(`${window.location.origin}${path}`);
       toast("success", "Link copied to clipboard");
     } catch {
       toast("error", "Could not copy link");
     }
   };
 
-  const currentStatus = (task["status"] as string) ?? "todo";
+  const currentStatus = task.status;
   // Whether this task belongs to a process template instance — used to decide
   // if the reopen reason is required vs. optional.
-  const projectProcessTemplateId =
-    ((task["project"] as Record<string, unknown> | undefined)?.["processTemplateId"] as
-      | string
-      | null
-      | undefined) ?? null;
+  const projectProcessTemplateId = task.project?.processTemplateId ?? null;
 
   // Checklist completion % — shown next to the status badge so the user sees
   // process progress without scrolling to the checklist section.
-  const checklistItems = (task["checklistItems"] as ChecklistMini[] | undefined) ?? [];
+  const checklistItems = task.checklistItems ?? [];
   const checklistTotal = checklistItems.length;
   const checklistDone = checklistItems.filter((i) => i.isCompleted).length;
   const checklistPct =
@@ -112,7 +114,7 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
 
   const saveTitle = () => {
     setIsEditingTitle(false);
-    if (title.trim() && title !== task["title"]) {
+    if (title.trim() && title !== task.title) {
       updateTask.mutate({ taskId, data: { title: title.trim() } });
     }
   };
@@ -181,8 +183,8 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button className="flex items-center gap-1.5 px-2 py-1 text-xs rounded-md text-text-muted hover:bg-surface-2">
-              <div className={`w-2 h-2 rounded-full ${PRIORITIES.find((p) => p.value === task["priority"])?.color ?? "bg-priority-none"}`} />
-              {(task["priority"] as string) ?? "None"}
+              <div className={`w-2 h-2 rounded-full ${PRIORITIES.find((p) => p.value === task.priority)?.color ?? "bg-priority-none"}`} />
+              {task.priority}
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
@@ -205,15 +207,15 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button className="px-2 py-0.5 text-xs rounded-full bg-surface-2 text-text hover:bg-accent/20 transition-colors">
-              {STATUS_LABEL_BY_KEY[(task["status"] as string) ?? "todo"] ?? (task["status"] as string)}
+              {statuses.find((s) => s.value === task.status)?.label ?? task.status}
             </button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="bg-surface border border-border rounded-lg shadow-lg p-1 z-50" sideOffset={4}>
-              {STATUS_COLUMNS.map((s) => (
+              {statuses.map((s) => (
                 <DropdownMenu.Item
-                  key={s.key}
-                  onClick={() => changeStatus(s.key)}
+                  key={s.value}
+                  onClick={() => changeStatus(s.value)}
                   className="px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
                 >
                   {s.label}
@@ -242,13 +244,15 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
         {/* Assignee */}
         <MemberPicker
           members={members}
-          value={(task["assigneeId"] as string | null) ?? null}
+          value={task.assigneeId}
+          projectId={taskOnly ? undefined : task.projectId}
+          workspaceId={task.workspaceId}
           onChange={(userId) => updateTask.mutate({ taskId, data: { assigneeId: userId } })}
         />
 
         {/* Due date */}
         <DatePicker
-          value={task["dueDate"] ? new Date(task["dueDate"] as string) : null}
+          value={task.dueDate ? new Date(task.dueDate) : null}
           onChange={(date) => updateTask.mutate({ taskId, data: { dueDate: date?.toISOString() ?? null } })}
           placeholder="Due date"
         />
@@ -258,23 +262,23 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
 
         {/* Team (workspace-level) */}
         <TeamPicker
-          workspaceId={task["workspaceId"] as string}
+          workspaceId={task.workspaceId}
           entityType="task"
           entityId={taskId}
-          currentTeamId={(task["teamId"] as string) ?? null}
+          currentTeamId={task.teamId ?? null}
           compact
         />
 
         {/* Start date */}
         <DatePicker
-          value={task["startDate"] ? new Date(task["startDate"] as string) : null}
+          value={task.startDate ? new Date(task.startDate) : null}
           onChange={(date) => updateTask.mutate({ taskId, data: { startDate: date?.toISOString() ?? null } })}
           placeholder="Start date"
         />
 
         {/* Estimate */}
         <EstimateInput
-          value={(task["estimateMinutes"] as number | null) ?? null}
+          value={task.estimateMinutes ?? null}
           onChange={(mins) => updateTask.mutate({ taskId, data: { estimateMinutes: mins } })}
         />
       </div>
@@ -282,18 +286,20 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
       {/* Second row: Section, Tags */}
       <div className="flex flex-wrap items-center gap-2">
         {/* Section */}
-        <SectionPicker
-          projectId={(task["projectId"] as string) ?? ""}
-          sectionId={(task["sectionId"] as string | null) ?? null}
-          subSectionId={(task["subSectionId"] as string | null) ?? null}
-          onChange={(sectionId, subSectionId) => updateTask.mutate({ taskId, data: { sectionId, subSectionId } })}
-        />
+        {!taskOnly && (
+          <SectionPicker
+            projectId={task.projectId}
+            sectionId={task.sectionId}
+            subSectionId={task.subSectionId}
+            onChange={(sectionId, subSectionId) => updateTask.mutate({ taskId, data: { sectionId, subSectionId } })}
+          />
+        )}
 
         {/* Tags */}
         <TagManager
           taskId={taskId}
-          workspaceId={(task["workspaceId"] as string) ?? ""}
-          currentTags={(task["tags"] as Array<{ tag: { id: string; name: string; color: string | null } }> | undefined) ?? []}
+          workspaceId={task.workspaceId}
+          currentTags={task.tags ?? []}
         />
 
         {/* Overflow menu */}
@@ -306,12 +312,14 @@ export function TaskHeader({ task, members }: TaskHeaderProps) {
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content className="bg-surface border border-border rounded-lg shadow-lg p-1 z-50 w-48" sideOffset={4} align="end">
-              <DropdownMenu.Item
-                onSelect={() => { void handleDuplicateTask(); }}
-                className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
-              >
-                <CopyPlus size={14} /> Duplicate
-              </DropdownMenu.Item>
+              {!taskOnly && (
+                <DropdownMenu.Item
+                  onSelect={() => { void handleDuplicateTask(); }}
+                  className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
+                >
+                  <CopyPlus size={14} /> Duplicate
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item
                 onSelect={() => { void handleCopyLink(); }}
                 className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
@@ -420,7 +428,7 @@ function SectionPicker({ projectId, sectionId, subSectionId, onChange }: {
 function TagManager({ taskId, workspaceId, currentTags }: {
   taskId: string;
   workspaceId: string;
-  currentTags: Array<{ tag: { id: string; name: string; color: string | null } }>;
+  currentTags: TaskTagEntry[];
 }) {
   const [adding, setAdding] = useState(false);
   const qc = useQueryClient();

@@ -105,8 +105,8 @@ export type LiveDeps = {
   now: () => number;
   /** One-shot timers (debounce, persist, renewal, drop, bounds). Default: unref'd `setTimeout`. */
   schedule?: LiveScheduler;
-  /** `page:updated {pageId}` to the workspace room after a projection. Default: not sent. */
-  emitToWorkspace?: SocketService["emitToWorkspace"];
+  /** After a projection: `page:updated {pageId}` to the people who can open the page. Default: not sent. */
+  pageUpdated?: (page: { pageId: string; workspaceId: string }) => Promise<void> | void;
   /**
    * An event to some sockets of a page's room (the `page:notice` of a server
    * write). Only sockets that are members of the room receive it; the others
@@ -578,7 +578,7 @@ async function onePass(live: LiveDoc, inn: Internals): Promise<PassResult> {
       schedulePersist(live, inn);
     }
     await afterProjection(
-      { prisma: deps.prisma, redis: deps.redis, emitToWorkspace: deps.emitToWorkspace, warn: (obj, msg) => log.warn(obj, msg) },
+      { prisma: deps.prisma, redis: deps.redis, pageUpdated: deps.pageUpdated, warn: (obj, msg) => log.warn(obj, msg) },
       { pageId: live.pageId, workspaceId: outcome.workspaceId },
       actorId,
     );

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CompanyBillingDiscount, PublicPlanOffer } from "./billing-offers.js";
 
 // ─── ENUMS (matching Prisma schema) ───────────────────────────
 
@@ -188,6 +189,9 @@ export const CheckoutInputSchema = z.object({
   planKey: z.string().min(1),
   interval: BillingIntervalSchema,
   currency: BillingCurrencySchema,
+  // Spec 085: the entered code, and the first payment the owner was shown.
+  code: z.string().trim().min(1).max(80).optional(),
+  expectedFirstPayment: z.number().int().min(0).optional(),
 });
 
 export type CompanyCheckoutInput = z.infer<typeof CheckoutInputSchema>;
@@ -338,10 +342,12 @@ export type ResourceUsage = {
 
 export type CompanyBillingUsage = {
   workspaces: ResourceUsage;
-  projects: ResourceUsage;
+  /** For people who manage the plan: the total would tell others about projects closed to them (spec 086). */
+  projects?: ResourceUsage;
   workflows: ResourceUsage;
   integrations: ResourceUsage;
-  pages: ResourceUsage;
+  /** As `projects`. */
+  pages?: ResourceUsage;
   tables: ResourceUsage;
   spaces: ResourceUsage;
   forms: ResourceUsage;
@@ -366,6 +372,8 @@ export type CompanyBillingSubscriptionInfo = {
   currentPeriodEnd: string;
   cancelAtPeriodEnd: boolean;
   graceEndsAt: string | null;
+  /** The running discount (spec 085). Every member who may read the page gets it. */
+  discount?: CompanyBillingDiscount | null;
 };
 
 export type CompanyBillingGrantInfo = {
@@ -408,7 +416,8 @@ export type CompanyBillingSummary = {
   grant: CompanyBillingGrantInfo | null;
   seats: CompanyBillingSeatsInfo;
   usage: CompanyBillingUsage;
-  storage: CompanyBillingStorageUsage;
+  /** As `usage.projects`: files of closed projects count too. */
+  storage: CompanyBillingStorageUsage | null;
   capabilities: CompanyBillingCapabilities;
   canManage: boolean;
 };
@@ -432,6 +441,8 @@ export type OfferedPlan = {
   limits: PlanLimits;
   guestAllowancePerSeat: number;
   prices: OfferedPlanPrices;
+  /** Offers that apply by themselves now, only on GET /public/plans (spec 085). */
+  offers?: PublicPlanOffer[];
 };
 
 // ─── PUBLIC PLANS (spec 078 T122, GET /public/plans) ──────────

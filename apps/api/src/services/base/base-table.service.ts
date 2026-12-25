@@ -5,6 +5,7 @@ import type { DetailedResult, ServiceResult } from "../../lib/service-result.js"
 import { assertCanAssignTo, AssignmentNotAuthorizedError } from "../asset-assignment.service.js";
 import { requireCompanyRole } from "../../lib/company-access.js";
 import { assertCanCreate } from "../../edition/entitlements.js";
+import { tableWhere } from "./table-access.js";
 
 function tableFromDb(row: {
   id: string;
@@ -39,12 +40,13 @@ function tableFromDb(row: {
 
 export async function listTables(
   prisma: PrismaClient,
+  viewerId: string,
   workspaceId: string,
   opts: { includeDeleted?: boolean } = {},
 ): Promise<ServiceResult<Array<BaseTable & { recordCount: number }>>> {
   const rows = await prisma.baseTable.findMany({
     where: {
-      workspaceId,
+      AND: [await tableWhere(prisma, viewerId, workspaceId)],
       ...(opts.includeDeleted ? {} : { deletedAt: null }),
       NOT: [
         { name: { startsWith: "__system_" } },

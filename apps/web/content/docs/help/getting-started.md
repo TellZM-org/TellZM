@@ -16,6 +16,7 @@ Everybody else joins with an invitation. See [Inviting people](/docs/help/seats-
 
 ## Move around the app
 
+- **A guide through TellZM**: click **Help** at the bottom of the left sidebar and choose **Show me around**. Short chapters open the real screens and explain them. The guide also opens by itself the first time you are in a workspace. A tick marks the chapters you have finished.
 - **Workspaces**: change the workspace at the top of the left sidebar.
 - **Modules**: the sidebar shows **Your work**, **Get Things Done**, **Projects**, **Routines**, **Calendar**, **Apps**, **Forms**, **Whiteboards**, **Diagrams**, **Data**, **Formulas**, **Reports**, **Processes**, **Workflows**, **Spaces** and **Pages**. Your role in the workspace decides which of them you see.
 - **Search**: press `Cmd+K` (Mac) or `Ctrl+K` (Windows and Linux) to find tasks, projects, actions and help pages.

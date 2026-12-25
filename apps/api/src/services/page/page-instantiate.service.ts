@@ -5,10 +5,13 @@ import { assertCanCreate } from "../../edition/entitlements.js";
 import { resolveTemplateVariables } from "../../lib/token-resolver.js";
 import { filterBlockTree } from "./page-condition.service.js";
 import { executeTemplateActions } from "./page-template-action.service.js";
+import { publishProjectsCreated } from "../project-events.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
 import { createBlocksRaw } from "./page-block.service.js";
 import { readTemplateBlocks } from "./template-blocks.js";
 import { rowsOfDocument } from "./document-rows.js";
+import { checkPageAccess } from "./page-permission.service.js";
+import { openPlace, scheduledPlace } from "./page-place.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -113,15 +116,15 @@ export async function instantiateTemplate(
   // gets the same rule). A workspace id in the BODY names a DESTINATION, so
   // membership of it is verified here: a stranger of the target workspace
   // answers the same NOT_FOUND as a missing template, and a guest is refused
-  // the write (§2a "member other than guest") with 403. The destination
-  // parentPageId, when given, must be a page of that workspace.
+  // the write (§2a "member other than guest") with 403. The destination, a
+  // page above or a project, must be of that workspace and open to the caller.
   //
   // `opts.system` marks a system-triggered run (the schedule worker): the
   // schedule belongs to the workspace, so the run keeps going when its creator
   // has been deactivated, removed or demoted to guest. Only the caller-standing
   // checks are skipped — the target workspace must still be GIVEN (no
-  // first-membership fallback), and the template, parentPageId, idempotency and
-  // billing checks all still apply.
+  // first-membership fallback), the destination must be of that workspace, and
+  // the template, idempotency and billing checks all still apply.
   let resolvedWorkspaceId: string | null | undefined = template.workspaceId ?? input.workspaceId;
   if (!resolvedWorkspaceId && !opts.system) {
     const fallback = await prisma.workspaceMember.findFirst({
@@ -156,28 +159,23 @@ export async function instantiateTemplate(
     }
   }
 
-  if (input.parentPageId) {
-    const parent = await prisma.page.findFirst({
-      where: { id: input.parentPageId, deletedAt: null },
-      select: { workspaceId: true },
-    });
-    if (!parent || parent.workspaceId !== workspaceId) {
-      return { error: "NOT_FOUND", message: "Parent page not found" };
-    }
-  }
+  const destination = { workspaceId, parentPageId: input.parentPageId, projectId: input.projectId };
+  const place = await (opts.system ? scheduledPlace(prisma, destination) : openPlace(prisma, { ...destination, userId }));
+  if ("error" in place) return place;
 
   // Idempotent replay, AFTER the caller's standing is verified and bound to
   // the RESOLVED TARGET workspace: the key is globally unique across
   // TemplateInstance rows, so a member of B repeating a key first used against
   // A gets a bare VALIDATION error — never A's page id or title — and creates
-  // nothing. Only a replay for the SAME target workspace returns the page.
+  // nothing. Only a replay for the SAME target workspace returns the page, and
+  // only to somebody who can open it.
   if (input.idempotencyKey) {
     const existing = await prisma.templateInstance.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
       include: { page: { select: { id: true, title: true, workspaceId: true } } },
     });
     if (existing) {
-      if (existing.page.workspaceId === workspaceId) {
+      if (existing.page.workspaceId === workspaceId && (await checkPageAccess(prisma, existing.page.id, userId, "view", { allowDeleted: true }))) {
         return { data: { page: existing.page, actions: [], warnings: ["Duplicate request — returning existing page"] } };
       }
       return { error: "VALIDATION", message: "Idempotency key already used" };
@@ -197,7 +195,7 @@ export async function instantiateTemplate(
       data: {
         workspaceId,
         parentPageId: input.parentPageId ?? null,
-        projectId: input.projectId ?? null,
+        projectId: place.projectId,
         title,
         icon: template.icon,
         ownerId: userId,
@@ -225,7 +223,9 @@ export async function instantiateTemplate(
       { onUnrecognised: "keep" },
     );
 
-    const actionResults = await executeTemplateActions(tx, actions, input.variableValues, userId, workspaceId, page.id, taskChanges);
+    const actionResults = await executeTemplateActions(tx, actions, input.variableValues, userId, workspaceId, page.id, taskChanges, {
+      scheduled: opts.system === true,
+    });
 
     await tx.templateInstance.create({
       data: {
@@ -246,6 +246,11 @@ export async function instantiateTemplate(
     return { page: { id: page.id, title: page.title }, actions: actionResults, warnings };
   });
 
+  const projectIds = result.actions.flatMap(({ type, output }) => {
+    if (type !== "create_project" || typeof output !== "object" || output === null || !("projectId" in output)) return [];
+    return typeof output.projectId === "string" ? [output.projectId] : [];
+  });
+  await publishProjectsCreated(prisma, workspaceId, projectIds);
   await publishTaskChanges(prisma, taskChanges);
   return { data: result };
 }

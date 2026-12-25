@@ -24,10 +24,16 @@ export type AccessChangedHooks = {
 };
 
 let hooks: AccessChangedHooks | null = null;
+/** The live rooms of boards: a board on a page follows the page. Gets the person, or null when a page changed. */
+let boardHook: ((userId: string | null) => void) | null = null;
 
 /** Installs (or, with null, removes) the hooks; one room per process. */
 export function setAccessChangedHooks(next: AccessChangedHooks | null): void {
   hooks = next;
+}
+
+export function setBoardAccessHook(next: ((userId: string | null) => void) | null): void {
+  boardHook = next;
 }
 
 /** True while `candidate` is the installed set (a stopping room removes only its own). */
@@ -47,6 +53,7 @@ function call<T>(hook: ((arg: T) => Promise<void> | void) | undefined, arg: T): 
 
 export function notifyPageAccessChanged(pageId: string): void {
   call(hooks?.page, pageId);
+  boardHook?.(null);
 }
 
 export function notifyPagesAccessChanged(pageIds: Iterable<string>): void {
@@ -55,6 +62,7 @@ export function notifyPagesAccessChanged(pageIds: Iterable<string>): void {
 
 export function notifyUserAccessChanged(userId: string): void {
   call(hooks?.user, userId);
+  boardHook?.(userId);
 }
 
 /**

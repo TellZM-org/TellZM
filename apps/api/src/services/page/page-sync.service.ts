@@ -5,6 +5,8 @@ import { deleteBlock, insertBlock, updateBlock } from "./page-block.service.js";
 import { newServerBlockId } from "./live/projection.js";
 import { currentLiveDeps, whenBlockSettled } from "./live/registry.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
+import { checkPageAccess } from "./page-permission.service.js";
 
 /** A warning of the synced-block writers: what failed, never the content. */
 function warn(obj: Record<string, unknown>, msg: string): void {
@@ -51,8 +53,9 @@ export async function insertSyncRef(
 
   // A sync ref copies the canonical block's content onto the host page and
   // keeps live-tracking it (spec 078): a canonical block from another
-  // workspace must be refused, same answer as a missing one.
-  if (canonical.page.workspaceId !== hostPage.workspaceId) {
+  // workspace must be refused, same answer as a missing one. So must a block of
+  // a page the person cannot read (spec 086 R15).
+  if (canonical.page.workspaceId !== hostPage.workspaceId || !(await checkPageAccess(prisma, canonical.pageId, input.userId, "view"))) {
     return { error: "NOT_FOUND", message: "Canonical block not found" };
   }
 
@@ -119,19 +122,19 @@ function referenceOnceStored(prisma: PrismaClient, canonicalBlockId: string, hos
 }
 
 // ─── Update Canonical ──────────────────────────────────────────
-// Updates the canonical block content/props, returns host page IDs for broadcast
+// Updates the canonical block content/props, returns host page IDs for broadcast.
+// Every host follows, also one on a page closed to the person: its author put the
+// copy there to follow this block. `readableHostPageIds` is what the person is told.
 
 export async function updateCanonical(
   prisma: PrismaClient,
   canonicalBlockId: string,
   content: unknown,
-  props?: Record<string, unknown>,
-  /** Who made the change; the block's last editor when not given. */
-  actorId?: string,
-): Promise<ServiceResult<{ hostPageIds: string[] }>> {
+  props: Record<string, unknown> | undefined,
+  actorId: string,
+): Promise<ServiceResult<{ hostPageIds: string[]; readableHostPageIds: string[] }>> {
   const block = await prisma.pageBlock.findUnique({ where: { id: canonicalBlockId } });
   if (!block) return { error: "NOT_FOUND", message: "Canonical block not found" };
-  const updatedById = actorId ?? block.updatedById ?? block.createdById;
 
   // Get all synced references
   const refs = await prisma.syncedBlockRef.findMany({
@@ -147,7 +150,7 @@ export async function updateCanonical(
   const canonical = await updateBlock(prisma, canonicalBlockId, {
     ...(content !== undefined ? { content } : {}),
     ...(props ? { props } : {}),
-    updatedById,
+    updatedById: actorId,
   });
   if ("error" in canonical) return canonical;
   const storedContent = content !== undefined ? canonical.data.content : undefined;
@@ -157,7 +160,7 @@ export async function updateCanonical(
     const host = await updateBlock(prisma, ref.hostBlockId, {
       ...(storedContent !== undefined ? { content: storedContent } : {}),
       ...(props ? { props: { ...props, _syncedFrom: canonicalBlockId } } : {}),
-      updatedById,
+      updatedById: actorId,
     });
     if (!("error" in host)) continue;
     if (host.error === PAGE_WRITE_PENDING) pending = host;
@@ -169,21 +172,29 @@ export async function updateCanonical(
   if (pending) return pending;
 
   const hostPageIds: string[] = [...new Set(refs.map((r: { hostBlockId: string; hostPageId: string }) => r.hostPageId))];
-  return { data: { hostPageIds } };
+  if (hostPageIds.length === 0) return { data: { hostPageIds, readableHostPageIds: [] } };
+  const { workspaceId } = await prisma.page.findUniqueOrThrow({ where: { id: block.pageId }, select: { workspaceId: true } });
+  const readable = await prisma.page.findMany({
+    where: pageWhere(await getPageAccess(prisma, actorId, workspaceId), { id: { in: hostPageIds } }),
+    select: { id: true },
+  });
+  return { data: { hostPageIds, readableHostPageIds: readable.map((page) => page.id) } };
 }
 
 // ─── List Hosts ────────────────────────────────────────────────
-// Returns host pages that reference a canonical block
+// Returns the host pages that reference a canonical block and that the person can read
 
 export async function listHosts(
   prisma: PrismaClient,
   canonicalBlockId: string,
+  viewerId: string,
 ): Promise<ServiceResult<Array<{ hostPageId: string; hostPageTitle: string; hostBlockId: string }>>> {
-  const block = await prisma.pageBlock.findUnique({ where: { id: canonicalBlockId } });
+  const block = await prisma.pageBlock.findUnique({ where: { id: canonicalBlockId }, select: { page: { select: { workspaceId: true } } } });
   if (!block) return { error: "NOT_FOUND", message: "Block not found" };
 
+  const access = await getPageAccess(prisma, viewerId, block.page.workspaceId);
   const refs = await prisma.syncedBlockRef.findMany({
-    where: { canonicalBlockId },
+    where: { canonicalBlockId, hostPage: pageWhere(access) },
     include: { hostPage: { select: { id: true, title: true } } },
   });
 
@@ -201,7 +212,8 @@ export async function listHosts(
 // like the lib/workspace-guard.ts resolvers (which cannot host it without
 // being edited). The canonical block's PAGE may be soft-deleted — those
 // callers are answered by the route's own checkPageAccess, as before — so only
-// a missing block/page returns null here.
+// a missing block/page returns null here, and `canonicalBlockInUrlOpens` below
+// only tells whether the page is closed to the caller.
 export async function resolveCanonicalBlock(
   prisma: PrismaClient,
   id: string,
@@ -211,4 +223,12 @@ export async function resolveCanonicalBlock(
     select: { page: { select: { workspaceId: true } } },
   });
   return block ? { workspaceId: block.page.workspaceId } : null;
+}
+
+/** `opens` of the guard for the same routes: a block of a page this person cannot read answers like a missing one. */
+export async function canonicalBlockInUrlOpens(prisma: PrismaClient, params: Record<string, string | undefined>, userId: string): Promise<boolean> {
+  const id = params["canonicalBlockId"];
+  if (id === undefined) return true;
+  const block = await prisma.pageBlock.findUnique({ where: { id }, select: { pageId: true } });
+  return block !== null && checkPageAccess(prisma, block.pageId, userId, "view", { allowDeleted: true });
 }

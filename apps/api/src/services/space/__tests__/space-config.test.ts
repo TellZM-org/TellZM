@@ -85,6 +85,7 @@ describe("space behaviour persistence", () => {
     });
     workspaceId = ws.id;
     userId = user.id;
+    await prisma.workspaceMember.create({ data: { workspaceId, userId, role: "MEMBER" } });
   });
 
   async function makeSpace(name: string): Promise<string> {

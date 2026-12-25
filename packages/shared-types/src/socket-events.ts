@@ -19,6 +19,17 @@ export type TaskMovedEvent = {
   sortOrder: number;
 };
 
+/** `task:left` (spec 086): the task went to another project. Sent to the project it left, without any content. */
+export type TaskLeftEvent = {
+  taskId: string;
+  projectId: string;
+};
+
+/** `access:changed` (spec 086): what the person may see changed. Sent to the person only; the client loads again. */
+export type AccessChangedEvent = {
+  workspaceId: string;
+};
+
 export type SectionReorderedEvent = {
   projectId: string;
   sections: { id: string; sortOrder: number }[];
@@ -42,12 +53,10 @@ export type SectionDeletedEvent = {
 export type PresenceUpdateEvent = {
   userId: string;
   view: string | null;
-  taskId?: string | null;
 };
 
 export type PresencePingPayload = {
   view: string;
-  taskId?: string | null;
 };
 
 export type WorkflowRunCompletedEvent = {
@@ -62,6 +71,14 @@ export type WorkflowRunCompletedEvent = {
  */
 export type WorkflowUpdatedEvent = {
   workflowId: string;
+};
+
+/**
+ * `report:updated` (spec 084): saving of a report was turned on, changed, paused or turned off, or a snapshot was
+ * saved. It goes to the whole workspace, so it never carries a figure; the client reads again with its own rights.
+ */
+export type ReportUpdatedEvent = {
+  reportId: string;
 };
 
 /**
@@ -167,14 +184,15 @@ export type CalendarEventDeletedEvent = {
 // Composable Apps (feature 056) socket event payloads.
 // All app events broadcast to `workspace:{workspaceId}` room
 // (workspace-scope per research decision 8 — no per-app rooms in v1).
+/** Events of apps go to the whole workspace, so they name things by id only: a name can be that of a closed project. */
 export type AppCreatedEvent = {
   workspaceId: string;
-  app: import("./apps.js").App;
+  app: { id: string };
 };
 
 export type AppUpdatedEvent = {
   workspaceId: string;
-  app: import("./apps.js").App;
+  app: { id: string };
   changedFields: string[];
 };
 
@@ -187,13 +205,13 @@ export type AppDeletedEvent = {
 export type AppComponentCreatedEvent = {
   workspaceId: string;
   appId: string;
-  component: import("./apps.js").AppComponent;
+  component: { id: string };
 };
 
 export type AppComponentUpdatedEvent = {
   workspaceId: string;
   appId: string;
-  component: import("./apps.js").AppComponent;
+  component: { id: string };
   changedFields: string[];
 };
 
@@ -212,13 +230,13 @@ export type AppComponentReorderedEvent = {
 export type AppWireCreatedEvent = {
   workspaceId: string;
   appId: string;
-  wire: import("./apps.js").AppWire;
+  wire: { id: string };
 };
 
 export type AppWireUpdatedEvent = {
   workspaceId: string;
   appId: string;
-  wire: import("./apps.js").AppWire;
+  wire: { id: string };
   changedFields: string[];
 };
 
@@ -231,13 +249,13 @@ export type AppWireDeletedEvent = {
 export type AppInstanceCreatedEvent = {
   workspaceId: string;
   appId: string;
-  instance: import("./apps.js").AppInstanceRecord;
+  instance: { id: string };
 };
 
 export type AppInstanceUpdatedEvent = {
   workspaceId: string;
   appId: string;
-  instance: import("./apps.js").AppInstanceRecord;
+  instance: { id: string };
   changedFields: string[];
 };
 
@@ -254,7 +272,6 @@ export type AppInstancePointerPopulatedEvent = {
   appId: string;
   instanceId: string;
   field: "formSubmissionId" | "projectId" | "processInstanceId" | "calendarEventIds" | "pageId";
-  primitiveId: string;
 };
 
 // Entity Version History (feature: version-history) socket events
@@ -279,7 +296,6 @@ export type SnapshotPinnedEvent = {
 
 export type SnapshotUpdatedEvent = {
   snapshotId: string;
-  label: string | null;
 };
 
 export type SnapshotDeletedEvent = {
@@ -301,10 +317,13 @@ export type BillingUpdatedEvent = {
 };
 
 // Pages (spec 079) — the live, co-edited document of a page.
-/** To the workspace room after any change to a page; carries no content. `changes` only on a metadata edit. */
+/**
+ * After any change to a page, to the people of its project, or to the workspace when it has none; carries no content.
+ * `changes` only on a change of its own fields: their names.
+ */
 export type PageUpdatedEvent = {
   pageId: string;
-  changes?: Record<string, unknown>;
+  changes?: string[];
 };
 
 /** To the page room: another editor's Yjs update (binary), never echoed to its sender. */
@@ -412,6 +431,8 @@ export type SocketEvent =
   | { type: "task:updated"; payload: TaskUpdatedEvent }
   | { type: "task:deleted"; payload: TaskDeletedEvent }
   | { type: "task:moved"; payload: TaskMovedEvent }
+  | { type: "task:left"; payload: TaskLeftEvent }
+  | { type: "access:changed"; payload: AccessChangedEvent }
   | { type: "task:reopened"; payload: TaskReopenedEvent }
   | { type: "section:reordered"; payload: SectionReorderedEvent }
   | { type: "section:created"; payload: SectionCreatedEvent }
@@ -420,6 +441,7 @@ export type SocketEvent =
   | { type: "presence:update"; payload: PresenceUpdateEvent }
   | { type: "workflow:run_completed"; payload: WorkflowRunCompletedEvent }
   | { type: "workflow:updated"; payload: WorkflowUpdatedEvent }
+  | { type: "report:updated"; payload: ReportUpdatedEvent }
   | { type: "space:comment_added"; payload: SpaceCommentAddedEvent }
   | { type: "notification:new"; payload: NotificationNewEvent }
   | { type: "integration:synced"; payload: IntegrationSyncedEvent }

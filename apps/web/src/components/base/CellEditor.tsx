@@ -372,19 +372,16 @@ function ReadCell({
   if (field.type === "user") {
     if (value && typeof value === "object" && "userId" in (value as object)) {
       const uid = (value as { userId: string }).userId;
-      // Was `uid.slice(-6)` — the last six characters of a cuid, which names
-      // nobody. Resolve against the workspace members the editor already
-      // loads; fall back to the id only when the person cannot be resolved
-      // (no workspace in context, or a member who has since been removed), and
-      // say so rather than presenting the fragment as if it were a name.
+      // Not in the list: no workspace in context, somebody who was removed, or
+      // a person whom a guest may not see (spec 086). An id names nobody.
       const match = ((members ?? []) as Array<{
         userId: string;
         user: { name: string | null; email: string };
       }>).find((m) => m.userId === uid);
-      const label = match ? match.user.name ?? match.user.email : null;
+      const label = match ? match.user.name ?? match.user.email : "Somebody";
       return (
-        <span className="text-sm text-text px-2 py-1" title={label ?? uid}>
-          {label ?? `Unknown user (${uid.slice(-6)})`}
+        <span className="text-sm text-text px-2 py-1" title={label}>
+          {label}
         </span>
       );
     }

@@ -3,12 +3,13 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { Loader2, ExternalLink, ClipboardList, Folder, Workflow, Calendar, FileText, Trash2 } from "lucide-react";
-import type { AppInstanceRecord, AppSummary } from "@axon/shared-types";
+import type { AppSummary } from "@axon/shared-types";
 import { useAppInstance, useUpdateInstance, useDeleteInstance } from "../../hooks/useAppInstances";
 import { useAppBuilder } from "../../hooks/useAppBuilder";
 import { useForm } from "../../hooks/useForms";
 import { useRouter } from "next/navigation";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { recordText } from "../../lib/closed-app-parts";
 
 type Primitives = {
   formSubmission: { id: string; values: Record<string, unknown>; createdAt: string } | null;
@@ -76,14 +77,18 @@ export function AppInstancePage({
       {/* Header */}
       <div className="flex items-center gap-3 px-6 py-4 border-b border-[var(--color-border)]">
         <div className="flex-1 min-w-0">
-          <input
-            value={instance.name}
-            onChange={(e) =>
-              updateInstance.mutate({ id: instance.id, input: { name: e.target.value } })
-            }
-            className="w-full bg-transparent text-2xl font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] rounded px-1 -mx-1"
-            maxLength={200}
-          />
+          {instance.name === null ? (
+            <h1 className="text-lg font-medium text-text-muted">{recordText(instance)}</h1>
+          ) : (
+            <input
+              value={instance.name}
+              onChange={(e) =>
+                updateInstance.mutate({ id: instance.id, input: { name: e.target.value } })
+              }
+              className="w-full bg-transparent text-2xl font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] rounded px-1 -mx-1"
+              maxLength={200}
+            />
+          )}
           <div className="flex items-center gap-2 mt-1 text-xs text-[var(--color-text-muted)]">
             <span>Instance · {new Date(instance.createdAt).toLocaleString()}</span>
           </div>
@@ -108,7 +113,7 @@ export function AppInstancePage({
           <button
             type="button"
             onClick={() => {
-              if (confirm(`Delete "${instance.name}"? Underlying primitives are kept.`)) {
+              if (confirm(`Delete ${instance.name === null ? "this record" : `"${instance.name}"`}? Underlying primitives are kept.`)) {
                 deleteInstance.mutate(
                   { id: instance.id, cascadePrimitives: "none" },
                   {
@@ -150,7 +155,7 @@ export function AppInstancePage({
       {/* Tab content */}
       <div className="flex-1 overflow-auto p-6">
         {tab === "summary" && (
-          <SummaryTab primitives={primitives} appId={app.id} />
+          <SummaryTab primitives={primitives} appId={app.id} isPartClosed={instance.closed === true} />
         )}
         {tab === "project" && primitives.project && (
           <ProjectTab project={primitives.project} workspaceSlug={workspaceSlug} />
@@ -171,11 +176,11 @@ export function AppInstancePage({
 
 // ─── Tab content widgets ─────────────────────────────────────────────────
 
-function SummaryTab({ primitives, appId }: { primitives: Primitives; appId: string }) {
+function SummaryTab({ primitives, appId, isPartClosed }: { primitives: Primitives; appId: string; isPartClosed: boolean }) {
   const sub = primitives.formSubmission;
   const { data: appDetail } = useAppBuilder(appId);
   const formComponent = appDetail?.components.find((c) => c.kind === "FORM");
-  const { data: formDef } = useForm(formComponent?.primitiveId);
+  const { data: formDef } = useForm(formComponent?.primitiveId ?? undefined);
   const formFields = (formDef as { fields?: Array<{ key: string; label: string }> } | undefined)?.fields ?? [];
   const labelByKey = new Map(formFields.map((f) => [f.key, f.label]));
   return (
@@ -218,6 +223,9 @@ function SummaryTab({ primitives, appId }: { primitives: Primitives; appId: stri
           <Stat label="Page" value={primitives.page.title} icon={FileText} />
         )}
       </div>
+      {isPartClosed && (
+        <p className="text-sm text-text-muted">A project or page of this record is closed to you, so its name and details are not shown.</p>
+      )}
     </div>
   );
 }

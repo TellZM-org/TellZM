@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Play, Square, Plus, Trash2, Clock } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api-client";
+import { useViewOnly } from "../access/ViewOnly";
 
 type TimeEntry = {
   id: string;
@@ -65,6 +66,7 @@ function formatDuration(minutes: number): string {
 
 export function TimeTracker({ taskId }: TimeTrackerProps) {
   const queryClient = useQueryClient();
+  const isViewOnly = useViewOnly();
   const [timerState, setTimerState] = useState<TimerState | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [showManual, setShowManual] = useState(false);
@@ -195,38 +197,40 @@ export function TimeTracker({ taskId }: TimeTrackerProps) {
       </div>
 
       {/* Timer controls */}
-      <div className="flex items-center gap-2 mb-3">
-        {timerState?.isRunning ? (
-          <>
-            <span className="text-sm font-mono text-accent tabular-nums">
-              {formatElapsed(elapsed)}
-            </span>
+      {!isViewOnly && (
+        <div className="flex items-center gap-2 mb-3">
+          {timerState?.isRunning ? (
+            <>
+              <span className="text-sm font-mono text-accent tabular-nums">
+                {formatElapsed(elapsed)}
+              </span>
+              <button
+                onClick={stopTimer}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs bg-danger/20 text-danger rounded-md hover:bg-danger/30 transition-colors"
+              >
+                <Square size={12} />
+                Stop
+              </button>
+            </>
+          ) : (
             <button
-              onClick={stopTimer}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs bg-danger/20 text-danger rounded-md hover:bg-danger/30 transition-colors"
+              onClick={startTimer}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs bg-accent/20 text-accent rounded-md hover:bg-accent/30 transition-colors"
             >
-              <Square size={12} />
-              Stop
+              <Play size={12} />
+              Start Timer
             </button>
-          </>
-        ) : (
-          <button
-            onClick={startTimer}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs bg-accent/20 text-accent rounded-md hover:bg-accent/30 transition-colors"
-          >
-            <Play size={12} />
-            Start Timer
-          </button>
-        )}
+          )}
 
-        <button
-          onClick={() => setShowManual((v) => !v)}
-          className="flex items-center gap-1 px-2.5 py-1 text-xs text-text-muted hover:text-text rounded-md hover:bg-surface-2 transition-colors"
-        >
-          <Plus size={12} />
-          Add Time
-        </button>
-      </div>
+          <button
+            onClick={() => setShowManual((v) => !v)}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs text-text-muted hover:text-text rounded-md hover:bg-surface-2 transition-colors"
+          >
+            <Plus size={12} />
+            Add Time
+          </button>
+        </div>
+      )}
 
       {/* Manual entry form */}
       {showManual && (
@@ -316,12 +320,14 @@ export function TimeTracker({ taskId }: TimeTrackerProps) {
               <span className="text-xs text-text-muted shrink-0">
                 {new Date(entry.createdAt).toLocaleDateString()}
               </span>
-              <button
-                onClick={() => deleteEntry.mutate(entry.id)}
-                className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger transition-opacity shrink-0"
-              >
-                <Trash2 size={12} />
-              </button>
+              {!isViewOnly && (
+                <button
+                  onClick={() => deleteEntry.mutate(entry.id)}
+                  className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger transition-opacity shrink-0"
+                >
+                  <Trash2 size={12} />
+                </button>
+              )}
             </div>
           ))}
         </div>

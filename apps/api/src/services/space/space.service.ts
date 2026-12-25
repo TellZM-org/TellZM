@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
 import { assertCanCreate } from "../../edition/entitlements.js";
 import type { SpaceDTO, SpaceTemplateDTO, CreateSpaceInput } from "@axon/shared-types";
 import type { FieldTypeConfig } from "@axon/shared-types";
@@ -281,6 +282,8 @@ export async function createSpace(
 
   const slug = input.slug ?? slugify(name);
   if (!slug) return { error: "VALIDATION", message: "Could not generate slug from name" };
+
+  if (!(await mayChangeWorkspace(prisma, input.workspaceId, input.createdById))) return GUEST_REFUSED;
 
   const gate = await assertCanCreate(prisma, { workspaceId: input.workspaceId }, "space", {
     actorUserId: input.createdById,

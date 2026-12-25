@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { Circle, CheckCircle2 } from "lucide-react";
 import type { DashboardTaskDTO } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
+import { useIsGuest } from "../../hooks/useWorkspace";
 
 const PRIORITY_COLORS: Record<string, string> = {
   URGENT: "#F87171",
@@ -35,25 +37,29 @@ type TaskRowProps = {
 };
 
 export function TaskRow({ task, onComplete }: TaskRowProps) {
+  // The list can hold tasks of several workspaces, and the person can be a guest in one of them (spec 086, FR-015).
+  const isGuest = useIsGuest(onComplete ? task.workspaceId : undefined);
   const due = task.dueDate ? getRelativeDateLabel(task.dueDate) : null;
   const priorityColor = PRIORITY_COLORS[task.priority] ?? PRIORITY_COLORS.NONE;
 
   return (
     <div className="flex items-center gap-3 px-3 py-2 rounded-md hover:bg-surface-2 transition-colors group">
       {/* Checkbox */}
-      <button
-        type="button"
-        onClick={() => onComplete?.(task.id)}
-        className="flex-shrink-0 text-text-muted hover:text-success transition-colors"
-        aria-label="Complete task"
-      >
-        <Circle size={18} className="group-hover:hidden" />
-        <CheckCircle2 size={18} className="hidden group-hover:block" />
-      </button>
+      {onComplete && !isGuest && (
+        <button
+          type="button"
+          onClick={() => onComplete(task.id)}
+          className="flex-shrink-0 text-text-muted hover:text-success transition-colors"
+          aria-label="Complete task"
+        >
+          <Circle size={18} className="group-hover:hidden" />
+          <CheckCircle2 size={18} className="hidden group-hover:block" />
+        </button>
+      )}
 
       {/* Title */}
       <Link
-        href={`/${task.workspaceSlug}/projects/${task.projectId}/board`}
+        href={taskPath(task.workspaceSlug, task.id)}
         className="flex-1 text-sm text-text hover:text-accent transition-colors truncate no-underline"
       >
         {task.title}

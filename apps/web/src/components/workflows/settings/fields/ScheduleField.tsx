@@ -3,6 +3,7 @@
 import { Combobox } from "../../../ui/Combobox";
 import type { ComboboxOption } from "../../../ui/Combobox";
 import { workflowV2 } from "@axon/shared-types";
+import { ZONE_OPTIONS, browserZone } from "../../../../lib/time-zones";
 import { FieldShell, INPUT_CLASS, ReadOnlyText, labelText } from "./shared";
 
 // A schedule (spec 080, T049, R9). The five schedule keys are one group: they are
@@ -18,43 +19,6 @@ const FREQUENCIES: ComboboxOption[] = [
 ];
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/**
- * The time zones offered. `Intl.supportedValuesOf` is read through a narrow typed
- * view: the web tsconfig's lib does not declare it, and older browsers lack it.
- */
-function supportedZones(): string[] | null {
-  const list: unknown = Reflect.get(Intl, "supportedValuesOf");
-  if (typeof list !== "function") return null;
-  const zones: unknown = list.call(Intl, "timeZone");
-  return Array.isArray(zones) && zones.every((zone) => typeof zone === "string") ? zones : null;
-}
-
-/** Used when the browser cannot list its zones. */
-const FALLBACK_ZONES = [
-  "UTC",
-  "Europe/London",
-  "Europe/Paris",
-  "America/New_York",
-  "America/Chicago",
-  "America/Los_Angeles",
-  "Asia/Dubai",
-  "Asia/Kolkata",
-  "Asia/Tokyo",
-  "Australia/Sydney",
-];
-
-/** Every zone the browser knows, with UTC always offered first. */
-const ZONES: readonly string[] = (() => {
-  const known = supportedZones() ?? FALLBACK_ZONES;
-  return ["UTC", ...known.filter((zone) => zone !== "UTC")];
-})();
-
-const ZONE_OPTIONS: ComboboxOption[] = ZONES.map((zone) => ({ value: zone, label: zone }));
-
-function browserZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
 
 export type ScheduleFieldProps = {
   id: string;

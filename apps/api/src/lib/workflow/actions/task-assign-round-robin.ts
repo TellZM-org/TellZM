@@ -1,14 +1,14 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
-import { updateTask } from "../../../services/task.service.js";
-import { isActiveWorkspaceMember } from "../../workspace-guard.js";
+import { assigneeRefusal, updateTask } from "../../../services/task.service.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.assign_round_robin (catalogue "Task actions", R17): edit_tasks covering the task. The assignee is the next
 // ACTIVE member of the configured list after the person the step last assigned (WorkflowRoundRobin, keyed by the
-// rule and the step). A listed person who is no longer a workspace member is skipped; the turn goes on from them.
+// rule and the step). A listed person who can be given no task (left the workspace, or a role
+// that shows no projects) is skipped; the turn goes on from them.
 //
 // Two runs must never take the same turn. The turn is claimed first, with a compare-and-set on `lastUserId` (the
 // row changes only if it still holds the value this run read). The claim is then recorded as the step's effect
@@ -21,7 +21,7 @@ import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutco
 
 const Config = z.object({ userIds: z.array(IdSchema).min(2).max(50) });
 
-const NONE_ACTIVE = "None of the members in turn is still a member of this workspace";
+const NONE_ACTIVE = "None of the members in turn can be given a task: they left the workspace, or their role shows no projects";
 const LOST_RACE = "The turn in rotation kept moving, so no member could be picked; the step can run again";
 const CLAIM_ATTEMPTS = 5;
 const EFFECT_KIND = "round_robin";
@@ -48,7 +48,7 @@ async function nextActive(
 ): Promise<string | null> {
   const active = new Set<string>();
   for (const userId of userIds) {
-    if (await isActiveWorkspaceMember(prisma, workspaceId, userId)) active.add(userId);
+    if ((await assigneeRefusal(prisma, workspaceId, userId)) === null) active.add(userId);
   }
   // indexOf gives -1 for a person no longer in the list, so the turn starts at the top of the list.
   const start = last === null ? 0 : userIds.indexOf(last) + 1;
@@ -126,7 +126,7 @@ async function claimForStep(ctx: ActionRunContext, key: Key, userIds: readonly s
   });
   if (prior !== null && prior.itemKind.startsWith(`${EFFECT_KIND}:`)) {
     const reused: Claim = { picked: prior.itemId, previous: previousOf(prior.itemKind) };
-    if (await isActiveWorkspaceMember(ctx.prisma, ctx.workspaceId, reused.picked)) return reused;
+    if ((await assigneeRefusal(ctx.prisma, ctx.workspaceId, reused.picked)) === null) return reused;
     await giveBack(ctx, key, reused);
   }
 

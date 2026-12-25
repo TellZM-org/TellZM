@@ -96,14 +96,16 @@ describe("GET /projects/:projectId/statuses (spec 080 T047)", () => {
     }
   });
 
-  it("keeps access for a GUEST, whose role default grants PROJECT VIEW", async () => {
+  it("answers a GUEST who was added to the project, and 404 to one who was not (spec 086)", async () => {
     const world = await seedTwoWorkspaces();
     const projectId = await seedProject(world);
     const app = await buildAuthzApp([permissionPlugin, projectsRoute]);
     try {
       setActingUser(world.a.guest);
-      const res = await app.inject({ method: "GET", url: `/projects/${projectId}/statuses` });
-      expect(res.statusCode, `GUEST should keep PROJECT VIEW, got ${res.statusCode}`).toBe(200);
+      const fire = () => app.inject({ method: "GET", url: `/projects/${projectId}/statuses` });
+      expect((await fire()).statusCode).toBe(404);
+      await prisma.projectMember.create({ data: { projectId, userId: world.a.guest.id } });
+      expect((await fire()).statusCode).toBe(200);
     } finally {
       await app.close();
     }

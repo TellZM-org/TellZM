@@ -87,6 +87,11 @@ export type WorkspaceGuardOptions = {
   /** "METHOD route-pattern" (request.routeOptions.url) → the right it needs. */
   rights?: Record<string, RouteRight>;
   belongs?: BelongsFn;
+  /**
+   * Whether the thing in the URL is open to this member, when membership alone does not say so: a page of a project
+   * they cannot see. False answers like a missing id.
+   */
+  opens?: (prisma: PrismaClient, params: Record<string, string | undefined>, userId: string) => Promise<boolean>;
   /** "METHOD route-pattern" entries the guard skips entirely (public/self routes). */
   except?: string[];
 };
@@ -144,6 +149,18 @@ export async function isActiveWorkspaceMember(
   userId: string,
 ): Promise<boolean> {
   return isFullyActive(await fetchMembership(prisma, workspaceId, userId));
+}
+
+/** The answer to a guest who wants to make or change something of the workspace (spec 086 FR-015). */
+export const GUEST_REFUSED = { error: "FORBIDDEN", message: "Insufficient permissions" } as const;
+
+/**
+ * True for an active member who is not a guest: the answer of `minRole: "MEMBER"` for services that are also called
+ * without a route, by an assistant tool for example. One query.
+ */
+export async function mayChangeWorkspace(prisma: PrismaClient, workspaceId: string, userId: string): Promise<boolean> {
+  const member = await fetchMembership(prisma, workspaceId, userId);
+  return isFullyActive(member) && member.role !== "GUEST";
 }
 
 function routeKey(method: string, pattern: string | undefined): string {
@@ -213,6 +230,11 @@ export function workspaceGuard(options: WorkspaceGuardOptions): preHandlerHookHa
     if (options.belongs) {
       const ok = await options.belongs(prisma, scope, params);
       if (!ok) return reply.status(404).send(NOT_FOUND_BODY);
+    }
+
+    // (4) Closed to this member: the same answer as a missing id.
+    if (options.opens && !(await options.opens(prisma, params, request.user.id))) {
+      return reply.status(404).send(NOT_FOUND_BODY);
     }
 
     // (4a) A member knows the workspace exists, so a lacking right is a 403 —

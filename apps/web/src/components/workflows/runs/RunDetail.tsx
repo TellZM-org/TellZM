@@ -172,12 +172,21 @@ export function RunDetail({ workflowId, workspaceSlug, runId, canCancel, onClose
             </div>
           )}
 
-          <section aria-labelledby="run-conditions" className="flex flex-col gap-2">
-            <h3 id="run-conditions" className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Conditions
-            </h3>
-            <ConditionResultList results={run.conditionResults} />
-          </section>
+          {run.item.closed && (
+            <p className="text-sm text-text-muted">
+              You cannot open the item of this run, so its conditions and the details of its steps are not shown.
+            </p>
+          )}
+
+          {/* A skipped run never looked at its conditions. */}
+          {!run.item.closed && run.status !== "SKIPPED" && (
+            <section aria-labelledby="run-conditions" className="flex flex-col gap-2">
+              <h3 id="run-conditions" className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                Conditions
+              </h3>
+              <ConditionResultList results={run.conditionResults} />
+            </section>
+          )}
 
           <section aria-labelledby="run-steps" className="flex flex-col gap-2">
             <h3 id="run-steps" className="text-xs font-semibold uppercase tracking-wider text-text-muted">

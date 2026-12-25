@@ -153,7 +153,7 @@ describe("T088: the workflow authority service", () => {
       expect(analysis.elevated[0]).toMatchObject({ stepId: "s1" });
     });
 
-    it("a boundary refusal from the saver is a boundary even when the owner's refusal is a capability", async () => {
+    it("a boundary refusal from the saver is a boundary, and what the owner lacks still needs the decision", async () => {
       register({
         ...gatedModule("task.set_status", [], "owner lacks it"),
         authority: async (owner: OwnerContext) =>
@@ -167,7 +167,7 @@ describe("T088: the workflow authority service", () => {
         { rules: [{ id: "r1", steps: [step("s1")] }] },
         saverId,
       );
-      expect(analysis.elevated).toEqual([]);
+      expect(analysis.elevated).toMatchObject([{ stepId: "s1", reason: "owner lacks it" }]);
       expect(analysis.boundary).toMatchObject([{ stepId: "s1", reason: "saver has no access" }]);
     });
 
@@ -334,7 +334,33 @@ describe("T088: the workflow authority service", () => {
         module: module([]),
         config: { status: "done" },
       });
-      expect(result).toEqual({ kind: "refused", reason: "No rights" });
+      expect(result).toEqual({ kind: "refused", reason: "No rights", refusal: "capability" });
+    });
+
+    it("an approval that lists the step does not lift a boundary: the project stays closed (spec 086)", async () => {
+      await prisma.workflowApproval.create({
+        data: {
+          workflowId,
+          contentHash: "definition-hash-3",
+          definition: {} as Prisma.InputJsonValue,
+          elevatedSteps: [{ ruleId: "r1", stepId: "s1", actionType: "task.set_status", reason: "Closed" }],
+          status: "APPROVED",
+          requestedById: ownerId,
+          decidedById: world.b.owner.id,
+          decidedAt: new Date(),
+        },
+      });
+      const result = await checkStep(prisma, {
+        workflowId,
+        ruleId: "r1",
+        owner: owner(),
+        stepId: "s1",
+        actionType: "task.set_status",
+        definitionHash: "definition-hash-3",
+        module: gatedModule("task.set_status", [], "Closed", "boundary"),
+        config: { status: "done" },
+      });
+      expect(result).toEqual({ kind: "refused", reason: "Closed", refusal: "boundary" });
     });
 
     it("approved when an APPROVED approval with the matching hash lists the step (T102)", async () => {
@@ -386,7 +412,7 @@ describe("T088: the workflow authority service", () => {
         module: module([]),
         config: { status: "done" },
       });
-      expect(result).toEqual({ kind: "refused", reason: "No rights" });
+      expect(result).toEqual({ kind: "refused", reason: "No rights", refusal: "capability" });
     });
   });
 });

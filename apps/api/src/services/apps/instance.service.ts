@@ -21,6 +21,19 @@ import { canEditApp, canUseApp, canViewApp } from "./permissions.js";
 import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
 import { notifyPageAccessChanged } from "../page/live/access-notify.js";
+import { publishProjectDeleted } from "../project-events.js";
+import {
+  appReader,
+  CLOSED_REFUSED,
+  mayAddPart,
+  openParts,
+  partsOfInstance,
+  partsToDelete,
+  seenInstance,
+  type AppReader,
+  type KeptPart,
+  type SeenInstance,
+} from "./parts.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -82,6 +95,11 @@ function rowToWire(row: InstanceRow): AppInstanceRecord {
   };
 }
 
+/** One record as the person may see it: without name and project or page when that is closed to them (spec 086). */
+async function seenBy(prisma: PrismaClient, reader: AppReader, row: InstanceRow): Promise<SeenInstance> {
+  return seenInstance(rowToWire(row), await openParts(prisma, reader, partsOfInstance(row)));
+}
+
 // ---------------------------------------------------------------------------
 // App lookup + permission gate
 // ---------------------------------------------------------------------------
@@ -125,9 +143,10 @@ export async function listInstances(
   appId: string,
   caller: CallerCtx,
   query: ListInstancesQuery,
-): Promise<InstanceResult<{ items: Array<AppInstanceRecord & { createdByName: string }>; nextCursor: string | null }>> {
+): Promise<InstanceResult<{ items: Array<SeenInstance & { createdByName: string }>; nextCursor: string | null }>> {
   const guard = await loadAppForUse(prisma, appId, caller);
   if (!guard.ok) return guard;
+  const reader = await appReader(prisma, caller.userId, guard.data.workspaceId);
 
   const limit = Math.min(Math.max(query.limit ?? 25, 1), 100);
   const status = query.status ?? "active";
@@ -137,7 +156,9 @@ export async function listInstances(
       appId,
       deletedAt: null,
       ...(status === "all" ? {} : { status }),
-      ...(query.search ? { name: { contains: query.search, mode: "insensitive" as const } } : {}),
+      ...(query.search
+        ? { name: { contains: query.search, mode: "insensitive" as const }, id: { notIn: await closedInstances(prisma, reader, appId) } }
+        : {}),
     },
     orderBy: [{ createdAt: "desc" }],
     take: limit + 1,
@@ -146,8 +167,9 @@ export async function listInstances(
   });
 
   const hasMore = rows.length > limit;
+  const isOpen = await openParts(prisma, reader, rows.flatMap(partsOfInstance));
   const items = rows.slice(0, limit).map((r) => ({
-    ...rowToWire(r),
+    ...seenInstance(rowToWire(r), isOpen),
     createdByName: r.createdBy?.name ?? r.createdBy?.email ?? "Unknown",
   }));
   const nextCursor = hasMore ? items[items.length - 1]?.id ?? null : null;
@@ -155,12 +177,23 @@ export async function listInstances(
   return { ok: true, data: { items, nextCursor } };
 }
 
+/** Records whose name the person does not see: a search must not find them by it. */
+async function closedInstances(prisma: PrismaClient, reader: AppReader, appId: string): Promise<string[]> {
+  if (reader.projects.all) return [];
+  const rows = await prisma.appInstanceRecord.findMany({
+    where: { appId, deletedAt: null, OR: [{ projectId: { not: null } }, { pageId: { not: null } }] },
+    select: { id: true, projectId: true, pageId: true },
+  });
+  const isOpen = await openParts(prisma, reader, rows.flatMap(partsOfInstance));
+  return rows.filter((row) => !partsOfInstance(row).every(isOpen)).map((row) => row.id);
+}
+
 // ---------------------------------------------------------------------------
 // Get with all primitives prefetched
 // ---------------------------------------------------------------------------
 
 export type InstanceWithPrimitives = {
-  instance: AppInstanceRecord;
+  instance: SeenInstance;
   primitives: {
     formSubmission: unknown | null;
     project: unknown | null;
@@ -169,6 +202,19 @@ export type InstanceWithPrimitives = {
     page: unknown | null;
   };
 };
+
+// Without the fields that name other projects and pages: where a form was filled in, what a process has made, and where a
+// page stands (a shared page is open while its project is closed).
+const SUBMISSION_SELECT = {
+  id: true, formId: true, submitterId: true, values: true, status: true, language: true, createdAt: true, updatedAt: true,
+} as const;
+const PROCESS_SELECT = {
+  id: true, templateId: true, status: true, activeNodeRefs: true, triggeredById: true, triggeredAt: true,
+  slaDeadline: true, completedAt: true, cancelledAt: true, template: { select: { name: true } },
+} as const;
+const PAGE_SELECT = {
+  id: true, workspaceId: true, title: true, icon: true, coverImageUrl: true, status: true, ownerId: true, createdAt: true, updatedAt: true,
+} as const;
 
 export async function getInstanceWithPrimitives(
   prisma: PrismaClient,
@@ -184,12 +230,13 @@ export async function getInstanceWithPrimitives(
   });
   if (!row) return { ok: false, error: { code: "NOT_FOUND", message: "Instance not found" } };
 
-  const wire = rowToWire(row);
+  // The ids of a closed project or page are gone from here on, so nothing below can load them.
+  const wire = await seenBy(prisma, await appReader(prisma, caller.userId, guard.data.workspaceId), row);
 
   // Fan out to fetch primitives in parallel; null entries when the primitive is missing.
   const [formSubmission, project, processInstance, calendarEvents, page] = await Promise.all([
     wire.formSubmissionId
-      ? prisma.formSubmission.findUnique({ where: { id: wire.formSubmissionId } }).catch(() => null)
+      ? prisma.formSubmission.findUnique({ where: { id: wire.formSubmissionId }, select: SUBMISSION_SELECT }).catch(() => null)
       : Promise.resolve(null),
     wire.projectId
       ? prisma.project.findUnique({
@@ -200,14 +247,14 @@ export async function getInstanceWithPrimitives(
     wire.processInstanceId
       ? prisma.formProcessInstance.findUnique({
           where: { id: wire.processInstanceId },
-          include: { template: { select: { name: true } } },
+          select: PROCESS_SELECT,
         }).catch(() => null)
       : Promise.resolve(null),
     wire.calendarEventIds.length > 0
       ? prisma.calendarEvent.findMany({ where: { id: { in: wire.calendarEventIds } } }).catch(() => [])
       : Promise.resolve([]),
     wire.pageId
-      ? prisma.page.findUnique({ where: { id: wire.pageId } }).catch(() => null)
+      ? prisma.page.findUnique({ where: { id: wire.pageId }, select: PAGE_SELECT }).catch(() => null)
       : Promise.resolve(null),
   ]);
 
@@ -249,7 +296,7 @@ export async function createInstanceManually(
     },
   });
   const wire = rowToWire(row);
-  emitAppEvent(socketService, "app_instance:created", { workspaceId, appId, instance: wire });
+  emitAppEvent(socketService, "app_instance:created", { workspaceId, appId, instance: { id: wire.id } });
   return { ok: true, data: wire };
 }
 
@@ -264,13 +311,17 @@ export async function updateInstance(
   instanceId: string,
   input: UpdateAppInstanceInput,
   caller: CallerCtx,
-): Promise<InstanceResult<AppInstanceRecord>> {
+): Promise<InstanceResult<SeenInstance>> {
   const guard = await loadAppForUse(prisma, appId, caller);
   if (!guard.ok) return guard;
   const { workspaceId } = guard.data;
 
   const existing = await prisma.appInstanceRecord.findFirst({ where: { id: instanceId, appId, deletedAt: null } });
   if (!existing) return { ok: false, error: { code: "NOT_FOUND", message: "Instance not found" } };
+  const reader = await appReader(prisma, caller.userId, workspaceId);
+  const seen = await seenBy(prisma, reader, existing);
+  // Name and metadata are hidden then: a new value would replace something the person cannot see.
+  if (seen.name === null && (input.name !== undefined || input.metadata !== undefined)) return { ok: false, error: CLOSED_REFUSED };
 
   const data: Record<string, unknown> = {};
   const changedFields: string[] = [];
@@ -294,12 +345,11 @@ export async function updateInstance(
     changedFields.push("metadata");
   }
 
-  if (changedFields.length === 0) return { ok: true, data: rowToWire(existing) };
+  if (changedFields.length === 0) return { ok: true, data: seen };
 
   const updated = await prisma.appInstanceRecord.update({ where: { id: instanceId }, data });
-  const wire = rowToWire(updated);
-  emitAppEvent(socketService, "app_instance:updated", { workspaceId, appId, instance: wire, changedFields });
-  return { ok: true, data: wire };
+  emitAppEvent(socketService, "app_instance:updated", { workspaceId, appId, instance: { id: updated.id }, changedFields });
+  return { ok: true, data: await seenBy(prisma, reader, updated) };
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +363,7 @@ export async function attachPointer(
   instanceId: string,
   input: AttachAppInstancePointerInput,
   caller: CallerCtx,
-): Promise<InstanceResult<AppInstanceRecord>> {
+): Promise<InstanceResult<SeenInstance>> {
   const guard = await loadAppForUse(prisma, appId, caller);
   if (!guard.ok) return guard;
   if (!guard.data.canEdit) {
@@ -330,9 +380,12 @@ export async function attachPointer(
     return { ok: false, error: { code: "VALIDATION_ERROR", message: "primitiveId required" } };
   }
 
-  // Verify the primitive exists in the same workspace as the app
-  const app = await prisma.app.findUnique({ where: { id: appId }, select: { workspaceId: true } });
-  const wsId = app!.workspaceId;
+  const wsId = guard.data.workspaceId;
+  const reader = await appReader(prisma, caller.userId, wsId);
+  // Replacing a closed project or page would lose it and show the hidden name.
+  if ((await seenBy(prisma, reader, existing)).name === null) return { ok: false, error: CLOSED_REFUSED };
+
+  // Verify the primitive exists in the same workspace as the app, and that a project or page is open to the person
   let primitiveOk = false;
   switch (input.field) {
     case "formSubmissionId": {
@@ -340,11 +393,9 @@ export async function attachPointer(
       primitiveOk = !!r && !!r.form && r.form.workspaceId === wsId;
       break;
     }
-    case "projectId": {
-      const r = await prisma.project.findUnique({ where: { id: input.primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      primitiveOk = !!r && !r.deletedAt && r.workspaceId === wsId;
+    case "projectId":
+      primitiveOk = await mayAddPart(prisma, caller.userId, wsId, { kind: "PROJECT", id: input.primitiveId });
       break;
-    }
     case "processInstanceId": {
       const r = await prisma.formProcessInstance.findUnique({ where: { id: input.primitiveId }, select: { workspaceId: true } });
       primitiveOk = !!r && r.workspaceId === wsId;
@@ -358,11 +409,9 @@ export async function attachPointer(
       primitiveOk = !!r && r.subCalendar.workspaceId === wsId;
       break;
     }
-    case "pageId": {
-      const r = await prisma.page.findUnique({ where: { id: input.primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      primitiveOk = !!r && !r.deletedAt && r.workspaceId === wsId;
+    case "pageId":
+      primitiveOk = await mayAddPart(prisma, caller.userId, wsId, { kind: "PAGE", id: input.primitiveId });
       break;
-    }
   }
   if (!primitiveOk) {
     return {
@@ -384,16 +433,14 @@ export async function attachPointer(
     data = { [input.field]: input.primitiveId };
   }
   const updated = await prisma.appInstanceRecord.update({ where: { id: instanceId }, data });
-  const wire = rowToWire(updated);
 
   emitAppEvent(socketService, "app_instance:pointer_populated", {
     workspaceId: wsId,
     appId,
     instanceId,
     field: input.field,
-    primitiveId: input.primitiveId,
   });
-  return { ok: true, data: wire };
+  return { ok: true, data: rowToWire(updated) };
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +454,9 @@ export async function deleteInstance(
   instanceId: string,
   cascadePrimitives: "none" | "all",
   caller: CallerCtx,
-): Promise<InstanceResult<{ id: string; deletedAt: string; deletedPrimitives: Array<{ kind: string; id: string }> }>> {
+): Promise<
+  InstanceResult<{ id: string; deletedAt: string; deletedPrimitives: Array<{ kind: string; id: string }>; keptPrimitives: KeptPart[] }>
+> {
   const guard = await loadAppForUse(prisma, appId, caller);
   if (!guard.ok) return guard;
   if (!guard.data.canEdit) {
@@ -419,6 +468,12 @@ export async function deleteInstance(
 
   const deletedAt = new Date();
   const deletedPrimitives: Array<{ kind: string; id: string }> = [];
+  const { workspaceId } = guard.data;
+  const { isDeleted, kept } = await partsToDelete(
+    prisma,
+    { userId: caller.userId, role: caller.role, workspaceId },
+    cascadePrimitives === "all" ? partsOfInstance(existing) : [],
+  );
 
   await prisma.$transaction(async (tx) => {
     await tx.appInstanceRecord.update({ where: { id: instanceId }, data: { deletedAt } });
@@ -426,13 +481,13 @@ export async function deleteInstance(
     if (cascadePrimitives === "all") {
       const wire = rowToWire(existing);
       // Soft-delete each pointer's primitive when supported
-      if (wire.projectId) {
+      if (wire.projectId && isDeleted({ kind: "PROJECT", id: wire.projectId })) {
         try {
           await tx.project.update({ where: { id: wire.projectId }, data: { deletedAt, deletedById: caller.userId } });
           deletedPrimitives.push({ kind: "PROJECT", id: wire.projectId });
         } catch {}
       }
-      if (wire.pageId) {
+      if (wire.pageId && isDeleted({ kind: "PAGE", id: wire.pageId })) {
         try {
           await tx.page.update({ where: { id: wire.pageId }, data: { deletedAt, deletedById: caller.userId } });
           deletedPrimitives.push({ kind: "PAGE", id: wire.pageId });
@@ -449,17 +504,15 @@ export async function deleteInstance(
     }
   });
 
-  for (const entry of deletedPrimitives) if (entry.kind === "PAGE") notifyPageAccessChanged(entry.id);
+  for (const entry of deletedPrimitives) {
+    if (entry.kind === "PAGE") notifyPageAccessChanged(entry.id);
+    else if (entry.kind === "PROJECT") await publishProjectDeleted({ id: entry.id, workspaceId });
+  }
 
-  const wsApp = await prisma.app.findUnique({ where: { id: appId }, select: { workspaceId: true } });
-  emitAppEvent(socketService, "app_instance:deleted", {
-    workspaceId: wsApp!.workspaceId,
-    appId,
-    instanceId,
-  });
+  emitAppEvent(socketService, "app_instance:deleted", { workspaceId, appId, instanceId });
 
   return {
     ok: true,
-    data: { id: instanceId, deletedAt: deletedAt.toISOString(), deletedPrimitives },
+    data: { id: instanceId, deletedAt: deletedAt.toISOString(), deletedPrimitives, keptPrimitives: kept },
   };
 }

@@ -1,6 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PagePinDTO } from "@axon/shared-types";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
 
 const PIN_INCLUDE = {
   page: { select: { title: true, icon: true } },
@@ -17,6 +18,15 @@ function pinToDTO(row: PinRow): PagePinDTO {
     pageIcon: row.page.icon,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+/** The pages this person may read, in all their workspaces. Pins, visits and reviews stay stored when access ends. */
+async function readablePages(prisma: PrismaClient, userId: string): Promise<Prisma.PageWhereInput> {
+  const memberships = await prisma.workspaceMember.findMany({
+    where: { userId, isActive: true, workspace: { deletedAt: null } },
+    select: { workspaceId: true },
+  });
+  return { OR: await Promise.all(memberships.map(async ({ workspaceId }) => pageWhere(await getPageAccess(prisma, userId, workspaceId)))) };
 }
 
 export async function pinPage(
@@ -61,7 +71,7 @@ export async function listPins(
   userId: string,
 ): Promise<ServiceResult<PagePinDTO[]>> {
   const rows = await prisma.pagePin.findMany({
-    where: { userId },
+    where: { userId, page: await readablePages(prisma, userId) },
     include: PIN_INCLUDE,
     orderBy: { createdAt: "desc" },
   });
@@ -83,7 +93,7 @@ export async function getRecentlyVisited(
   const cap = Math.min(limit, 50);
 
   const views = await prisma.pageView.findMany({
-    where: { viewerId: userId },
+    where: { viewerId: userId, page: await readablePages(prisma, userId) },
     orderBy: { createdAt: "desc" },
     distinct: ["pageId"],
     take: cap,
@@ -128,7 +138,7 @@ export async function getMyPages(
   workspaceId: string,
 ): Promise<ServiceResult<OwnedPage[]>> {
   const pages = await prisma.page.findMany({
-    where: { ownerId: userId, workspaceId, deletedAt: null },
+    where: pageWhere(await getPageAccess(prisma, userId, workspaceId), { ownerId: userId, deletedAt: null }),
     orderBy: { updatedAt: "desc" },
     select: { id: true, title: true, icon: true, status: true, updatedAt: true },
   });
@@ -149,6 +159,7 @@ export async function getSharedWithMe(
   userId: string,
   workspaceId: string,
 ): Promise<ServiceResult<OwnedPage[]>> {
+  // The share itself opens the page, also when its project is closed.
   const permissions = await prisma.pagePermission.findMany({
     where: { subjectType: "user", subjectId: userId, page: { workspaceId, deletedAt: null, ownerId: { not: userId } } },
     include: {
@@ -183,7 +194,7 @@ export async function getAwaitingReview(
   userId: string,
 ): Promise<ServiceResult<AwaitingReviewPage[]>> {
   const wikiPages = await prisma.wikiPage.findMany({
-    where: { expertOwnerId: userId },
+    where: { expertOwnerId: userId, page: await readablePages(prisma, userId) },
     include: {
       wiki: { select: { id: true, name: true, reviewCadenceDays: true } },
       page: { select: { title: true } },

@@ -7,6 +7,7 @@ import type { ServiceResult } from "../../lib/service-result.js";
 import type { FormProcessTemplateSpec, FormProcessNodeDef, FormProcessEdgeDef, ValidationIssue } from "@axon/shared-types";
 import { findUnknownOperators, KNOWN_OPERATORS } from "../../lib/form-conditions.js";
 import { extractFieldRefs, extractNamePartsRefs } from "../../lib/name-template.js";
+import { getProjectAccess, projectWhere } from "../project-access/index.js";
 
 // ─── List Templates ─────────────────────────────────────────
 
@@ -94,32 +95,68 @@ export async function getTemplate(
 
 type SpecIdRefusal = { error: "NOT_FOUND"; message: string };
 
+/** Who saves a spec, and the stages the template has already. */
+type SpecAuthor = { userId: string; storedNodes: readonly FormProcessNodeDef[] };
+
+type CopiesProcesses = Pick<FormProcessNodeDef, "processTemplateId" | "onCompleteActions">;
+
+/** The processes that stages copy: of project stages and of the last actions. */
+function processIdsOf(nodes: readonly CopiesProcesses[]): Set<string> {
+  const ids = new Set<string>();
+  for (const node of nodes) {
+    if (node.processTemplateId) ids.add(node.processTemplateId);
+    for (const action of Array.isArray(node.onCompleteActions) ? node.onCompleteActions : []) {
+      const id = action?.config?.["process_template_id"];
+      if (typeof id === "string" && id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * The processes named in `nodes` that this person cannot name: of another workspace, missing, or made from a project that
+ * is closed to them (spec 086) - a run would give them a copy of it. What the template names already stays.
+ */
+async function unknownProcesses(
+  prisma: PrismaClient,
+  workspaceId: string,
+  nodes: readonly CopiesProcesses[],
+  author: SpecAuthor | null,
+): Promise<Set<string>> {
+  const named = [...processIdsOf(nodes)];
+  if (named.length === 0) return new Set();
+  const access = author && (await getProjectAccess(prisma, author.userId, workspaceId));
+  const stored = processIdsOf(author?.storedNodes ?? []);
+  const known = await prisma.processTemplate.findMany({
+    where: {
+      id: { in: named },
+      workspaceId,
+      ...(access ? { OR: [{ id: { in: [...stored] } }, { project: projectWhere(access) }] } : {}),
+    },
+    select: { id: true },
+  });
+  const knownIds = new Set(known.map((row) => row.id));
+  return new Set(named.filter((id) => !knownIds.has(id)));
+}
+
 async function assertSpecIdsInWorkspace(
   prisma: PrismaClient,
   workspaceId: string,
+  author: SpecAuthor,
   spec: Partial<FormProcessTemplateSpec>,
 ): Promise<SpecIdRefusal | null> {
   const tableIds = new Set<string>();
   const formIds = new Set<string>();
-  const processTemplateIds = new Set<string>();
   const checklistIds = new Set<string>();
   if (spec.masterTableId) tableIds.add(spec.masterTableId);
   for (const n of spec.nodes ?? []) {
     if (n.formId) formIds.add(n.formId);
-    if (n.processTemplateId) processTemplateIds.add(n.processTemplateId);
     if (n.processChecklistId) checklistIds.add(n.processChecklistId);
-    const onComplete = (n as unknown as { onCompleteActions?: unknown }).onCompleteActions;
-    if (Array.isArray(onComplete)) {
-      for (const a of onComplete) {
-        const templateId = (a as { config?: { process_template_id?: unknown } })?.config?.process_template_id;
-        if (typeof templateId === "string" && templateId) processTemplateIds.add(templateId);
-      }
-    }
   }
 
   const owned = async (
     ids: Set<string>,
-    model: "baseTable" | "form" | "processTemplate" | "processChecklistTemplate",
+    model: "baseTable" | "form" | "processChecklistTemplate",
   ): Promise<boolean> => {
     const idList = [...ids];
     if (idList.length === 0) return true;
@@ -128,15 +165,13 @@ async function assertSpecIdsInWorkspace(
         ? await prisma.baseTable.findMany({ where: { id: { in: idList }, workspaceId, deletedAt: null }, select: { id: true } })
         : model === "form"
           ? await prisma.form.findMany({ where: { id: { in: idList }, workspaceId, deletedAt: null }, select: { id: true } })
-          : model === "processTemplate"
-            ? await prisma.processTemplate.findMany({ where: { id: { in: idList }, workspaceId }, select: { id: true } })
-            : await prisma.processChecklistTemplate.findMany({ where: { id: { in: idList }, workspaceId, archivedAt: null }, select: { id: true } });
+          : await prisma.processChecklistTemplate.findMany({ where: { id: { in: idList }, workspaceId, archivedAt: null }, select: { id: true } });
     return rows.length === idList.length;
   };
 
   if (!(await owned(tableIds, "baseTable"))) return { error: "NOT_FOUND", message: "Not found" };
   if (!(await owned(formIds, "form"))) return { error: "NOT_FOUND", message: "Not found" };
-  if (!(await owned(processTemplateIds, "processTemplate"))) return { error: "NOT_FOUND", message: "Not found" };
+  if ((await unknownProcesses(prisma, workspaceId, spec.nodes ?? [], author)).size > 0) return { error: "NOT_FOUND", message: "Not found" };
   if (!(await owned(checklistIds, "processChecklistTemplate"))) return { error: "NOT_FOUND", message: "Not found" };
   return null;
 }
@@ -150,11 +185,12 @@ export async function createFromSpec(
   spec: FormProcessTemplateSpec,
   dryRun = false,
 ): Promise<ServiceResult<{ templateId: string; warnings: string[] } | { valid: boolean; issues: ValidationIssue[] }>> {
+  const author: SpecAuthor = { userId, storedNodes: [] };
   if (!dryRun) {
-    const refusal = await assertSpecIdsInWorkspace(prisma, workspaceId, spec);
+    const refusal = await assertSpecIdsInWorkspace(prisma, workspaceId, author, spec);
     if (refusal) return refusal;
   }
-  const issues = await validateSpec(prisma, workspaceId, spec);
+  const issues = await validateSpec(prisma, workspaceId, spec, author);
   const errors = issues.filter(i => i.severity === "error");
   const warnings = issues.filter(i => i.severity === "warning");
 
@@ -194,6 +230,7 @@ export async function createFromSpec(
 export async function updateFromSpec(
   prisma: PrismaClient,
   templateId: string,
+  userId: string,
   spec: Partial<FormProcessTemplateSpec>,
   dryRun = false,
 ): Promise<ServiceResult<{ updated: boolean; warnings: string[] } | { valid: boolean; issues: ValidationIssue[] }>> {
@@ -203,8 +240,9 @@ export async function updateFromSpec(
   // Only the ids THIS request supplies are checked — a template stored before
   // the tenancy fix keeps its stored ids, which trigger/submit re-check at
   // use time (see engine.service.ts).
+  const author: SpecAuthor = { userId, storedNodes: template.nodes as FormProcessNodeDef[] };
   if (!dryRun) {
-    const refusal = await assertSpecIdsInWorkspace(prisma, template.workspaceId, spec);
+    const refusal = await assertSpecIdsInWorkspace(prisma, template.workspaceId, author, spec);
     if (refusal) return refusal;
   }
 
@@ -223,7 +261,7 @@ export async function updateFromSpec(
     edges: spec.edges ?? template.edges as FormProcessEdgeDef[],
   };
 
-  const issues = await validateSpec(prisma, template.workspaceId, merged);
+  const issues = await validateSpec(prisma, template.workspaceId, merged, author);
   const errors = issues.filter(i => i.severity === "error");
   const warnings = issues.filter(i => i.severity === "warning");
 
@@ -286,7 +324,7 @@ export async function publishTemplate(
     nameParts: ((t as { nameParts?: unknown }).nameParts as FormProcessTemplateSpec["nameParts"]) ?? null,
     nodes: t.nodes as FormProcessNodeDef[], edges: t.edges as FormProcessEdgeDef[],
   };
-  const issues = await validateSpec(prisma, t.workspaceId, spec);
+  const issues = await validateSpec(prisma, t.workspaceId, spec, null);
   const errors = issues.filter(i => i.severity === "error");
   if (errors.length > 0) {
     return { error: "VALIDATION", message: `Cannot publish: ${errors.map(e => `[${e.path}] ${e.message}`).join(" | ")}` };
@@ -338,7 +376,7 @@ export async function setStatus(
       nameTemplate: t.nameTemplate ?? undefined,
       nodes: t.nodes as FormProcessNodeDef[], edges: t.edges as FormProcessEdgeDef[],
     };
-    const issues = await validateSpec(prisma, t.workspaceId, spec);
+    const issues = await validateSpec(prisma, t.workspaceId, spec, null);
     const errors = issues.filter((i) => i.severity === "error");
     if (errors.length > 0) {
       return {
@@ -405,12 +443,16 @@ export async function cloneTemplate(
 export async function addNode(
   prisma: PrismaClient,
   templateId: string,
+  userId: string,
   node: FormProcessNodeDef,
 ): Promise<ServiceResult<{ ref: string }>> {
   const t = await prisma.formProcessTemplate.findUnique({ where: { id: templateId } });
   if (!t) return { error: "NOT_FOUND", message: "Template not found" };
   const nodes = t.nodes as FormProcessNodeDef[];
   if (nodes.some(n => n.ref === node.ref)) return { error: "BAD_REQUEST", message: `Node ref '${node.ref}' already exists` };
+  if ((await unknownProcesses(prisma, t.workspaceId, [node], { userId, storedNodes: nodes })).size > 0) {
+    return { error: "NOT_FOUND", message: "Not found" };
+  }
   nodes.push(node);
   await prisma.formProcessTemplate.update({ where: { id: templateId }, data: { nodes: nodes as unknown as Prisma.InputJsonValue } });
   return { data: { ref: node.ref } };
@@ -420,6 +462,7 @@ export async function updateNode(
   prisma: PrismaClient,
   templateId: string,
   nodeRef: string,
+  userId: string,
   updates: Partial<FormProcessNodeDef>,
 ): Promise<ServiceResult<{ updated: boolean }>> {
   const t = await prisma.formProcessTemplate.findUnique({ where: { id: templateId } });
@@ -427,6 +470,9 @@ export async function updateNode(
   const nodes = t.nodes as FormProcessNodeDef[];
   const idx = nodes.findIndex(n => n.ref === nodeRef);
   if (idx === -1) return { error: "NOT_FOUND", message: `Node '${nodeRef}' not found` };
+  if ((await unknownProcesses(prisma, t.workspaceId, [updates], { userId, storedNodes: nodes })).size > 0) {
+    return { error: "NOT_FOUND", message: "Not found" };
+  }
   nodes[idx] = { ...nodes[idx]!, ...updates, ref: nodeRef };
   await prisma.formProcessTemplate.update({ where: { id: templateId }, data: { nodes: nodes as unknown as Prisma.InputJsonValue } });
   return { data: { updated: true } };
@@ -497,10 +543,12 @@ export async function deleteEdge(
 
 // ─── Static Validation ──────────────────────────────────────
 
+/** `author`: who changes the spec. Null when a stored template is only checked again. */
 export async function validateSpec(
   prisma: PrismaClient,
   workspaceId: string,
   spec: FormProcessTemplateSpec,
+  author: SpecAuthor | null,
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   const nodeRefs = new Set(spec.nodes.map(n => n.ref));
@@ -596,18 +644,13 @@ export async function validateSpec(
 
   // 6b. Project-step nodes — processTemplateId must exist in this workspace
   if (projectNodes.length > 0) {
-    const ptIds = projectNodes.map((n) => n.processTemplateId ?? "").filter((id) => id);
-    const existingTemplates = await prisma.processTemplate.findMany({
-      where: { id: { in: ptIds }, workspaceId },
-      select: { id: true },
-    });
-    const existingPtIds = new Set(existingTemplates.map((t) => t.id));
+    const unknown = await unknownProcesses(prisma, workspaceId, projectNodes, author);
     for (const node of projectNodes) {
       if (!node.processTemplateId) {
         issues.push({ path: `nodes/${node.ref}/processTemplateId`, code: "MISSING_PROCESS_TEMPLATE", message: `project_step node '${node.ref}' requires processTemplateId`, severity: "error" });
         continue;
       }
-      if (!existingPtIds.has(node.processTemplateId)) {
+      if (unknown.has(node.processTemplateId)) {
         issues.push({ path: `nodes/${node.ref}/processTemplateId`, code: "PROCESS_TEMPLATE_NOT_FOUND", message: `ProcessTemplate '${node.processTemplateId}' not found in this workspace`, severity: "error" });
       }
     }

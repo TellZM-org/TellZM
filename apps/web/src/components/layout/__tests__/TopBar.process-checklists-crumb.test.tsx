@@ -18,6 +18,7 @@ vi.mock("../../../hooks/useActiveCompany", () => ({
   useActiveCompany: () => ({ companies: [], active: null, setActive: vi.fn() }),
 }));
 vi.mock("../../../hooks/useWorkspace", () => ({
+  useIsGuest: () => false,
   useWorkspaces: () => ({ data: [{ id: "ws-1", slug: "main", name: "Main", companyId: null }] }),
 }));
 vi.mock("../NotificationCenter", () => ({ NotificationCenter: () => null }));

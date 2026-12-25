@@ -3,6 +3,10 @@ import type { ServiceResult } from "../../lib/service-result.js";
 import type { CreatePageScheduleInput, UpdatePageScheduleInput } from "@axon/shared-types";
 import { instantiateTemplate } from "./page-instantiate.service.js";
 import { assertCapability } from "../../edition/entitlements.js";
+import { getPageAccess, openProject, pageWhere } from "../project-access/index.js";
+import { checkPageAccess } from "./page-permission.service.js";
+import { openPlace } from "./page-place.js";
+import { createNotification } from "../notification.service.js";
 
 /**
  * belongs-rule for the schedule guard (spec 078 §2 item 4): the schedule's
@@ -24,6 +28,17 @@ export async function scheduleTemplateBelongsToWorkspace(
   });
   if (template === null) return false;
   return template.workspaceId === null || template.workspaceId === workspaceId;
+}
+
+/** `opens` of the guard (spec 086 R15): a schedule that puts pages where this person cannot look answers like a missing one. */
+export async function scheduleInUrlOpens(prisma: PrismaClient, params: Record<string, string | undefined>, userId: string): Promise<boolean> {
+  const id = params["scheduleId"];
+  if (id === undefined) return true;
+  const schedule = await prisma.pageSchedule.findUnique({ where: { id }, select: { targetParentPageId: true, targetProjectId: true } });
+  if (!schedule) return true;
+  const { targetParentPageId, targetProjectId } = schedule;
+  if (targetParentPageId !== null && !(await checkPageAccess(prisma, targetParentPageId, userId, "view", { allowDeleted: true }))) return false;
+  return targetProjectId === null || "project" in (await openProject(prisma, targetProjectId, userId, "read", { withDeleted: true }));
 }
 
 export async function createSchedule(
@@ -50,6 +65,10 @@ export async function createSchedule(
   });
   if (!capGate.ok) return capGate.error;
 
+  // Asked now, because the schedule runs without a person.
+  const place = await openPlace(prisma, { workspaceId, userId, parentPageId: input.targetParentPageId, projectId: input.targetProjectId });
+  if ("error" in place) return place;
+
   const schedule = await prisma.pageSchedule.create({
     data: {
       workspaceId,
@@ -70,9 +89,21 @@ export async function createSchedule(
 export async function listSchedules(
   prisma: PrismaClient,
   workspaceId: string,
+  userId: string,
 ): Promise<ServiceResult<unknown[]>> {
+  const access = await getPageAccess(prisma, userId, workspaceId);
   const schedules = await prisma.pageSchedule.findMany({
-    where: { workspaceId },
+    where: {
+      workspaceId,
+      ...(access.all
+        ? {}
+        : {
+            AND: [
+              { OR: [{ targetProjectId: null }, { targetProjectId: { in: access.projectIds } }] },
+              { OR: [{ targetParentPageId: null }, { targetParent: pageWhere(access) }] },
+            ],
+          }),
+    },
     orderBy: { createdAt: "desc" },
     include: { template: { select: { id: true, name: true, icon: true } } },
   });
@@ -143,14 +174,13 @@ export async function triggerSchedule(
     data: { lastRunAt: new Date(), consecutiveFailures: 0 },
   });
 
-  await prisma.notification.create({
-    data: {
-      userId: schedule.createdById,
-      type: "scheduled_page",
-      title: `Scheduled page "${schedule.name}" created`,
-      body: `Page generated successfully`,
-      data: { pageId: result.data.page.id, scheduleId },
-    },
+  await createNotification(prisma, {
+    userIds: [schedule.createdById],
+    type: "scheduled_page",
+    title: `Scheduled page "${schedule.name}" created`,
+    body: `Page generated successfully`,
+    data: { scheduleId },
+    about: { pageId: result.data.page.id },
   });
 
   return { data: { pageId: result.data.page.id } };

@@ -93,3 +93,14 @@ export const PAGE_FORMAT = "doc-1";
  * The tab runs web code from before the release and must be reloaded.
  */
 export const PAGE_CLIENT_OUTDATED = "PAGE_CLIENT_OUTDATED";
+
+// ─── Who sees which project (spec 086) ───────────────────────────────────────
+
+/** The change would close projects to people; `details` is an `AccessLoss`. Send it again with `confirmAccessLoss`. */
+export const ACCESS_LOSS = "ACCESS_LOSS";
+
+/** The person cannot be given this task: no active member, or a role that shows no projects. */
+export const ASSIGNEE_CANNOT_SEE = "ASSIGNEE_CANNOT_SEE";
+
+/** The person cannot watch this task because it is closed to them. */
+export const CANNOT_SEE_TASK = "CANNOT_SEE_TASK";

@@ -17,7 +17,7 @@ import { setValue } from "../custom-field.service.js";
 import { getTask, getTaskActivity } from "../task.service.js";
 
 const spies = vi.hoisted(() => ({
-  socket: { emitToWorkspace: vi.fn(), emitToUser: vi.fn() },
+  socket: { emitToProject: vi.fn(), emitToUser: vi.fn() },
 }));
 
 vi.mock("../../lib/realtime-slot.js", async (importOriginal) => ({
@@ -33,7 +33,7 @@ beforeEach(async () => {
   world = await seedTwoWorkspaces();
   seed = await seedWork(world);
   source = (await contextFor(seed, {})).source;
-  spies.socket.emitToWorkspace.mockReset();
+  spies.socket.emitToProject.mockReset();
   spies.socket.emitToUser.mockReset();
 });
 
@@ -110,8 +110,9 @@ describe("a custom field value write is logged and published (T083)", () => {
     await setValue(prisma, seed.taskId, field.id, seed.ownerId, "Large");
 
     expect(await prisma.activityLog.count({ where: { taskId: seed.taskId, type: "custom_field_changed" } })).toBe(1);
-    expect(spies.socket.emitToWorkspace).toHaveBeenCalledWith(
+    expect(spies.socket.emitToProject).toHaveBeenCalledWith(
       seed.workspaceId,
+      { projectId: seed.projectId, taskIds: [seed.taskId] },
       "task:updated",
       { taskId: seed.taskId, changes: { customFields: { [field.id]: "Large" } } },
       undefined,
@@ -121,11 +122,11 @@ describe("a custom field value write is logged and published (T083)", () => {
   it("writing the value it already has logs nothing and publishes nothing", async () => {
     const field = await prisma.customField.create({ data: { projectId: seed.projectId, name: "Size", type: "TEXT" } });
     await setValue(prisma, seed.taskId, field.id, seed.ownerId, "Large");
-    spies.socket.emitToWorkspace.mockClear();
+    spies.socket.emitToProject.mockClear();
 
     await setValue(prisma, seed.taskId, field.id, seed.ownerId, "Large", { source });
 
     expect(await prisma.activityLog.count({ where: { taskId: seed.taskId, type: "custom_field_changed" } })).toBe(1);
-    expect(spies.socket.emitToWorkspace).not.toHaveBeenCalled();
+    expect(spies.socket.emitToProject).not.toHaveBeenCalled();
   });
 });

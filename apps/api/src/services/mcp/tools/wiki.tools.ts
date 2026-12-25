@@ -13,7 +13,7 @@
 import * as wikiService from "../../page/page-wiki.service.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg, numberArg } from "./types.js";
-import { assertWikiInWorkspace, assertWikiPageInWorkspace, assertWorkspaceMemberUser } from "./tenancy.js";
+import { assertPageOpens, assertWikiInWorkspace, assertWikiPageInWorkspace, assertWorkspaceMemberUser } from "./tenancy.js";
 
 function svcUnwrap<T>(result: { data: T } | { error: string; message: string }): T {
   if ("error" in result) throw new Error(result.message);
@@ -36,7 +36,7 @@ export function getWikiTools(): ToolDefinition[] {
       },
       handler: async (_args, ctx) => {
         return svcUnwrap(
-          await wikiService.listWikis(ctx.prisma, ctx.connection.workspaceId),
+          await wikiService.listWikis(ctx.prisma, ctx.connection.workspaceId, ctx.connection.userId),
         );
       },
     },
@@ -58,7 +58,7 @@ export function getWikiTools(): ToolDefinition[] {
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
         await assertWikiInWorkspace(ctx, wikiId);
-        return svcUnwrap(await wikiService.getWiki(ctx.prisma, wikiId));
+        return svcUnwrap(await wikiService.getWiki(ctx.prisma, wikiId, ctx.connection.userId));
       },
     },
 
@@ -79,7 +79,7 @@ export function getWikiTools(): ToolDefinition[] {
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
         await assertWikiInWorkspace(ctx, wikiId);
-        return svcUnwrap(await wikiService.getStaleness(ctx.prisma, wikiId));
+        return svcUnwrap(await wikiService.getStaleness(ctx.prisma, wikiId, ctx.connection.userId));
       },
     },
 
@@ -147,7 +147,7 @@ export function getWikiTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
-        const patch: Parameters<typeof wikiService.updateWiki>[2] = {};
+        const patch: Parameters<typeof wikiService.updateWiki>[3] = {};
         const name = stringArg(args, "name");
         if (name !== undefined) patch.name = name;
         const description = stringArg(args, "description");
@@ -155,7 +155,7 @@ export function getWikiTools(): ToolDefinition[] {
         const cadence = numberArg(args, "reviewCadenceDays");
         if (cadence !== undefined) patch.reviewCadenceDays = cadence;
         await assertWikiInWorkspace(ctx, wikiId);
-        return svcUnwrap(await wikiService.updateWiki(ctx.prisma, wikiId, patch));
+        return svcUnwrap(await wikiService.updateWiki(ctx.prisma, wikiId, ctx.connection.userId, patch));
       },
     },
 
@@ -213,11 +213,11 @@ export function getWikiTools(): ToolDefinition[] {
         const expertOwnerId = stringArg(args, "expertOwnerId");
         if (expertOwnerId) await assertWorkspaceMemberUser(ctx, expertOwnerId);
         return svcUnwrap(
-          await wikiService.addPage(ctx.prisma, wikiId, {
+          await wikiService.addPage(ctx.prisma, wikiId, ctx.connection.userId, {
             pageId,
             expertOwnerId: stringArg(args, "expertOwnerId"),
             sortOrder: numberArg(args, "sortOrder"),
-          } as Parameters<typeof wikiService.addPage>[2]),
+          } as Parameters<typeof wikiService.addPage>[3]),
         );
       },
     },
@@ -245,6 +245,7 @@ export function getWikiTools(): ToolDefinition[] {
         if (!wikiId) throw new Error("wikiId is required");
         if (!pageId) throw new Error("pageId is required");
         await assertWikiInWorkspace(ctx, wikiId);
+        await assertPageOpens(ctx, pageId, "Wiki page not found", { allowDeleted: true });
         return svcUnwrap(await wikiService.removePage(ctx.prisma, wikiId, pageId));
       },
     },

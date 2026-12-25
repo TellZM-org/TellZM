@@ -154,7 +154,7 @@ describe("the run rows", () => {
     renderList();
 
     const links = await screen.findAllByRole("link", { name: "Write report" });
-    expect(links[0]?.getAttribute("href")).toBe("/acme/projects/ops/board?task=t1");
+    expect(links[0]?.getAttribute("href")).toBe("/acme/tasks/t1");
     expect(screen.getByText("Dana")).toBeDefined();
     expect(screen.getByText("Workflow Onboarding")).toBeDefined();
     expect(screen.getByText("System")).toBeDefined();

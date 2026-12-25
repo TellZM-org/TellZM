@@ -210,7 +210,8 @@ export async function adminResetMemberTwoStep(
   }
 
   await createNotification(db, {
-    userId: input.targetUserId,
+    userIds: [input.targetUserId],
+    about: null,
     type: "auth.two_step_reset",
     title: "Two-step sign-in was reset",
     body: "A company administrator turned off two-step sign-in and ended your open sessions.",

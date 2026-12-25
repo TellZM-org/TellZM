@@ -215,7 +215,7 @@ describe("template blocks too large to read (T076 C1)", () => {
   it("publishing a version with a {rows} table over 256 KB is refused at once; the template is unchanged", async () => {
     const { templateId } = await seedTemplate(world.a.workspace.id, world.a.owner.id, { blocks: [{ type: "paragraph", content: "ok" }] });
     const start = performance.now();
-    const result = await publishVersion(prisma, templateId, {
+    const result = await publishVersion(prisma, templateId, world.a.owner.id, {
       blocks: [{ type: "paragraph", content: "fine" }, { type: "table", content: { rows } }],
       variables: [],
       actions: [],

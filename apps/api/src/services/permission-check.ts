@@ -4,8 +4,8 @@ import { PERMISSION_LEVEL_ORDER } from "@axon/shared-types";
 type PermissionResourceType = "WORKSPACE" | "PROJECT" | "TEAM" | "ROUTINE" | "TEMPLATE" | "WORKFLOW" | "INTEGRATION";
 type PermissionLevel = "NONE" | "VIEW" | "CREATE" | "EDIT" | "DELETE" | "MANAGE";
 
-// Role → default permission levels per resource type
-const ROLE_DEFAULTS: Record<string, Record<string, PermissionLevel>> = {
+// Role → default permission levels per resource type. Exported for tests that need a role with less access to projects.
+export const ROLE_DEFAULTS: Record<string, Record<string, PermissionLevel>> = {
   OWNER: {
     WORKSPACE: "MANAGE", PROJECT: "MANAGE", TEAM: "MANAGE",
     ROUTINE: "MANAGE", TEMPLATE: "MANAGE", WORKFLOW: "MANAGE", INTEGRATION: "MANAGE",
@@ -123,89 +123,6 @@ export async function checkPermission(
 /**
  * Get full effective permissions map for a user (for the matrix UI).
  */
-/**
- * Get all project IDs a user can access (VIEW+) in a workspace.
- * OWNER/ADMIN see all projects; MEMBER/GUEST are filtered by permission grants.
- */
-export async function getAccessibleProjectIds(
-  prisma: PrismaClient,
-  userId: string,
-  workspaceId: string,
-): Promise<string[]> {
-  const member = await fetchActiveMember(prisma, workspaceId, userId);
-  if (!member) return [];
-
-  // OWNER/ADMIN see all projects (excluding soft-deleted; archived projects
-  // remain accessible because users may still review tasks inside them).
-  if (member.role === "OWNER" || member.role === "ADMIN") {
-    const projects = await prisma.project.findMany({
-      where: { workspaceId, deletedAt: null },
-      select: { id: true },
-    });
-    return projects.map((p) => p.id);
-  }
-
-  // For MEMBER/GUEST: use role defaults + batch permission query (1 query instead of N)
-  const roleDefaults = ROLE_DEFAULTS[member.role] ?? ROLE_DEFAULTS["GUEST"]!;
-  const roleDefaultLevel = levelValue(roleDefaults["PROJECT"] ?? "NONE");
-
-  // If role default already grants VIEW, they can see all projects
-  if (roleDefaultLevel >= levelValue("VIEW")) {
-    const projects = await prisma.project.findMany({
-      where: { workspaceId, deletedAt: null },
-      select: { id: true },
-    });
-    return projects.map((p) => p.id);
-  }
-
-  // Otherwise, check explicit permission grants (batch query)
-  const allProjects = await prisma.project.findMany({
-    where: { workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-
-  // Get user's teams in this workspace
-  const teamMemberships = await prisma.teamMember.findMany({
-    where: { userId, team: { workspaceId } },
-    select: { teamId: true },
-  });
-  const teamIds = teamMemberships.map((tm) => tm.teamId);
-
-  // Single query: get all PROJECT permissions for this user + their teams
-  const subjectFilter = [
-    { subjectType: "USER" as const, subjectId: userId },
-    ...(teamIds.length > 0 ? [{ subjectType: "TEAM" as const, subjectId: { in: teamIds } }] : []),
-  ];
-
-  const projectPerms = await prisma.permission.findMany({
-    where: {
-      workspaceId,
-      resourceType: "PROJECT",
-      OR: subjectFilter,
-      level: { notIn: ["NONE"] },
-    },
-    select: { resourceId: true, level: true },
-  });
-
-  // Build set of accessible project IDs
-  const accessibleSet = new Set<string>();
-
-  // Type-level grants (resourceId = null) → access to ALL projects
-  const hasTypeGrant = projectPerms.some((p) => p.resourceId === null && levelValue(p.level) >= levelValue("VIEW"));
-  if (hasTypeGrant) {
-    return allProjects.map((p) => p.id);
-  }
-
-  // Instance-level grants
-  for (const perm of projectPerms) {
-    if (perm.resourceId && levelValue(perm.level) >= levelValue("VIEW")) {
-      accessibleSet.add(perm.resourceId);
-    }
-  }
-
-  return allProjects.filter((p) => accessibleSet.has(p.id)).map((p) => p.id);
-}
-
 export async function getEffectivePermissions(
   prisma: PrismaClient,
   userId: string,

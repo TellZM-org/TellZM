@@ -1,7 +1,8 @@
-import type { PrismaClient, Prisma } from "@prisma/client";
-import type { CreateTaskInput, UpdateTaskInput, MoveTaskInput } from "@axon/shared-types";
-import { verifyTaskAccess, verifyProjectMembership } from "./task-access.js";
-import { getAccessibleProjectIds } from "./permission-check.js";
+import type { ActivityLog, PrismaClient, Prisma } from "@prisma/client";
+import { ASSIGNEE_CANNOT_SEE, type CreateTaskInput, type UpdateTaskInput, type MoveTaskInput } from "@axon/shared-types";
+import {
+  asMissing, getProjectAccess, getProjectScope, openProject, openTask, taskWhere, type AccessRefusal, type OpenedTask,
+} from "./project-access/index.js";
 import { computeAppendSortOrder, computeInsertSortOrder, needsRebalance, rebalanceSortOrders, SORT_ORDER_GAP } from "../lib/sort-order.js";
 import type { ServiceResult } from "../lib/service-result.js";
 import { reportError } from "../lib/instrument.js";
@@ -14,6 +15,8 @@ import {
   type TaskSnapshot,
 } from "./task-events.js";
 import { notifyTaskAssigned, notifyTaskWatchers, watchedChangesOf } from "./task-watcher.service.js";
+import { linksOf } from "./task-link.service.js";
+import { listProjectStatuses } from "./project.service.js";
 
 const TASK_INCLUDE = {
   // Both filter deletedAt: deleting a subtask or a checklist item soft-deletes
@@ -27,9 +30,11 @@ const TASK_INCLUDE = {
   assignee: { select: { id: true, name: true, email: true, avatarUrl: true } },
   creator: { select: { id: true, name: true, email: true, avatarUrl: true } },
   tags: { include: { tag: true } },
-  links: { include: { target: { select: { id: true, title: true } } } },
-  linkedFrom: { include: { source: { select: { id: true, title: true } } } },
-  activityLog: { orderBy: { createdAt: "desc" as const }, take: 20 },
+  // Without the task at the other end: it can be closed to whoever gets the answer or the event. `getTask` adds it.
+  links: { select: { id: true, linkType: true } },
+  linkedFrom: { select: { id: true, linkType: true } },
+  // Without the moves between projects: their row names both. `getTask` shows them without the names.
+  activityLog: { where: { type: { not: "moved_project" } }, orderBy: { createdAt: "desc" as const }, take: 20 },
   // Process Management (feature 031): expose the parent project's process-template link
   // so the UI can decide whether reopen-reason is required.
   project: { select: { id: true, processTemplateId: true } },
@@ -109,15 +114,84 @@ const LIGHT_TASK_SELECT = {
  */
 type BulkScope = { projects: Set<string> };
 
+// ─── Where a task may be, and whose it may be (spec 086) ─────────────────────
+
+/** Section, sub-section and parent have to be in the project of the task. Null when they are. */
+async function misplaced(
+  prisma: PrismaClient,
+  projectId: string,
+  place: { sectionId?: string | null; subSectionId?: string | null; parentTaskId?: string | null },
+): Promise<AccessRefusal | null> {
+  const sectionIds = [...new Set([place.sectionId, place.subSectionId].filter((id): id is string => typeof id === "string"))];
+  if (sectionIds.length > 0) {
+    const found = await prisma.section.count({ where: { id: { in: sectionIds }, projectId, deletedAt: null } });
+    if (found < sectionIds.length) return { error: "NOT_FOUND", message: "Section not found" };
+  }
+  if (typeof place.parentTaskId === "string") {
+    const found = await prisma.task.count({ where: { id: place.parentTaskId, projectId, deletedAt: null } });
+    if (found === 0) return { error: "NOT_FOUND", message: "Parent task not found" };
+  }
+  return null;
+}
+
+/** A task goes only to somebody who can open it then. The assignment itself opens it, but not under "None". */
+export async function assigneeRefusal(
+  prisma: PrismaClient,
+  workspaceId: string,
+  assigneeId: string,
+): Promise<{ error: typeof ASSIGNEE_CANNOT_SEE; message: string; data?: undefined } | null> {
+  const scope = await getProjectScope(prisma, assigneeId, workspaceId);
+  if (scope === null) {
+    return { error: ASSIGNEE_CANNOT_SEE, message: "This person is not a member of the workspace" };
+  }
+  if (scope === "none") {
+    return { error: ASSIGNEE_CANNOT_SEE, message: "The role of this person shows no projects, so they cannot be given a task" };
+  }
+  return null;
+}
+
+/** Moving and duplicating are changes of the project. */
+function needsProject(opened: OpenedTask): AccessRefusal | null {
+  if (opened.via === "project") return null;
+  return { error: "FORBIDDEN", message: "You can open this task, but not its project. It cannot be moved or duplicated." };
+}
+
+/** An open project, or below a task that the person has open by assignment: then in the section of that task. */
+async function placeForNewTask(
+  prisma: PrismaClient,
+  userId: string,
+  data: Pick<CreateTaskInput, "projectId" | "sectionId" | "parentTaskId">,
+): Promise<{ workspaceId: string } | AccessRefusal> {
+  let workspaceId: string;
+  if (data.parentTaskId) {
+    const parent = await openTask(prisma, data.parentTaskId, userId, "change");
+    if ("error" in parent) return asMissing(parent, "Parent task not found");
+    if (parent.task.projectId !== data.projectId) return { error: "NOT_FOUND", message: "Parent task not found" };
+    workspaceId = parent.task.workspaceId;
+    if (parent.via === "assignment") {
+      if (data.sectionId && data.sectionId !== parent.task.sectionId) return { error: "NOT_FOUND", message: "Section not found" };
+      return { workspaceId };
+    }
+  } else {
+    const opened = await openProject(prisma, data.projectId, userId, "change");
+    if ("error" in opened) return opened;
+    workspaceId = opened.project.workspaceId;
+  }
+  return (await misplaced(prisma, data.projectId, { sectionId: data.sectionId })) ?? { workspaceId };
+}
+
 export async function createTask(
   prisma: PrismaClient,
   userId: string,
   data: CreateTaskInput,
   opts: TaskWriteOptions = {},
 ) {
-  const access = await verifyProjectMembership(prisma, data.projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const place = await placeForNewTask(prisma, userId, data);
+  if ("error" in place) return place;
+  if (data.assigneeId) {
+    const refusal = await assigneeRefusal(prisma, place.workspaceId, data.assigneeId);
+    if (refusal) return refusal;
+  }
 
   let sortOrder = data.sortOrder;
   if (sortOrder === undefined) {
@@ -131,7 +205,7 @@ export async function createTask(
   const task = await prisma.task.create({
     data: {
       projectId: data.projectId,
-      workspaceId: access.project.workspaceId,
+      workspaceId: place.workspaceId,
       sectionId: data.sectionId,
       parentTaskId: data.parentTaskId,
       title: data.title,
@@ -176,7 +250,7 @@ export type ActivityWorkflow = { id: string; name: string | null } | null;
  * one query. A workflow that was deleted keeps its id and gets a null name, which the web shows as
  * "by a deleted workflow".
  */
-async function withActivityWorkflow<T extends { workflowId: string | null }>(
+async function withActivityWorkflow<T extends Pick<ActivityLog, "workflowId" | "type" | "before" | "after">>(
   prisma: PrismaClient,
   rows: T[],
 ): Promise<Array<T & { workflow: ActivityWorkflow }>> {
@@ -188,27 +262,60 @@ async function withActivityWorkflow<T extends { workflowId: string | null }>(
 
   return rows.map((r) => ({
     ...r,
+    // From which project to which: one of them can be closed to the reader.
+    ...(r.type === "moved_project" ? { before: null, after: null } : {}),
     workflow: r.workflowId === null ? null : { id: r.workflowId, name: nameById.get(r.workflowId) ?? null },
   }));
 }
 
+/** An assigned task can stand below one that is closed. The section stays: new subtasks go into it. */
+async function withoutClosedParent<T extends { parentTaskId: string | null }>(
+  prisma: PrismaClient,
+  task: T,
+  via: OpenedTask["via"],
+  userId: string,
+): Promise<T> {
+  if (via === "project" || task.parentTaskId === null) return task;
+  const parent = await openTask(prisma, task.parentTaskId, userId, "read");
+  return "error" in parent ? { ...task, parentTaskId: null } : task;
+}
+
 export async function getTask(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return null;
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return null;
 
-  const task = await prisma.task.findFirst({
+  const row = await prisma.task.findFirst({
     where: { id: taskId, deletedAt: null },
-    include: TASK_INCLUDE,
+    include: {
+      ...TASK_INCLUDE,
+      activityLog: { orderBy: { createdAt: "desc" }, take: 20 },
+      // What the task screen needs of the project. It cannot ask the project for it when only the task is open.
+      project: {
+        select: { id: true, name: true, processTemplateId: true, customFields: { orderBy: { sortOrder: "asc" } } },
+      },
+    },
   });
-  if (task === null) return null;
+  if (row === null) return null;
 
-  // The activity the detail embeds names its workflow the same way the activity endpoint does.
-  return { ...task, activityLog: await withActivityWorkflow(prisma, task.activityLog) };
+  const { project: { customFields, ...project }, ...task } = row;
+  const statuses = await listProjectStatuses(prisma, project.id);
+  const { outgoing, incoming } = await linksOf(prisma, access.task, userId);
+  return {
+    ...(await withoutClosedParent(prisma, task, access.via, userId)),
+    /** "assignment": the project is closed to the reader, who sees this task and those below it. */
+    access: access.via,
+    // Without the number of tasks per status: that is a figure of the project.
+    project: { ...project, fields: customFields, statuses: statuses.map(({ value, label, standard }) => ({ value, label, standard })) },
+    links: outgoing,
+    linkedFrom: incoming,
+    // The activity the detail embeds names its workflow the same way the activity endpoint does.
+    activityLog: await withActivityWorkflow(prisma, task.activityLog),
+  };
 }
 
 export async function getTaskActivity(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return null;
+  const access = await openTask(prisma, taskId, userId, "read");
+  if ("error" in access) return null;
 
   const rows = await prisma.activityLog.findMany({
     where: { taskId },
@@ -368,9 +475,8 @@ async function applyTaskUpdate(
   opts: TaskWriteOptions,
   scope?: BulkScope,
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Task not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   // A task in the trash is not there to change: a stale tab must not change it or fire workflows on it.
   const current = await prisma.task.findUnique({ where: { id: taskId } });
@@ -402,6 +508,18 @@ async function applyTaskUpdate(
 
   // The fields that really change. An unchanged due date is neither logged nor published.
   const changed = changedFields(current as Record<string, unknown>, data);
+
+  if (changed.includes("assigneeId") && data.assigneeId) {
+    const refusal = await assigneeRefusal(prisma, current.workspaceId, data.assigneeId);
+    if (refusal) return refusal;
+  }
+  if (changed.includes("sectionId") || changed.includes("subSectionId")) {
+    const refusal = needsProject(access) ?? (await misplaced(prisma, current.projectId, {
+      sectionId: changed.includes("sectionId") ? data.sectionId : null,
+      subSectionId: changed.includes("subSectionId") ? data.subSectionId : null,
+    }));
+    if (refusal) return refusal;
+  }
 
   // Build activity log entries for changed fields
   const activityOps: Prisma.ActivityLogCreateManyInput[] = [];
@@ -465,7 +583,7 @@ async function applyTaskUpdate(
     changes: data,
     actorId: userId,
   };
-  return { data: task, change };
+  return { data: task, change, via: access.via };
 }
 
 export async function updateTask(
@@ -482,7 +600,7 @@ export async function updateTask(
   // The watchers hear of a status or assignee change once it is committed (T120). Never fails the write.
   await notifyTaskAssigned(prisma, applied.change, userId);
   await notifyTaskWatchers(prisma, { taskId, actorId: userId, changes: watchedChangesOf(applied.change) });
-  return { data: applied.data, publish };
+  return { data: await withoutClosedParent(prisma, applied.data, applied.via, userId), publish };
 }
 
 async function refreshProjectCompletion(prisma: PrismaClient, projectId: string) {
@@ -529,6 +647,8 @@ async function refreshProjectCompletion(prisma: PrismaClient, projectId: string)
  * transaction (soft-delete.service); the caller publishes and writes the activity row.
  */
 async function applyDelete(prisma: PrismaClient, taskId: string, userId: string) {
+  const access = await openTask(prisma, taskId, userId, "change", { withDeleted: true });
+  if ("error" in access) return access;
   const { cascadeSoftDelete, canDelete } = await import("./soft-delete.service.js");
   // Read before the cascade, so the event describes the task as it was.
   const before = await prisma.task.findUnique({ where: { id: taskId } });
@@ -582,14 +702,8 @@ type TaskFilter = {
 };
 
 export async function listTasks(prisma: PrismaClient, projectId: string, userId: string, filters: TaskFilter) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
-
-  // Permission-based filtering: verify user can VIEW this project
-  const accessibleIds = await getAccessibleProjectIds(prisma, userId, access.project.workspaceId);
-  if (!accessibleIds.includes(projectId)) {
-    return { error: "FORBIDDEN" as const, message: "Not authorized to view this project" };
-  }
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return access;
 
   const where: Prisma.TaskWhereInput = { projectId, deletedAt: null };
   if (!filters.includeSubtasks) where.parentTaskId = null;
@@ -650,16 +764,12 @@ export async function listWorkspaceTasks(
   userId: string,
   filters: WorkspaceTaskFilter,
 ) {
-  // Reuse the permission helper — returns only projects the user can VIEW.
-  const accessibleIds = await getAccessibleProjectIds(prisma, userId, workspaceId);
-  if (accessibleIds.length === 0) return { data: [] };
-
-  const where: Prisma.TaskWhereInput = {
-    workspaceId,
-    projectId: { in: accessibleIds },
-    parentTaskId: null,
-    deletedAt: null,
-  };
+  const access = await getProjectAccess(prisma, userId, workspaceId);
+  // Subtasks stand inside their parent. One that is assigned in a closed project has no visible parent (spec 086).
+  const topmost: Prisma.TaskWhereInput = access.all
+    ? { parentTaskId: null }
+    : { OR: [{ parentTaskId: null }, { id: { in: access.taskIds }, parentTaskId: { notIn: access.taskIds } }] };
+  const where: Prisma.TaskWhereInput = { deletedAt: null };
 
   if (filters.projectId) where.projectId = filters.projectId;
   if (filters.status) where.status = filters.status;
@@ -671,7 +781,7 @@ export async function listWorkspaceTasks(
   }
 
   const tasks = await prisma.task.findMany({
-    where,
+    where: taskWhere(access, { assigned: true }, topmost, where),
     orderBy: [{ dueDate: "asc" }, { sortOrder: "asc" }],
     take: Math.min(filters.limit ?? 200, 500),
     include: {
@@ -680,7 +790,8 @@ export async function listWorkspaceTasks(
     },
   });
 
-  return { data: tasks };
+  // Every task here is topmost for this person, whatever closed task it stands below.
+  return { data: tasks.map((task) => ({ ...task, parentTaskId: null })) };
 }
 
 /** Older tasks often share one `sortOrder`; their order is then that of their making. */
@@ -726,26 +837,36 @@ async function applyMove(
   opts: TaskWriteOptions,
   scope?: BulkScope,
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Task not found" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
+  const notHere = needsProject(access);
+  if (notHere) return notHere;
 
   // A task in the trash cannot be moved (the same rule as updateTask).
   const currentTask = await prisma.task.findUnique({ where: { id: taskId } });
   if (!currentTask || currentTask.deletedAt) return { error: "NOT_FOUND" as const, message: "Task not found" };
 
-  let targetProjectId = currentTask.projectId;
-  let targetWorkspaceId = currentTask.workspaceId;
-
-  // Cross-project move
-  if (data.projectId && data.projectId !== currentTask.projectId) {
-    const targetAccess = await verifyProjectMembership(prisma, data.projectId, userId);
-    if (!targetAccess) return { error: "FORBIDDEN" as const, message: "No access to target project" };
-    targetProjectId = data.projectId;
-    targetWorkspaceId = targetAccess.project.workspaceId;
+  const targetProjectId = data.projectId || currentTask.projectId;
+  const crossProject = targetProjectId !== currentTask.projectId;
+  if (crossProject) {
+    const target = await openProject(prisma, targetProjectId, userId, "change");
+    if ("error" in target) return target;
+    if (target.project.workspaceId !== currentTask.workspaceId) {
+      return { error: "NOT_FOUND" as const, message: "Project not found" };
+    }
   }
+  // Within its project a task keeps the section it has, also one that lies in the bin.
+  const place = { ...data };
+  if (!crossProject && place.sectionId === currentTask.sectionId) delete place.sectionId;
+  if (!crossProject && place.subSectionId === currentTask.subSectionId) delete place.subSectionId;
+  const refusal = await misplaced(prisma, targetProjectId, place);
+  if (refusal) return refusal;
+
+  // Section and parent stay in the old project unless the request names new ones.
+  const unnamed = crossProject ? null : undefined;
 
   // Check if rebalancing needed
-  const sectionId = data.sectionId !== undefined ? data.sectionId : currentTask.sectionId;
+  const sectionId = data.sectionId !== undefined ? data.sectionId : crossProject ? null : currentTask.sectionId;
   const sectionTasks = await prisma.task.findMany({
     where: { projectId: targetProjectId, sectionId },
     select: { id: true, sortOrder: true },
@@ -773,22 +894,21 @@ async function applyMove(
   ops.push(prisma.task.update({
     where: { id: taskId },
     data: {
-      sectionId: data.sectionId !== undefined ? data.sectionId : undefined,
-      subSectionId: data.subSectionId !== undefined ? data.subSectionId : undefined,
+      sectionId: data.sectionId !== undefined ? data.sectionId : unnamed,
+      subSectionId: data.subSectionId !== undefined ? data.subSectionId : unnamed,
       projectId: targetProjectId,
-      workspaceId: targetWorkspaceId,
       sortOrder: beside?.sortOrder ?? data.sortOrder,
-      parentTaskId: data.parentTaskId !== undefined ? data.parentTaskId : undefined,
+      parentTaskId: data.parentTaskId !== undefined ? data.parentTaskId : unnamed,
     },
   }));
 
   // If cross-project, move subtasks too
-  if (data.projectId && data.projectId !== currentTask.projectId) {
+  if (crossProject) {
     const subtaskIds = await findAllSubtaskIds(prisma, taskId);
     if (subtaskIds.length > 0) {
       ops.push(prisma.task.updateMany({
         where: { id: { in: subtaskIds } },
-        data: { projectId: targetProjectId, workspaceId: targetWorkspaceId, sectionId: null },
+        data: { projectId: targetProjectId, sectionId: null, subSectionId: null },
       }));
     }
 
@@ -846,7 +966,7 @@ export async function moveTask(
   opts: TaskWriteOptions = {},
 ) {
   const applied = await applyMove(prisma, taskId, userId, data, opts);
-  if ("error" in applied && applied.error !== undefined) return applied;
+  if (isFailure(applied)) return applied;
   // The publish result goes back so a workflow step can record the rules its change could not start (T087).
   const publish = applied.change
     ? await publishTaskChange(prisma, applied.change, publishOpts(opts))
@@ -856,10 +976,10 @@ export async function moveTask(
 
 /** Writes one copy of a task (with its subtasks) and returns a change per new row. Nothing is published here. */
 async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: string) {
-  // The same access rule as the other single-task writes: a member, and not a guest.
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Task not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
+  const refusal = needsProject(access);
+  if (refusal) return refusal;
 
   const original = await prisma.task.findUnique({
     where: { id: taskId },
@@ -1033,10 +1153,10 @@ export async function bulkAction(
   payload: Record<string, unknown>,
   opts: TaskWriteOptions = {},
 ) {
-  // Verify access to all tasks
+  // Verify access to all tasks. Those in the trash are reported one by one below.
   for (const id of taskIds) {
-    const access = await verifyTaskAccess(prisma, id, userId);
-    if (!access) return { error: "FORBIDDEN" as const, message: `No access to task ${id}` };
+    const access = await openTask(prisma, id, userId, "change", { withDeleted: true });
+    if ("error" in access) return access;
   }
 
   const changes: TaskChange[] = [];
@@ -1104,9 +1224,8 @@ export async function reorderProjectTasks(
   }>,
   opts: TaskWriteOptions = {},
 ): Promise<ServiceResult<{ reordered: true }>> {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN", message: "Not authorized" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN", message: "Insufficient permissions" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   // Every task of the project, trashed ones included: a tab that has not yet seen a
   // delete still sends the trashed task in its list, and the reorder must not fail for
@@ -1129,6 +1248,13 @@ export async function reorderProjectTasks(
     }
     if (it.parentTaskId === it.id) {
       return { error: "VALIDATION", message: "A task cannot be its own parent" };
+    }
+  }
+  const sections = await prisma.section.findMany({ where: { projectId }, select: { id: true } });
+  const sectionIds = new Set(sections.map((section) => section.id));
+  for (const id of items.flatMap((it) => [it.sectionId, it.subSectionId])) {
+    if (typeof id === "string" && !sectionIds.has(id)) {
+      return { error: "VALIDATION", message: "sectionId must reference a section in this project" };
     }
   }
 

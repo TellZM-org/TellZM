@@ -40,6 +40,7 @@ If a required value is missing, still an example, or too short, the API refuses 
 | `STORAGE_S3_SECRET_ACCESS_KEY` | Secret key for the bucket. | Commented out | With object storage. |
 | `OUTBOUND_ALLOWED_HOSTS` | Comma-separated host names that workflows, webhooks, integrations, a virus scanner and a file store of a workspace may call even when they resolve to private addresses. | Commented out | When TellZM must reach servers on your LAN. |
 | `LOG_RETENTION_DAYS` | Days to keep security and operational logs. | `90` in the comment | If you need a shorter or longer retention. |
+| `PROJECT_LIMITS_CONFIRMED` | `true` lets an upgrade go on although people lose projects by it. See [Version updates](/docs/self-hosting/upgrade). | Commented out | When the upgrade to 1.1.0 stopped and you accept its list. Remove it afterwards. |
 | `SENTRY_DSN` | Where the API sends error reports. | Commented out | If you use Sentry. Unset means nowhere. |
 | `SOURCE_URL` | Link shown in **About TellZM** to your source code when you ship a modified build (AGPL). | Commented out | When you build from changed sources; see [Build from source](/docs/self-hosting/build-from-source). |
 

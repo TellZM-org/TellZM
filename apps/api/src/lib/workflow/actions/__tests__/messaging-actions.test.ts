@@ -128,6 +128,32 @@ describe("notification.send", () => {
     expect(result).toMatchObject({ status: "succeeded", details: { notified: [seed.ownerId] } });
   });
 
+  // Spec 086, R8: a message of a workflow is about the item of its run.
+  it("somebody who cannot open the item gets neither notification nor email, and the step says how many", async () => {
+    const role = await prisma.workspaceRole.create({
+      data: { workspaceId: seed.workspaceId, name: "Limited", capabilities: { view_projects: "own" } },
+    });
+    const user = await prisma.user.create({ data: { clerkId: `c-${sfx()}`, email: `limited-${sfx()}@example.test`, name: "Lena" } });
+    await prisma.workspaceMember.create({ data: { workspaceId: seed.workspaceId, userId: user.id, role: "MEMBER", roleId: role.id } });
+    const both = [user.id, seed.ownerId].map((userId) => ({ kind: "user", userId }));
+    const leftOut = {
+      plainReason: "1 person was left out, because they cannot open what this run is about",
+      details: { skipped: [{ kind: "user", userId: user.id, reason: "Cannot open what this run is about" }] },
+    };
+
+    expect(await notificationSend.run(await contextFor(seed, { recipients: both, title: "T" }))).toMatchObject({
+      status: "succeeded", ...leftOut,
+    });
+    expect(await emailSend.run(await contextFor(seed, { recipients: both, subject: "S", body: "B" }, { stepId: "mail" }))).toMatchObject({
+      status: "succeeded", ...leftOut,
+    });
+    expect(await prisma.notification.count({ where: { userId: user.id } })).toBe(0);
+    expect(spies.emails.add.mock.calls.map(([, job]) => job.userId)).toEqual([seed.ownerId]);
+    expect(await notificationSend.run(await contextFor(seed, { recipients: both.slice(0, 1), title: "T" }, { stepId: "alone" }))).toMatchObject({
+      status: "skipped", plainReason: "No recipient can open what this run is about",
+    });
+  });
+
   it("a dry run writes nothing", async () => {
     const result = await notificationSend.plan(
       await contextFor(seed, { recipients: [{ kind: "user", userId: seed.ownerId }], title: "Dry" }),
@@ -154,7 +180,7 @@ describe("email.send", () => {
     expect(spies.emails.add).toHaveBeenCalledTimes(1);
     expect(spies.emails.add).toHaveBeenCalledWith(
       "send-email",
-      { type: "workflow_email", to: owner.email, userId: seed.ownerId, title: "Weekly summary <b>", body: "<p>Done</p>" },
+      { type: "workflow_email", to: owner.email, userId: seed.ownerId, about: { workspaceId: seed.workspaceId, projectId: seed.projectId, taskId: seed.taskId }, title: "Weekly summary <b>", body: "<p>Done</p>" },
       { jobId: workflowJobId("email", seed.runId, "step-1", seed.ownerId) },
     );
     const jobId = (spies.emails.add.mock.calls[0]?.[2] as { jobId: string }).jobId;

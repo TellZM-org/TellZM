@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Shield, Edit, Trash2, Plus, Loader2, Users, UsersRound } from "lucide-react";
 import { useRoles, useDeleteRole } from "../../hooks/useRoles";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { changeErrorText } from "../../lib/access-loss";
 
 type RolesListProps = {
   workspaceId: string;
@@ -33,6 +34,7 @@ export default function RolesList({ workspaceId, workspaceSlug }: RolesListProps
   }
 
   const roleList = roles ?? [];
+  const deleteError = changeErrorText(deleteMutation.error, "Failed to delete role.");
 
   return (
     <div className="flex flex-col h-full">
@@ -96,6 +98,7 @@ export default function RolesList({ workspaceId, workspaceSlug }: RolesListProps
               const isOwner = role.isBuiltIn && role.name === "Owner";
               const isBuiltIn = role.isBuiltIn;
               const isConfirming = confirmDeleteId === role.id;
+              const isUsed = role.memberCount > 0 || role.teamCount > 0;
 
               return (
                 <div
@@ -164,6 +167,8 @@ export default function RolesList({ workspaceId, workspaceSlug }: RolesListProps
                                 <button
                                   onClick={() => handleDelete(role.id)}
                                   disabled={deleteMutation.isPending}
+                                  aria-label={`Delete role ${role.name}`}
+                                  aria-describedby={isUsed ? `delete-role-${role.id}` : undefined}
                                   className="px-2 py-1 text-[10px] font-medium text-white bg-danger rounded hover:bg-danger/80 transition-colors disabled:opacity-50"
                                 >
                                   {deleteMutation.isPending ? (
@@ -187,6 +192,7 @@ export default function RolesList({ workspaceId, workspaceSlug }: RolesListProps
                                 onClick={() => setConfirmDeleteId(role.id)}
                                 className="p-1.5 rounded-md text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                                 title="Delete role"
+                                aria-label={`Delete role ${role.name}…`}
                               >
                                 <Trash2 size={14} />
                               </button>
@@ -196,15 +202,22 @@ export default function RolesList({ workspaceId, workspaceSlug }: RolesListProps
                       </>
                     )}
                   </div>
+
+                  {/* The overview of the server shows losses only; the role they get can also open projects (spec 086). */}
+                  {isConfirming && isUsed && (
+                    <p id={`delete-role-${role.id}`} role="status" className="col-span-full mt-2 text-xs text-text-muted">
+                      People and teams with this role get the role Member and see the projects it shows. Guests get the role Guest.
+                    </p>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
 
-        {deleteMutation.isError && (
-          <p className="mt-3 text-xs text-danger">
-            Failed to delete role. It may still be assigned to members or teams.
+        {deleteError && (
+          <p role="alert" className="mt-3 text-xs text-danger">
+            {deleteError}
           </p>
         )}
       </div>

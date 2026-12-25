@@ -6,6 +6,7 @@
  * logged — this module enforces an allowlist of safe parameter keys.
  */
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { canOpen, getProjectAccess, taskWhere } from "../project-access/index.js";
 
 const SAFE_PARAM_KEYS = new Set([
   "projectId",
@@ -100,4 +101,68 @@ export async function recordInvocation(
     // eslint-disable-next-line no-console
     console.warn("MCP audit write failed", { tool: rec.toolName, err });
   }
+}
+
+// ─── Reading the calls ───────────────────────────────────────────────────────
+
+/**
+ * Parameters that say nothing about a project. A person who does not see every project gets only these, the ids of open
+ * projects and tasks, and the words of their own searches: anything else could be about a closed one.
+ */
+const NEUTRAL_PARAM_KEYS = new Set([
+  "assigneeId", "status", "priority", "limit", "from", "to", "dueBefore", "dueAfter", "includeSubtasks", "blockType",
+  "locale", "category", "layout", "tableId", "reportId", "spaceId", "routineId", "routineTaskId", "dry_run", "mode", "editMode",
+]);
+const OWN_WORDS = new Set(["search", "query"]);
+
+/** Calls of the assistants, newest first. A call stays in the list; what it says about something closed is left out. */
+export async function listInvocations(prisma: PrismaClient, readerId: string, where: Prisma.MCPToolInvocationWhereInput, limit: number) {
+  const rows = await prisma.mCPToolInvocation.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    select: {
+      id: true,
+      connectionId: true,
+      userId: true,
+      workspaceId: true,
+      assistantVendor: true,
+      toolName: true,
+      paramsSummary: true,
+      resultStatus: true,
+      errorCode: true,
+      durationMs: true,
+      createdAt: true,
+    },
+  });
+
+  const readable = new Map<string, (params: Prisma.JsonObject, own: boolean) => Prisma.JsonObject>();
+  for (const workspaceId of new Set(rows.map((row) => row.workspaceId))) {
+    const calls = rows.filter((row) => row.workspaceId === workspaceId).map((row) => paramsOf(row.paramsSummary));
+    readable.set(workspaceId, await paramsReader(prisma, readerId, workspaceId, calls));
+  }
+  return rows.map(({ workspaceId, ...row }) => ({
+    ...row,
+    paramsSummary: readable.get(workspaceId)?.(paramsOf(row.paramsSummary), row.userId === readerId) ?? {},
+  }));
+}
+
+function paramsOf(summary: Prisma.JsonValue): Prisma.JsonObject {
+  return summary !== null && typeof summary === "object" && !Array.isArray(summary) ? summary : {};
+}
+
+async function paramsReader(prisma: PrismaClient, readerId: string, workspaceId: string, calls: Prisma.JsonObject[]) {
+  const access = await getProjectAccess(prisma, readerId, workspaceId);
+  if (access.all) return (params: Prisma.JsonObject) => params;
+  const taskIds = calls.flatMap((params) => [params.taskId, params.parentTaskId]).filter((id) => typeof id === "string");
+  const tasks = await prisma.task.findMany({ where: taskWhere(access, { assigned: true }, { id: { in: taskIds } }), select: { id: true } });
+  const openTasks = new Set(tasks.map((task) => task.id));
+
+  const isOpen = (key: string, value: Prisma.JsonValue | undefined) =>
+    typeof value === "string" &&
+    ((key === "projectId" && canOpen(access, { projectId: value })) || ((key === "taskId" || key === "parentTaskId") && openTasks.has(value)));
+  return (params: Prisma.JsonObject, own: boolean): Prisma.JsonObject =>
+    Object.fromEntries(
+      Object.entries(params).filter(([key, value]) => NEUTRAL_PARAM_KEYS.has(key) || (own && OWN_WORDS.has(key)) || isOpen(key, value)),
+    );
 }

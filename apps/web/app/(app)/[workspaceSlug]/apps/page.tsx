@@ -4,7 +4,7 @@ import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, Edit3, Package } from "lucide-react";
-import { useWorkspaces } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { useApps, useCreateApp } from "../../../../src/hooks/useApps";
 import { AppTemplatesGallery } from "../../../../src/components/apps/AppTemplatesGallery";
 import type { CreateAppInput } from "@axon/shared-types";
@@ -19,6 +19,7 @@ export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const { data: apps, isLoading } = useApps(workspace?.id ?? "");
   const createApp = useCreateApp(workspace?.id ?? "");
+  const isGuest = useIsGuest(workspace?.id);
   const router = useRouter();
 
   const [creating, setCreating] = useState(false);
@@ -57,22 +58,26 @@ export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug
       <header className="flex items-center justify-between px-6 py-4 border-b border-[var(--color-border)]">
         <h1 className="text-2xl font-semibold">Apps</h1>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowingTemplates(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-surface)]"
-          >
-            <Package size={14} />
-            Install from template
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)]"
-          >
-            <Plus size={14} />
-            New app
-          </button>
+          {!isGuest && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowingTemplates(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-surface)]"
+              >
+                <Package size={14} />
+                Install from template
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)]"
+              >
+                <Plus size={14} />
+                New app
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -89,13 +94,15 @@ export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug
             <p className="text-sm text-[var(--color-text-muted)] mb-4">
               Compose an app from forms, projects, processes, calendar overlays, and workflows. Apps tie the platform's primitives together to serve a goal — a marketing campaign manager, a content generation engine, a promotions tracker.
             </p>
-            <button
-              type="button"
-              onClick={() => setCreating(true)}
-              className="px-4 py-2 rounded bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)]"
-            >
-              Build your first app
-            </button>
+            {!isGuest && (
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="px-4 py-2 rounded bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)]"
+              >
+                Build your first app
+              </button>
+            )}
           </div>
         )}
 

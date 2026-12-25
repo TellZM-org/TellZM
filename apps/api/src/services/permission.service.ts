@@ -12,6 +12,17 @@ import type {
 import type { ServiceResult } from "../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { getEffectivePermissions as getEffectivePermsFromCheck } from "./permission-check.js";
+import {
+  asMissing,
+  canOpen,
+  changeAccess,
+  getProjectAccess,
+  openProject,
+  type AccessLossRefusal,
+  type AccessRefusal,
+  type ClosedByChange,
+  type ProjectAccess,
+} from "./project-access/index.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -52,14 +63,12 @@ async function assertSubjectInWorkspace(
 async function assertResourceInWorkspace(
   prisma: PrismaClient,
   workspaceId: string,
-  resourceType: PermissionResourceType,
+  resourceType: Exclude<PermissionResourceType, "PROJECT">,
   resourceId: string | null | undefined,
 ): Promise<boolean> {
   if (resourceId === null || resourceId === undefined) return true;
   if (resourceType === "WORKSPACE") return resourceId === workspaceId;
   switch (resourceType) {
-    case "PROJECT":
-      return (await prisma.project.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
     case "WORKFLOW":
       return (await prisma.workflow.findFirst({ where: { id: resourceId, workspaceId }, select: { id: true } })) !== null;
     case "TEAM":
@@ -74,6 +83,29 @@ async function assertResourceInWorkspace(
       return false;
   }
 }
+
+/** Nobody opens a project to others that is closed to them. "All projects" takes somebody who sees them all. */
+async function refuseProject(
+  prisma: PrismaClient,
+  workspaceId: string,
+  projectId: string | null,
+  userId: string,
+): Promise<AccessRefusal | null> {
+  if (projectId === null) {
+    const access = await getProjectAccess(prisma, userId, workspaceId);
+    return access.all ? null : { error: "FORBIDDEN", message: "You can only give access to projects you can open" };
+  }
+  const opened = await openProject(prisma, projectId, userId, "change");
+  if ("error" in opened) return asMissing(opened, "Not found");
+  return opened.project.workspaceId === workspaceId ? null : { error: "NOT_FOUND", message: "Not found" };
+}
+
+/** A grant can outlive its project, so deleted projects count as well. */
+const accessOfReader = (prisma: PrismaClient, workspaceId: string, userId: string) =>
+  getProjectAccess(prisma, userId, workspaceId, { withDeleted: true });
+
+const isClosed = (access: ProjectAccess, resourceType: string, resourceId: string | null) =>
+  resourceType === "PROJECT" && resourceId !== null && !canOpen(access, { projectId: resourceId });
 
 /**
  * Name resolution for DTOs. The `workspaceId` scopes TEAM subjects and every
@@ -190,6 +222,7 @@ async function writeAuditLog(
     resourceId: string | null;
     oldLevel: PermissionLevel | null;
     newLevel: PermissionLevel | null;
+    closed: ClosedByChange;
   },
 ) {
   return prisma.permissionAuditLog.create({
@@ -203,6 +236,7 @@ async function writeAuditLog(
       resourceId: data.resourceId ?? undefined,
       oldLevel: data.oldLevel ?? undefined,
       newLevel: data.newLevel ?? undefined,
+      after: data.closed.people > 0 ? { closed: data.closed } : undefined,
     },
   });
 }
@@ -227,19 +261,23 @@ export async function listPermissions(
     orderBy: { createdAt: "desc" },
   });
 
+  const access = await accessOfReader(prisma, workspaceId, userId);
   const result: PermissionDTO[] = [];
   for (const perm of permissions) {
+    const closed = isClosed(access, perm.resourceType, perm.resourceId);
+    const resourceId = closed ? null : perm.resourceId;
     const subject = await resolveSubjectName(prisma, workspaceId, perm.subjectType as PermissionSubjectType, perm.subjectId);
-    const resource = await resolveResourceName(prisma, workspaceId, perm.resourceType as PermissionResourceType, perm.resourceId);
+    const resource = await resolveResourceName(prisma, workspaceId, perm.resourceType as PermissionResourceType, resourceId);
     result.push({
       id: perm.id,
       subjectType: perm.subjectType as PermissionSubjectType,
       subjectId: perm.subjectId,
       resourceType: perm.resourceType as PermissionResourceType,
-      resourceId: perm.resourceId,
+      resourceId,
       level: perm.level as PermissionLevel,
       subject,
       resource,
+      ...(closed ? { closed: true as const } : {}),
     });
   }
 
@@ -251,7 +289,8 @@ export async function grantPermission(
   workspaceId: string,
   userId: string,
   data: GrantPermissionInput,
-): Promise<ServiceResult<PermissionDTO>> {
+  confirmed?: string,
+): Promise<ServiceResult<PermissionDTO> | AccessLossRefusal> {
   // Verify admin/owner or team lead with manage on resource
   const member = await prisma.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
@@ -290,7 +329,10 @@ export async function grantPermission(
   if (!(await assertSubjectInWorkspace(prisma, workspaceId, data.subjectType, data.subjectId))) {
     return { error: "NOT_FOUND", message: "Not found" };
   }
-  if (!(await assertResourceInWorkspace(prisma, workspaceId, data.resourceType, data.resourceId ?? null))) {
+  if (data.resourceType === "PROJECT") {
+    const refusal = await refuseProject(prisma, workspaceId, data.resourceId ?? null, userId);
+    if (refusal !== null) return refusal;
+  } else if (!(await assertResourceInWorkspace(prisma, workspaceId, data.resourceType, data.resourceId ?? null))) {
     return { error: "NOT_FOUND", message: "Not found" };
   }
 
@@ -307,48 +349,35 @@ export async function grantPermission(
     },
   });
 
-  let permission;
-  if (existing) {
-    const oldLevel = existing.level as PermissionLevel;
-    permission = await prisma.permission.update({
-      where: { id: existing.id },
-      data: { level: data.level, grantedBy: userId },
-    });
-    await writeAuditLog(prisma, {
-      workspaceId,
-      actorId: userId,
-      action: "UPDATE",
-      subjectType: data.subjectType,
-      subjectId: data.subjectId,
-      resourceType: data.resourceType,
-      resourceId: data.resourceId ?? null,
-      oldLevel,
-      newLevel: data.level,
-    });
-  } else {
-    permission = await prisma.permission.create({
-      data: {
-        workspaceId,
-        subjectType: data.subjectType,
-        subjectId: data.subjectId,
-        resourceType: data.resourceType,
-        resourceId: data.resourceId ?? undefined,
-        level: data.level,
-        grantedBy: userId,
-      },
-    });
-    await writeAuditLog(prisma, {
-      workspaceId,
-      actorId: userId,
-      action: "GRANT",
-      subjectType: data.subjectType,
-      subjectId: data.subjectId,
-      resourceType: data.resourceType,
-      resourceId: data.resourceId ?? null,
-      oldLevel: null,
-      newLevel: data.level,
-    });
-  }
+  const saved = await changeAccess(prisma, { workspaceId, actorId: userId, confirmed }, (tx) =>
+    existing
+      ? tx.permission.update({ where: { id: existing.id }, data: { level: data.level, grantedBy: userId } })
+      : tx.permission.create({
+          data: {
+            workspaceId,
+            subjectType: data.subjectType,
+            subjectId: data.subjectId,
+            resourceType: data.resourceType,
+            resourceId: data.resourceId ?? undefined,
+            level: data.level,
+            grantedBy: userId,
+          },
+        }),
+  );
+  if ("error" in saved) return saved;
+  const permission = saved.value;
+  await writeAuditLog(prisma, {
+    workspaceId,
+    actorId: userId,
+    action: existing ? "UPDATE" : "GRANT",
+    subjectType: data.subjectType,
+    subjectId: data.subjectId,
+    resourceType: data.resourceType,
+    resourceId: data.resourceId ?? null,
+    oldLevel: (existing?.level as PermissionLevel | undefined) ?? null,
+    newLevel: data.level,
+    closed: saved.closed,
+  });
 
   const subject = await resolveSubjectName(prisma, workspaceId, data.subjectType, data.subjectId);
   const resource = await resolveResourceName(prisma, workspaceId, data.resourceType, permission.resourceId);
@@ -372,7 +401,8 @@ export async function revokePermission(
   workspaceId: string,
   permissionId: string,
   userId: string,
-): Promise<ServiceResult<{ deleted: true }>> {
+  confirmed?: string,
+): Promise<ServiceResult<{ deleted: true }> | AccessLossRefusal> {
   const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can revoke permissions" };
 
@@ -381,7 +411,10 @@ export async function revokePermission(
   });
   if (!permission) return { error: "NOT_FOUND", message: "Permission not found" };
 
-  await prisma.permission.delete({ where: { id: permissionId } });
+  const saved = await changeAccess(prisma, { workspaceId, actorId: userId, confirmed }, (tx) =>
+    tx.permission.deleteMany({ where: { id: permissionId } }),
+  );
+  if ("error" in saved) return saved;
 
   await writeAuditLog(prisma, {
     workspaceId,
@@ -393,6 +426,7 @@ export async function revokePermission(
     resourceId: permission.resourceId,
     oldLevel: permission.level as PermissionLevel,
     newLevel: null,
+    closed: saved.closed,
   });
 
   return { data: { deleted: true } };
@@ -407,13 +441,18 @@ export async function getEffectivePermissions(
   const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view effective permissions" };
 
-  const result = await getEffectivePermsFromCheck(prisma, targetUserId, workspaceId);
+  const [result, access] = await Promise.all([
+    getEffectivePermsFromCheck(prisma, targetUserId, workspaceId),
+    accessOfReader(prisma, workspaceId, userId),
+  ]);
+  const { PROJECT: ofProjects, ...others } = result.permissions;
+  const openProjects = Object.entries(ofProjects ?? {}).filter(([id]) => id === "_default" || !isClosed(access, "PROJECT", id));
 
   return {
     data: {
       userId: targetUserId,
       role: result.role,
-      permissions: result.permissions,
+      permissions: ofProjects === undefined ? others : { ...others, PROJECT: Object.fromEntries(openProjects) },
     },
   };
 }
@@ -445,8 +484,10 @@ export async function listAuditLog(
     prisma.permissionAuditLog.count({ where }),
   ]);
 
+  const access = await accessOfReader(prisma, workspaceId, userId);
   const items: PermissionAuditLogDTO[] = [];
   for (const log of logs) {
+    const closed = isClosed(access, log.resourceType, log.resourceId);
     const actor = await prisma.user.findUnique({
       where: { id: log.actorId },
       select: { name: true, email: true },
@@ -459,12 +500,13 @@ export async function listAuditLog(
       subjectType: log.subjectType as PermissionSubjectType,
       subjectId: log.subjectId,
       resourceType: log.resourceType as PermissionResourceType,
-      resourceId: log.resourceId,
+      resourceId: closed ? null : log.resourceId,
       oldLevel: (log.oldLevel as PermissionLevel) ?? null,
       newLevel: (log.newLevel as PermissionLevel) ?? null,
       createdAt: log.createdAt.toISOString(),
       actor: { name: actor?.name ?? null, email: actor?.email ?? "unknown" },
       subject,
+      ...(closed ? { closed: true as const } : {}),
     });
   }
 

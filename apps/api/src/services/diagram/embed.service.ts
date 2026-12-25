@@ -7,7 +7,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "./whiteboard.service.js";
-import { canViewWhiteboard } from "../../lib/whiteboard-permissions.js";
+import { boardPageIsOpen, canViewWhiteboard } from "../../lib/whiteboard-permissions.js";
 import { checkPageAccess } from "../page/page-permission.service.js";
 import { deleteBlock, insertBlock } from "../page/page-block.service.js";
 
@@ -23,13 +23,17 @@ export async function createWhiteboardEmbedBlock(
   _parentBlockId?: string | null,
 ): Promise<ServiceResult<{ block: { id: string; pageId: string; type: string; position: number; props: Record<string, unknown> } }>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null }, select: { workspaceId: true } });
-  if (!page) return { ok: false, error: { code: "NOT_FOUND", message: "Page not found" } };
+  if (!page || !(await checkPageAccess(prisma, pageId, ctx.userId, "view"))) {
+    return { ok: false, error: { code: "NOT_FOUND", message: "Page not found" } };
+  }
   if (page.workspaceId !== ctx.workspaceId) return { ok: false, error: { code: "FORBIDDEN", message: "Page is in a different workspace" } };
   const canEdit = await checkPageAccess(prisma, pageId, ctx.userId, "edit");
   if (!canEdit) return { ok: false, error: { code: "FORBIDDEN", message: "No edit access on this page" } };
 
-  const wb = await prisma.whiteboard.findUnique({ where: { id: whiteboardId }, select: { id: true, deletedAt: true } });
-  if (!wb || wb.deletedAt) return { ok: false, error: { code: "WHITEBOARD_DELETED", message: "Source whiteboard not available" } };
+  const wb = await prisma.whiteboard.findUnique({ where: { id: whiteboardId }, select: { id: true, deletedAt: true, homePageId: true } });
+  if (!wb || wb.deletedAt || !(await boardPageIsOpen(prisma, ctx.userId, wb.homePageId))) {
+    return { ok: false, error: { code: "WHITEBOARD_DELETED", message: "Source whiteboard not available" } };
+  }
   const canView = await canViewWhiteboard(prisma, ctx.userId, whiteboardId);
   if (!canView) return { ok: false, error: { code: "FORBIDDEN", message: "No view access on the source whiteboard" } };
 

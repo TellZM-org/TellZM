@@ -1,102 +1,86 @@
 /**
- * convertEntryToTask (spec 080, T036) checks the actor and the entry itself, not only the route's
- * preHandler. Called directly: a guest, a stranger and an entry of another space are refused, and
- * nothing is written or published. Prisma is a stub that applies the `where` it is given, so each
- * refusal comes from the service's own query.
+ * convertEntryToTask checks the actor, the entry and the target project itself, not only the route's
+ * preHandler. Called directly: whoever is refused gets the answer of a missing thing, and nothing is
+ * written or published.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
-import { convertEntryToTask } from "../space-entry-task.service.js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "../../../__tests__/setup.js";
+import { accessWorld, type AccessWorld } from "../../project-access/__tests__/world.js";
 import { publishTaskChange } from "../../task-events.js";
+import { convertEntryToTask } from "../space-entry-task.service.js";
 
 vi.mock("../../task-events.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../task-events.js")>();
   return { ...actual, publishTaskChange: vi.fn(async () => ({ enqueued: 0, chainStopped: [] })) };
 });
 
-type Row = Record<string, unknown>;
+let w: AccessWorld;
+let lena: string;
+let [open, closed]: string[] = [];
+let spaceId: string;
+let entryId: string;
 
-const SPACE = { id: "sp1", workspaceId: "ws1", tableId: "tbl1" };
-const ENTRY = {
-  id: "e1",
-  tableId: "tbl1",
-  values: { f1: "Write the report" },
-  table: { id: "tbl1", workspaceId: "ws1", fields: [{ id: "f1", isPrimary: true, type: "text" }] },
-};
-
-/**
- * A stub client. `role` is the actor's role in ws1 (null: no active membership). The entry is
- * returned only when the service's query names its table, as the database would.
- */
-function db(opts: { role: string | null; entry?: Row }) {
-  const entry = opts.entry ?? ENTRY;
-  return {
-    space: {
-      findFirst: vi.fn(async ({ where }: { where: Row }) => (where["id"] === SPACE.id ? SPACE : null)),
-    },
-    workspaceMember: {
-      findFirst: vi.fn(async ({ where }: { where: Row }) =>
-        opts.role !== null && where["userId"] === "u1" && where["workspaceId"] === "ws1" ? { role: opts.role } : null,
-      ),
-    },
-    baseRecord: {
-      findFirst: vi.fn(async ({ where }: { where: Row }) => (where["tableId"] === entry.tableId ? entry : null)),
-    },
-    project: { findFirst: vi.fn(async () => ({ workspaceId: "ws1" })) },
-    section: { findFirst: vi.fn(async () => null) },
-    task: { create: vi.fn(async ({ data }: { data: Row }) => ({ id: "t1", ...data })) },
-    spaceEntryLink: { create: vi.fn(async () => ({ id: "link1" })) },
-  };
+async function entryOfNewSpace(name: string): Promise<{ spaceId: string; entryId: string }> {
+  const table = await prisma.baseTable.create({ data: { workspaceId: w.workspaceId, name, createdById: w.owner } });
+  const title = await prisma.baseField.create({ data: { tableId: table.id, name: "Title", type: "text", config: {}, position: 0, isPrimary: true } });
+  const space = await prisma.space.create({ data: { workspaceId: w.workspaceId, tableId: table.id, name, slug: name.toLowerCase(), createdById: w.owner } });
+  const entry = await prisma.baseRecord.create({ data: { tableId: table.id, values: { [title.id]: "Write the report" }, createdById: w.owner } });
+  return { spaceId: space.id, entryId: entry.id };
 }
 
-const input = { spaceId: "sp1", entryId: "e1", projectId: "p1", userId: "u1" };
-
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  w = await accessWorld();
+  lena = await w.person("Lena", { view: "own" });
+  open = await w.project([lena]);
+  closed = await w.project([w.owner]);
+  ({ spaceId, entryId } = await entryOfNewSpace("Ideas"));
 });
 
-describe("convertEntryToTask checks the actor and the entry (T036)", () => {
-  it("control: an active member converts an entry of the space's table and publishes the task once", async () => {
-    const client = db({ role: "MEMBER" });
+const convert = (over: Partial<Parameters<typeof convertEntryToTask>[1]> = {}) =>
+  convertEntryToTask(prisma, { spaceId, entryId, projectId: open ?? "", userId: lena, ...over });
 
-    const out = await convertEntryToTask(client as unknown as PrismaClient, input);
+async function nothingHappened(): Promise<void> {
+  expect(await prisma.task.count({ where: { workspaceId: w.workspaceId } })).toBe(0);
+  expect(await prisma.spaceEntryLink.count({ where: { entryId } })).toBe(0);
+  expect(publishTaskChange).not.toHaveBeenCalled();
+}
 
-    expect(out).toMatchObject({ data: { id: "t1", title: "Write the report" } });
-    expect(client.task.create).toHaveBeenCalledTimes(1);
-    expect(client.spaceEntryLink.create).toHaveBeenCalledTimes(1);
+describe("a space entry becomes a task", () => {
+  it("in a project the person can open, linked to the entry and published once", async () => {
+    const out = await convert();
+
+    expect(out).toMatchObject({ data: { title: "Write the report", projectId: open } });
+    expect(await prisma.spaceEntryLink.count({ where: { entryId } })).toBe(1);
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
   });
 
-  it("a guest is refused as a missing space: no task, no link, nothing published", async () => {
-    const client = db({ role: "GUEST" });
+  it("not in a closed project: the same answer as for a missing one", async () => {
+    const answer = await convert({ projectId: closed });
 
-    const out = await convertEntryToTask(client as unknown as PrismaClient, input);
-
-    expect(out).toEqual({ error: "NOT_FOUND", message: "Space not found" });
-    expect(client.task.create).not.toHaveBeenCalled();
-    expect(client.spaceEntryLink.create).not.toHaveBeenCalled();
-    expect(publishTaskChange).not.toHaveBeenCalled();
+    expect(answer).toEqual({ error: "NOT_FOUND", message: "Project not found" });
+    expect(answer).toEqual(await convert({ projectId: "no-such-project" }));
+    await nothingHappened();
   });
 
-  it("a caller with no active membership of the workspace is refused: nothing written", async () => {
-    const client = db({ role: null });
-
-    const out = await convertEntryToTask(client as unknown as PrismaClient, input);
-
-    expect(out).toMatchObject({ error: "NOT_FOUND" });
-    expect(client.task.create).not.toHaveBeenCalled();
-    expect(publishTaskChange).not.toHaveBeenCalled();
+  it("not in a project of another workspace, even one the person can open there", async () => {
+    const other = await accessWorld();
+    expect(await convert({ userId: w.owner, projectId: await other.project([w.owner]) })).toMatchObject({ error: "NOT_FOUND" });
+    await nothingHappened();
   });
 
-  it("an entry of another table (another space) is not found: nothing written, nothing published", async () => {
-    const foreign = { ...ENTRY, id: "e2", tableId: "tbl-other" };
-    const client = db({ role: "OWNER", entry: foreign });
+  it("not for a guest or a deactivated member: the space is missing to them", async () => {
+    const gina = await w.person("Gina", { type: "GUEST", view: "own" });
+    const gone = await w.person("Gone", { view: "workspace", isActive: false });
+    for (const userId of [gina, gone]) {
+      expect(await convert({ userId })).toEqual({ error: "NOT_FOUND", message: "Space not found" });
+    }
+    await nothingHappened();
+  });
 
-    const out = await convertEntryToTask(client as unknown as PrismaClient, input);
-
-    expect(out).toEqual({ error: "NOT_FOUND", message: "Entry not found" });
-    expect(client.task.create).not.toHaveBeenCalled();
-    expect(client.spaceEntryLink.create).not.toHaveBeenCalled();
-    expect(publishTaskChange).not.toHaveBeenCalled();
+  it("not from an entry of another space", async () => {
+    const other = await entryOfNewSpace("Questions");
+    expect(await convert({ entryId: other.entryId })).toEqual({ error: "NOT_FOUND", message: "Entry not found" });
+    await nothingHappened();
   });
 });

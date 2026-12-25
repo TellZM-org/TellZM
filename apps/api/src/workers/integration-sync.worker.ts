@@ -5,6 +5,7 @@ import { getAdapter } from "../integrations/base/adapter.js";
 import { applyMapping, MappingError } from "../lib/integration/field-mapper.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { publishWorkflowEvents, type WorkflowEvent } from "../services/workflow/events.js";
+import { integrationAccess } from "../services/integration.service.js";
 
 // Ensure adapters are registered
 import "../integrations/generic-rest/adapter.js";
@@ -77,6 +78,8 @@ const worker = createWorker(
 
       // The workflow events of this sync's table writes: published once, after the records (contracts/events.md rule 2).
       const pending: WorkflowEvent[] = [];
+      // Whoever started the sync, it reaches the projects of the integration's creator (spec 086).
+      const access = await integrationAccess(prisma, integration);
 
       for (const record of records) {
         for (const mapping of inboundMappings) {
@@ -101,7 +104,7 @@ const worker = createWorker(
               mappingConfig,
               prisma,
               integration.workspaceId,
-              data.triggeredBy,
+              { userId: data.triggeredBy, access },
               pending,
             );
 

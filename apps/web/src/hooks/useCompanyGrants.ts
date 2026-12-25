@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { confirmAccessLoss, withConfirmation } from "../lib/access-loss";
 import type {
   CompanyAccessGrantDTO,
   CreateGrantInput,
@@ -42,7 +43,9 @@ export function useUpdateGrant(companyId: string, grantId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: UpdateGrantInput) =>
-      api.patch<CompanyAccessGrantDTO>(`/grants/${grantId}`, data),
+      confirmAccessLoss((confirmation) =>
+        api.patch<CompanyAccessGrantDTO>(`/grants/${grantId}`, { ...data, ...confirmation }),
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: grantKeys.issued(companyId) }),
   });
 }
@@ -50,7 +53,8 @@ export function useUpdateGrant(companyId: string, grantId: string) {
 export function useRevokeGrant(companyId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (grantId: string) => api.delete(`/grants/${grantId}`),
+    mutationFn: (grantId: string) =>
+      confirmAccessLoss((confirmation) => api.delete(withConfirmation(`/grants/${grantId}`, confirmation))),
     onSuccess: () => qc.invalidateQueries({ queryKey: grantKeys.issued(companyId) }),
   });
 }

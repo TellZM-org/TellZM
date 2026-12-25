@@ -1,6 +1,11 @@
 import type { ToolDefinition } from "./types.js";
 import { stringArg } from "./types.js";
+import { answerOrOverview, CONFIRM_ACCESS_LOSS, confirmationArg } from "./access-loss.js";
+import * as notificationService from "../../notification.service.js";
+import * as roleService from "../../role.service.js";
+import * as sectionService from "../../section.service.js";
 import * as tagService from "../../tag.service.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "../../visible-people.service.js";
 import {
   assertBaseRecordInWorkspace,
   assertBucketEntityInWorkspace,
@@ -8,7 +13,6 @@ import {
   assertCrossEntityTargetInWorkspace,
   assertNotificationOwned,
   assertProjectInWorkspace,
-  assertSectionInWorkspace,
   assertTagInWorkspace,
   assertTaskInWorkspace,
   assertWorkspaceMemberUser,
@@ -26,15 +30,19 @@ export function getWorkspaceTools(): ToolDefinition[] {
           where: { workspaceId: ctx.connection.workspaceId, isActive: true },
           include: { user: { select: { id: true, name: true, email: true } } },
         });
+        const visible = await getVisiblePeople(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
+        const shown = members
+          .filter(m => seesPerson(visible, m.userId))
+          .map(m => ({ ...m, user: withoutAddress(visible, m.user) }));
         return {
-          members: members.map(m => ({
+          members: shown.map(m => ({
             userId: m.userId,
             name: m.user.name,
             email: m.user.email,
             role: m.role,
             joinedAt: m.joinedAt.toISOString(),
           })),
-          total: members.length,
+          total: shown.length,
         };
       },
     },
@@ -53,13 +61,10 @@ export function getWorkspaceTools(): ToolDefinition[] {
         const projectId = stringArg(args, "projectId");
         if (!projectId) throw new Error("projectId is required");
         await assertProjectInWorkspace(ctx, projectId);
-        const sections = await ctx.prisma.section.findMany({
-          where: { projectId, deletedAt: null },
-          include: { _count: { select: { tasks: true } } },
-          orderBy: { sortOrder: "asc" },
-        });
+        const sections = await sectionService.listSections(ctx.prisma, projectId, ctx.connection.userId);
+        if ("error" in sections) throw new Error(sections.message);
         return {
-          sections: sections.map(s => ({
+          sections: sections.data.map(s => ({
             id: s.id,
             name: s.name,
             color: s.color,
@@ -69,42 +74,6 @@ export function getWorkspaceTools(): ToolDefinition[] {
             taskCount: s._count.tasks,
           })),
         };
-      },
-    },
-
-    {
-      name: "update_section",
-      description: "Update a section's properties: name, color, description, assigneeId, startDate, dueDate, estimateMinutes.",
-      requiredScope: "projects.write",
-      inputSchema: {
-        type: "object",
-        properties: {
-          sectionId: { type: "string" },
-          name: { type: "string" },
-          color: { type: "string" },
-          description: { type: "string" },
-          assigneeId: { type: "string" },
-          startDate: { type: "string" },
-          dueDate: { type: "string" },
-          estimateMinutes: { type: "number" },
-        },
-        required: ["sectionId"],
-        additionalProperties: false,
-      },
-      handler: async (args, ctx) => {
-        const sectionId = stringArg(args, "sectionId");
-        if (!sectionId) throw new Error("sectionId is required");
-        const patch: Record<string, unknown> = {};
-        if (args["name"] !== undefined) patch.name = args["name"];
-        if (args["color"] !== undefined) patch.color = args["color"];
-        if (args["description"] !== undefined) patch.description = args["description"];
-        if (args["assigneeId"] !== undefined) patch.assigneeId = args["assigneeId"];
-        if (args["startDate"] !== undefined) patch.startDate = args["startDate"] ? new Date(args["startDate"] as string) : null;
-        if (args["dueDate"] !== undefined) patch.dueDate = args["dueDate"] ? new Date(args["dueDate"] as string) : null;
-        if (args["estimateMinutes"] !== undefined) patch.estimateMinutes = args["estimateMinutes"];
-        await assertSectionInWorkspace(ctx, sectionId);
-        const updated = await ctx.prisma.section.update({ where: { id: sectionId }, data: patch });
-        return { id: updated.id, name: updated.name };
       },
     },
 
@@ -219,13 +188,11 @@ export function getWorkspaceTools(): ToolDefinition[] {
       requiredScope: null,
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: async (_args, ctx) => {
-        const notifications = await ctx.prisma.notification.findMany({
-          where: { userId: ctx.connection.userId },
-          orderBy: { createdAt: "desc" },
-          take: 50,
-          select: { id: true, type: true, title: true, body: true, isRead: true, data: true, createdAt: true },
-        });
-        return { notifications: notifications.map(n => ({ ...n, createdAt: n.createdAt.toISOString() })), total: notifications.length };
+        const list = await notificationService.getNotifications(ctx.prisma, ctx.connection.userId, { limit: 50 });
+        const notifications = list.data.map(({ id, type, title, body, isRead, data, createdAt, closed }) => ({
+          id, type, title, body, isRead, data, createdAt: createdAt.toISOString(), ...(closed ? { closed } : {}),
+        }));
+        return { notifications, total: notifications.length };
       },
     },
 
@@ -276,7 +243,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
         await assertBaseRecordInWorkspace(ctx, recordId);
         await assertCrossEntityTargetInWorkspace(ctx, entityType, entityId);
         const { createCrossEntityLink } = await import("../../base/cross-entity.service.js");
-        const result = await createCrossEntityLink(ctx.prisma, {
+        const result = await createCrossEntityLink(ctx.prisma, ctx.connection.userId, {
           recordId,
           fieldId,
           entityType,
@@ -307,14 +274,14 @@ export function getWorkspaceTools(): ToolDefinition[] {
         const fieldId = args["fieldId"] as string | undefined;
         if (recordId && fieldId) {
           await assertBaseRecordInWorkspace(ctx, recordId);
-          const result = await listLinksByRecord(ctx.prisma, recordId, fieldId);
+          const result = await listLinksByRecord(ctx.prisma, ctx.connection.userId, recordId, fieldId);
           if ("error" in result) throw new Error(result.message);
           return result.data;
         }
         const entityType = args["entityType"] as string | undefined;
         const entityId = args["entityId"] as string | undefined;
         if (entityType && entityId) {
-          const result = await listLinksByEntity(ctx.prisma, entityType, entityId, ctx.connection.workspaceId);
+          const result = await listLinksByEntity(ctx.prisma, ctx.connection.userId, entityType, entityId, ctx.connection.workspaceId);
           if ("error" in result) throw new Error(result.message);
           return result.data;
         }
@@ -338,6 +305,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
           },
           orderBy: { name: "asc" },
         });
+        const visible = await getVisiblePeople(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
         return {
           roles: roles.map(r => ({
             id: r.id,
@@ -345,7 +313,10 @@ export function getWorkspaceTools(): ToolDefinition[] {
             description: r.description,
             isBuiltIn: r.isBuiltIn,
             memberCount: r._count.roleMembers,
-            members: r.roleMembers.map(rm => ({ userId: rm.userId, name: rm.user.name, email: rm.user.email })),
+            members: r.roleMembers
+              .filter(rm => seesPerson(visible, rm.userId))
+              .map(rm => withoutAddress(visible, rm.user))
+              .map(({ id, name, email }) => ({ userId: id, name, email })),
           })),
         };
       },
@@ -365,19 +336,15 @@ export function getWorkspaceTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
-        const existing = await ctx.prisma.workspaceRole.findFirst({
-          where: { workspaceId: ctx.connection.workspaceId, name: args.name as string },
-        });
-        if (existing) throw new Error(`Role '${args.name}' already exists`);
-        const role = await ctx.prisma.workspaceRole.create({
-          data: {
-            workspaceId: ctx.connection.workspaceId,
-            name: args.name as string,
-            description: (args.description as string) ?? null,
-            capabilities: {},
-          },
-        });
-        return { id: role.id, name: role.name };
+        const { workspaceId, userId } = ctx.connection;
+        const role = await roleService.createRole(
+          ctx.prisma,
+          workspaceId,
+          { name: args.name as string, description: (args.description as string | undefined) ?? "", capabilities: {} },
+          userId,
+        );
+        if ("error" in role) throw new Error(role.message);
+        return { id: role.data.id, name: role.data.name };
       },
     },
 
@@ -396,52 +363,43 @@ export function getWorkspaceTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertWorkspaceMemberUser(ctx, args.user_id as string);
-        const role = await ctx.prisma.workspaceRole.findFirst({
-          where: { workspaceId: ctx.connection.workspaceId, name: args.role_name as string },
-        });
-        if (!role) throw new Error(`Role '${args.role_name}' not found`);
-        await ctx.prisma.workspaceRoleMember.upsert({
-          where: { roleId_userId: { roleId: role.id, userId: args.user_id as string } },
-          update: {},
-          create: { workspaceId: ctx.connection.workspaceId, roleId: role.id, userId: args.user_id as string },
-        });
-        return { added: true, roleName: role.name, userId: args.user_id };
+        const { workspaceId, userId } = ctx.connection;
+        const added = await roleService.addPersonToRole(ctx.prisma, workspaceId, args.role_name as string, args.user_id as string, userId);
+        if ("error" in added) throw new Error(added.message);
+        return { added: true, roleName: added.data.roleName, userId: args.user_id };
       },
     },
 
     {
       name: "remove_user_from_role",
-      description: "Remove a user from a workspace role.",
+      description: "Remove a user from a workspace role. Asks for a confirmation first when projects would close to them.",
       requiredScope: "teams.write",
       inputSchema: {
         type: "object",
         properties: {
           role_name: { type: "string" },
           user_id: { type: "string" },
+          confirm_access_loss: CONFIRM_ACCESS_LOSS,
         },
         required: ["role_name", "user_id"],
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
         await assertWorkspaceMemberUser(ctx, args.user_id as string);
-        const role = await ctx.prisma.workspaceRole.findFirst({
-          where: { workspaceId: ctx.connection.workspaceId, name: args.role_name as string },
-        });
-        if (!role) throw new Error(`Role '${args.role_name}' not found`);
-        await ctx.prisma.workspaceRoleMember.deleteMany({
-          where: { roleId: role.id, userId: args.user_id as string },
-        });
-        return { removed: true, roleName: role.name, userId: args.user_id };
+        const { workspaceId, userId } = ctx.connection;
+        const [roleName, personId] = [args.role_name as string, args.user_id as string];
+        const removed = await roleService.removePersonFromRole(ctx.prisma, workspaceId, roleName, personId, userId, confirmationArg(args));
+        return answerOrOverview(removed, (data) => ({ removed: true, roleName: data.roleName, userId: personId }));
       },
     },
 
     {
       name: "delete_workspace_role",
-      description: "Delete a workspace role. Built-in roles cannot be deleted.",
+      description: "Delete a workspace role. Its people and teams get the built-in role Member. Built-in roles cannot be deleted. Asks for a confirmation first when projects would close to somebody.",
       requiredScope: "teams.write",
       inputSchema: {
         type: "object",
-        properties: { role_name: { type: "string" } },
+        properties: { role_name: { type: "string" }, confirm_access_loss: CONFIRM_ACCESS_LOSS },
         required: ["role_name"],
         additionalProperties: false,
       },
@@ -450,10 +408,9 @@ export function getWorkspaceTools(): ToolDefinition[] {
           where: { workspaceId: ctx.connection.workspaceId, name: args.role_name as string },
         });
         if (!role) throw new Error(`Role '${args.role_name}' not found`);
-        if (role.isBuiltIn) throw new Error("Cannot delete built-in role");
-        await ctx.prisma.workspaceRoleMember.deleteMany({ where: { roleId: role.id } });
-        await ctx.prisma.workspaceRole.delete({ where: { id: role.id } });
-        return { deleted: true, roleName: role.name };
+        const { workspaceId, userId } = ctx.connection;
+        const deleted = await roleService.deleteRole(ctx.prisma, role.id, workspaceId, userId, confirmationArg(args));
+        return answerOrOverview(deleted, () => ({ deleted: true, roleName: role.name }));
       },
     },
   ];

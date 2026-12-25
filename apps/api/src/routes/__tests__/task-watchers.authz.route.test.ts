@@ -9,7 +9,7 @@
  *   - a task another workspace owns, a demo sandbox stranger and a missing id answer the standard 404;
  *   - the owner and a plain member can list, and watch or unwatch for themselves and for others;
  *   - a GUEST can list and watch for itself, but adding or removing someone else is a 403 (no edit access);
- *   - a person who cannot see the task cannot be added (400 INVALID_WATCHER).
+ *   - a person who cannot see the task cannot be added (422 CANNOT_SEE_TASK).
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { prisma } from "../../__tests__/setup.js";
@@ -30,11 +30,16 @@ afterAll(async () => {
   await teardownAuthzHarness();
 });
 
-/** A live task in A's workspace, created by A's owner. */
+/** A live task in A's workspace, created by A's owner, in a project to which A's guest was added. */
 async function seedTask(world: TwoWorkspaceWorld): Promise<string> {
   const s = Math.random().toString(36).slice(2, 9);
   const project = await prisma.project.create({
-    data: { workspaceId: world.a.workspace.id, name: `Watch ${s}`, slug: `watch-${s}` },
+    data: {
+      workspaceId: world.a.workspace.id,
+      name: `Watch ${s}`,
+      slug: `watch-${s}`,
+      members: { create: { userId: world.a.guest.id } },
+    },
   });
   const task = await prisma.task.create({
     data: {
@@ -160,7 +165,7 @@ describe("POST /tasks/:taskId/watchers (spec 080 T120)", () => {
     }
   });
 
-  it("refuses (400) to add someone who is not a member of the task's workspace", async () => {
+  it("refuses (422) to add someone who is not a member of the task's workspace", async () => {
     const world = await seedTwoWorkspaces();
     const taskId = await seedTask(world);
     const app = await buildAuthzApp([tasksRoute]);
@@ -171,7 +176,7 @@ describe("POST /tasks/:taskId/watchers (spec 080 T120)", () => {
         url: `/tasks/${taskId}/watchers`,
         payload: { userId: world.b.owner.id },
       });
-      expect(res.statusCode).toBe(400);
+      expect(res.statusCode).toBe(422);
       expect(await prisma.taskWatcher.count({ where: { taskId, userId: world.b.owner.id } })).toBe(0);
     } finally {
       await app.close();

@@ -43,6 +43,56 @@ If another migrate is already running, you may see:
 
 and eventually `The other upgrade is still running. Look at its log: docker compose logs migrate` if it takes too long.
 
+### When people would lose projects
+
+From release 1.1.0, the role setting **View Projects** decides [which projects a person sees](/docs/help/who-can-see-a-project). Before, everybody could open every project of a workspace. Members keep their access: the built-in role **Member** is set to **Workspace** if it still has its old standard value. Guests, and people with a role that somebody limited, can lose projects.
+
+Then `migrate` stops before it changes anything, and TellZM does not start. The log lists the people, with the number of projects they keep:
+
+```sh
+docker compose logs migrate
+```
+
+You have two ways to go on:
+
+- **Keep their access.** Set `TELLZM_VERSION` back to the version you used until now and start it with `docker compose up -d --force-recreate`. The database is unchanged, so you need no backup for this. Give the people a role with **Workspace**, or add them to their projects (a role with **None** opens no project, also not to its members). Then upgrade again.
+- **Accept it.** Put `PROJECT_LIMITS_CONFIRMED=true` into `.env` and run `docker compose up -d --force-recreate` again. After the upgrade you can remove the line.
+
+To see the list before you upgrade, while the old version is still running, name the new version in the command:
+
+```sh
+TELLZM_VERSION=1.1.0 docker compose run --rm --no-deps migrate tellzm migrate --check
+```
+
+It only reads.
+
+### Check the background jobs
+
+TellZM runs regular jobs, such as the Google Sheets syncs and the daily clean-ups, from a list of schedules. From
+release 1.1.0 you can check that list against your data:
+
+```sh
+docker compose exec api tellzm schedules
+```
+
+The last line counts the schedules by state: how many are `ok`, and how many are in each of the other states. `ok` means
+the schedule is there and right. Each other line names one schedule that is not right yet:
+
+- `incomplete`: the schedule is there, but its data is missing.
+- `missing`: a schedule that should be there is not.
+- `unexpected`: a schedule is there that should not be, such as the schedule of a paused or deleted Google Sheets sync.
+- `failed`: TellZM could not check or fix the schedule. The API log says why: `docker compose logs api`.
+
+The command ends with 0 when every schedule is `ok`, and with 1 otherwise.
+
+To put missing or wrong schedules right, restart the API:
+
+```sh
+docker compose restart api
+```
+
+TellZM fixes them when it starts. The command does not change anything; only the start does.
+
 ## Go back to the old version
 
 The database of a new release cannot be used by an old one, so going back means restoring the backup you made before:

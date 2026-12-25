@@ -1,8 +1,6 @@
 import { unlink } from "node:fs/promises";
 import { prisma } from "@axon/db";
 import { reportError } from "../lib/instrument.js";
-import { fireAndForget } from "../lib/fire-and-forget.js";
-import { softDeletePurgeQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { isOwnInstallation } from "../services/installation.service.js";
 import {
@@ -13,6 +11,7 @@ import {
   deleteWorkspacesWithKeptOriginals,
   pageIdsWithDescendants,
 } from "../services/page/page-block-legacy.service.js";
+import { countExpiredSnapshots, deleteExpiredSnapshots } from "../services/reports/snapshots/retention.service.js";
 import {
   PURGE_CUTOVER_KEY,
   PURGE_DAYS_AFTER_CUTOVER,
@@ -51,10 +50,11 @@ import {
  * step and the workspace step), and at the end of every run by their own two
  * rules — saved more than 30 days ago, or their page is gone. Report mode
  * counts them and deletes none. See page-block-legacy.service.ts.
+ *
+ * Saved figures of reports (`ReportSnapshot`, spec 084) go after two years.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REPEAT_EVERY_MS = 24 * 60 * 60 * 1000;
 const ATTACHMENT_BATCH_SIZE = 500;
 const ATTACHMENT_MAX_BATCHES = 50;
 const WORKSPACES_PER_RUN = 100;
@@ -444,6 +444,21 @@ async function purgeKeptOriginals(
   }
 }
 
+/** Saved figures of reports by their own rule (spec 084): days more than two years ago. */
+async function purgeReportSnapshots(
+  now: Date,
+  counts: Record<string, number>,
+  failures: PurgeFailure[],
+  mode: PurgeMode,
+): Promise<void> {
+  try {
+    const count = await (mode === "report" ? countExpiredSnapshots(prisma, now) : deleteExpiredSnapshots(prisma, now));
+    if (count > 0) counts["ReportSnapshot"] = count;
+  } catch (err) {
+    recordFailure("ReportSnapshot", err, failures);
+  }
+}
+
 // Exported so a test or admin route can run a single pass on demand.
 export async function runSoftDeletePurgeNow(): Promise<PurgeResult> {
   const now = new Date();
@@ -462,6 +477,7 @@ export async function runSoftDeletePurgeNow(): Promise<PurgeResult> {
   await purgeWorkspaces(where, counts, failures, mode);
   await purgeCompanies(where, counts, failures, mode);
   await purgeKeptOriginals(where, now, counts, failures, mode);
+  await purgeReportSnapshots(now, counts, failures, mode);
 
   const purged = Object.values(counts).reduce((s, c) => s + c, 0);
   if (purged > 0 || failures.length > 0) {
@@ -477,19 +493,6 @@ export async function runSoftDeletePurgeNow(): Promise<PurgeResult> {
 const worker = createWorker("soft-delete-purge", async () => runSoftDeletePurgeNow());
 
 // Failure reporting (job name, id, attempt) lives in the worker factory (T101).
-
-fireAndForget(
-  softDeletePurgeQueue.add(
-    "soft-delete-purge-daily",
-    { kind: "purge" },
-    {
-      jobId: "soft-delete-purge-daily",
-      repeat: { every: REPEAT_EVERY_MS },
-      removeOnComplete: 100,
-      removeOnFail: 100,
-    },
-  ),
-  "soft-delete-purge:boot-schedule",
-);
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

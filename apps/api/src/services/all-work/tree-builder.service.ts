@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type {
   CombinedWorkspaceTree,
   ProjectNode,
@@ -7,7 +7,7 @@ import type {
   TaskNode,
   UnionCustomField,
 } from "@axon/shared-types";
-import { getAccessibleProjectIds } from "../permission-check.js";
+import { canOpen, getProjectAccess, projectWhere, taskWhere } from "../project-access/index.js";
 
 type Filters = {
   projectIds?: string[];
@@ -29,24 +29,22 @@ export async function buildCombinedTree(
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
 
-  let projectIds = await getAccessibleProjectIds(prisma, userId, workspaceId);
-  if (filters.projectIds?.length) {
-    const allowed = new Set(projectIds);
-    projectIds = filters.projectIds.filter((id) => allowed.has(id));
-  }
-  if (projectIds.length === 0) {
-    return { data: { projects: [], unionCustomFields: [] } };
-  }
+  const access = await getProjectAccess(prisma, userId, workspaceId);
+  const wanted: Prisma.ProjectWhereInput = {
+    archivedAt: null,
+    ...(filters.projectIds?.length ? { id: { in: filters.projectIds } } : {}),
+    ...(filters.includeProcessTemplates === false ? { processTemplateId: null } : {}),
+  };
+  const open = projectWhere(access, wanted);
+  // Subtasks stand inside their parent. One that is assigned in a closed project has no visible parent (spec 086).
+  const topmost: Prisma.TaskWhereInput = access.all
+    ? { parentTaskId: null }
+    : { OR: [{ parentTaskId: null }, { id: { in: access.taskIds }, parentTaskId: { notIn: access.taskIds } }] };
 
   // Fetch projects, sections, tasks, custom fields in parallel
   const [projects, sections, tasks, customFields] = await Promise.all([
     prisma.project.findMany({
-      where: {
-        id: { in: projectIds },
-        archivedAt: null,
-        deletedAt: null,
-        ...(filters.includeProcessTemplates === false ? { processTemplateId: null } : {}),
-      },
+      where: open,
       select: {
         id: true,
         name: true,
@@ -59,7 +57,7 @@ export async function buildCombinedTree(
       orderBy: { sortOrder: "asc" },
     }),
     prisma.section.findMany({
-      where: { projectId: { in: projectIds }, deletedAt: null },
+      where: { project: open, deletedAt: null },
       select: {
         id: true,
         projectId: true,
@@ -72,13 +70,12 @@ export async function buildCombinedTree(
       orderBy: { sortOrder: "asc" },
     }),
     prisma.task.findMany({
-      where: {
-        projectId: { in: projectIds },
-        parentTaskId: null,
+      where: taskWhere(access, { assigned: true }, topmost, {
+        project: wanted,
         deletedAt: null,
         ...(filters.assigneeIds?.length ? { assigneeId: { in: filters.assigneeIds } } : {}),
         ...(filters.status?.length ? { status: { in: filters.status } } : {}),
-      },
+      }),
       select: {
         id: true,
         title: true,
@@ -88,6 +85,7 @@ export async function buildCombinedTree(
         assignee: { select: { id: true, name: true, avatarUrl: true } },
         dueDate: true,
         projectId: true,
+        project: { select: { name: true } },
         sectionId: true,
         subSectionId: true,
         updatedAt: true,
@@ -97,7 +95,7 @@ export async function buildCombinedTree(
       orderBy: { sortOrder: "asc" },
     }),
     prisma.customField.findMany({
-      where: { projectId: { in: projectIds } },
+      where: { project: open },
       select: {
         id: true,
         projectId: true,
@@ -113,7 +111,9 @@ export async function buildCombinedTree(
 
   // Build task nodes
   const tasksByKey = new Map<string, TaskNode[]>(); // key: "project:pid" or "section:sid" or "subsection:sid"
+  const closedProjects = new Map<string, ProjectNode>();
   for (const t of tasks) {
+    const projectOpen = canOpen(access, { projectId: t.projectId });
     const node: TaskNode = {
       kind: "task",
       id: t.id,
@@ -125,13 +125,22 @@ export async function buildCombinedTree(
       assigneeAvatarUrl: t.assignee?.avatarUrl ?? null,
       dueDate: t.dueDate?.toISOString() ?? null,
       projectId: t.projectId,
-      projectName: projectMap.get(t.projectId)?.name ?? "",
-      sectionId: t.sectionId,
-      subSectionId: t.subSectionId,
+      projectName: t.project.name,
+      sectionId: projectOpen ? t.sectionId : null,
+      subSectionId: projectOpen ? t.subSectionId : null,
       customValues: Object.fromEntries(t.customValues.map((cv) => [cv.customFieldId, cv.value])),
       updatedAt: t.updatedAt.toISOString(),
       tags: t.tags.map((tt) => tt.tag),
     };
+
+    if (!projectOpen) {
+      const closed = closedProjects.get(t.projectId) ?? closedProjectNode(t.projectId, t.project.name);
+      closedProjects.set(t.projectId, closed);
+      closed.rootTasks.push(node);
+      closed.totalTasks += 1;
+      if (TERMINAL_STATUSES.has(node.status)) closed.completedTasks += 1;
+      continue;
+    }
 
     // Slot into the deepest container available
     const key = t.subSectionId
@@ -254,8 +263,25 @@ export async function buildCombinedTree(
 
   return {
     data: {
-      projects: projectNodes,
+      projects: [...projectNodes, ...closedProjects.values()],
       unionCustomFields: Array.from(fieldsByName.values()),
     },
+  };
+}
+
+/** A closed project is no more than the heading of the assigned tasks in it: its name, and figures of these tasks. */
+function closedProjectNode(id: string, name: string): ProjectNode {
+  return {
+    kind: "project",
+    id,
+    name,
+    slug: "",
+    color: null,
+    isProcessTemplate: false,
+    teamId: null,
+    totalTasks: 0,
+    completedTasks: 0,
+    sections: [],
+    rootTasks: [],
   };
 }

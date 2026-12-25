@@ -212,6 +212,7 @@ async function fanOut(
           typeKey: bucket.typeKey,
           userId,
           workspaceId: ctx.workspaceId,
+          about: null,
           title: bucket.title,
           body: bucket.body,
           data: {

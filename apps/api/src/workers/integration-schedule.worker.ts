@@ -11,11 +11,8 @@
  *   "daily"    → every 24 hours
  */
 import { prisma } from "@axon/db";
-import { integrationScheduleQueue, integrationSyncQueue } from "../lib/queues.js";
+import { integrationSyncQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
-
-// Tick every 30s so the smallest 1-minute frequency stays accurate.
-const TICK_EVERY_MS = 30 * 1000;
 
 type Frequency = "manual" | "1min" | "15min" | "hourly" | "6h" | "daily";
 
@@ -78,22 +75,6 @@ const worker = createWorker(
 
 // Failure reporting (job name, id, attempt) lives in the worker factory (T101).
 
-void (async () => {
-  try {
-    await integrationScheduleQueue.add(
-      "integration-schedule-tick",
-      { kind: "tick" },
-      {
-        jobId: "integration-schedule-tick",
-        repeat: { every: TICK_EVERY_MS },
-        removeOnComplete: 100,
-        removeOnFail: 100,
-      },
-    );
-  } catch (e) {
-    // eslint-disable-next-line no-console
-    console.error("[integration-schedule] failed to schedule repeatable tick:", e);
-  }
-})();
+// The schedule stands in lib/schedules.ts.
 
 export default worker;

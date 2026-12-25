@@ -19,13 +19,15 @@ import { EMPTY_SCENE, checkSceneInvariants } from "./shape-validation.js";
 import { generateThumbnailSvg } from "./thumbnail.service.js";
 import { writeThumbnail } from "./thumbnail-storage.service.js";
 import { thumbnailUrlFor } from "./thumbnail-url.service.js";
-import { getWhiteboardAccess } from "../../lib/whiteboard-permissions.js";
+import { boardPageIsOpen, getWhiteboardAccess } from "../../lib/whiteboard-permissions.js";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
 import { checkPageAccess } from "../page/page-permission.service.js";
 import { PAGE_WRITE_PENDING } from "@axon/shared-types";
 import { deleteBlock, insertBlock } from "../page/page-block.service.js";
 import { newServerBlockId } from "../page/live/projection.js";
 import { currentLiveDeps, whenBlockSettled } from "../page/live/registry.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
+import { GUEST_REFUSED } from "../../lib/workspace-guard.js";
 
 export type ServiceErr = { ok: false; error: { code: string; message: string } };
 export type ServiceOk<T> = { ok: true; data: T };
@@ -82,7 +84,9 @@ export async function createWhiteboardInPage(
   }
 
   const page = await prisma.page.findFirst({ where: { id: input.pageId, deletedAt: null }, select: { id: true, workspaceId: true } });
-  if (!page) return { ok: false, error: { code: "NOT_FOUND", message: "Page not found" } };
+  if (!page || !(await checkPageAccess(prisma, input.pageId, ctx.userId, "view"))) {
+    return { ok: false, error: { code: "NOT_FOUND", message: "Page not found" } };
+  }
   if (page.workspaceId !== ctx.workspaceId) return { ok: false, error: { code: "FORBIDDEN", message: "Page is in a different workspace" } };
 
   const canEdit = await checkPageAccess(prisma, input.pageId, ctx.userId, "edit");
@@ -289,6 +293,7 @@ export async function createWhiteboardInLibrary(
   if (!member || !member.isActive) {
     return { ok: false, error: { code: "FORBIDDEN", message: "Not an active member of this workspace" } };
   }
+  if (member.role === "GUEST") return { ok: false, error: { code: "FORBIDDEN", message: GUEST_REFUSED.message } };
 
   const resolvedKind: WhiteboardKind = kind === "diagram" ? "diagram" : "whiteboard";
   if (folderId) {
@@ -445,9 +450,12 @@ export async function softDeleteWhiteboard(
 ): Promise<ServiceResult<{ id: string; deletedAt: string; affectedEmbeds: number }>> {
   const wb = await prisma.whiteboard.findUnique({
     where: { id: whiteboardId },
-    select: { id: true, ownerId: true, workspaceId: true, deletedAt: true },
+    select: { id: true, ownerId: true, workspaceId: true, deletedAt: true, homePageId: true },
   });
-  if (!wb || wb.deletedAt) return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
+  // Admins delete any board, but not one on a page that is closed to them.
+  if (!wb || wb.deletedAt || !(await boardPageIsOpen(prisma, ctx.userId, wb.homePageId))) {
+    return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
+  }
 
   const member = await prisma.workspaceMember.findUnique({
     where: {
@@ -462,9 +470,7 @@ export async function softDeleteWhiteboard(
     return { ok: false, error: { code: "FORBIDDEN", message: "Only the owner or workspace admin can delete" } };
   }
 
-  const affectedEmbeds = await prisma.pageBlock.count({
-    where: { type: "whiteboard_embed", props: { path: ["whiteboardId"], equals: whiteboardId } },
-  });
+  const affectedEmbeds = await prisma.pageBlock.count({ where: await embedsShownTo(prisma, ctx.userId, wb.workspaceId, whiteboardId) });
 
   const updated = await prisma.whiteboard.update({
     where: { id: whiteboardId },
@@ -482,7 +488,9 @@ export async function restoreWhiteboard(
   whiteboardId: string,
 ): Promise<ServiceResult<Whiteboard>> {
   const wb = await prisma.whiteboard.findUnique({ where: { id: whiteboardId } });
-  if (!wb) return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
+  if (!wb || !(await boardPageIsOpen(prisma, ctx.userId, wb.homePageId))) {
+    return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
+  }
   if (!wb.deletedAt) return { ok: false, error: { code: "VALIDATION_ERROR", message: "Whiteboard is not deleted" } };
 
   const member = await prisma.workspaceMember.findUnique({
@@ -558,9 +566,12 @@ export async function listLibraryWhiteboards(
   query: WhiteboardLibraryQuery,
 ): Promise<ServiceResult<{ items: WhiteboardSummary[]; nextCursor: string | null }>> {
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 100);
+  const access = await getPageAccess(prisma, ctx.userId, ctx.workspaceId);
   const where: Prisma.WhiteboardWhereInput = {
     workspaceId: ctx.workspaceId,
     deletedAt: null,
+    // A board on a page follows the page. In the query, so that closed boards do not use up the places of the list.
+    AND: [{ OR: [{ homePageId: null }, { homePage: pageWhere(access) }] }],
   };
   if (query.kind === "diagram" || query.kind === "whiteboard") {
     where.kind = query.kind;
@@ -718,17 +729,23 @@ export async function moveWhiteboardToPage(
   }
 
   const page = await prisma.page.findFirst({ where: { id: input.pageId, deletedAt: null }, select: { workspaceId: true } });
-  if (!page || page.workspaceId !== wb.workspaceId) {
+  if (!page || page.workspaceId !== wb.workspaceId || !(await checkPageAccess(prisma, input.pageId, ctx.userId, "view"))) {
     return { ok: false, error: { code: "NOT_FOUND", message: "Target page not found in this workspace" } };
   }
   const canEdit = await checkPageAccess(prisma, input.pageId, ctx.userId, "edit");
   if (!canEdit) return { ok: false, error: { code: "FORBIDDEN", message: "No edit access on the target page" } };
 
   // The board's home first, then its block through the page's live document (C2); a block refused or failed
-  // sends the board back to the library. Its library grants go once the block is on the page.
-  await prisma.whiteboard.update({ where: { id: whiteboardId }, data: { homePageId: input.pageId, homeBlockId: null } });
+  // sends the board back to its folder of the library. Its library grants go once the block is on the page.
+  await prisma.whiteboard.update({
+    where: { id: whiteboardId },
+    data: { homePageId: input.pageId, homeBlockId: null, parentWhiteboardFolderId: null },
+  });
   const placed = await placeBoardBlock(prisma, ctx, wb.id, newServerBlockId(), input.pageId, input.blockPosition, () =>
-    prisma.whiteboard.updateMany({ where: { id: whiteboardId, homePageId: input.pageId }, data: { homePageId: null, homeBlockId: null } }),
+    prisma.whiteboard.updateMany({
+      where: { id: whiteboardId, homePageId: input.pageId },
+      data: { homePageId: null, homeBlockId: null, parentWhiteboardFolderId: wb.parentWhiteboardFolderId },
+    }),
   );
   if (!placed.ok && placed.error.code !== PAGE_WRITE_PENDING) return placed;
   await prisma.whiteboardPermission.deleteMany({ where: { whiteboardId } });
@@ -745,6 +762,15 @@ export async function moveWhiteboardToPage(
 
 // ─── Embeds-of helper (used by delete-confirmation UI) ──────────
 
+/** The embed blocks of a board on pages that this person can read. */
+async function embedsShownTo(prisma: PrismaClient, userId: string, workspaceId: string, whiteboardId: string): Promise<Prisma.PageBlockWhereInput> {
+  return {
+    type: "whiteboard_embed",
+    props: { path: ["whiteboardId"], equals: whiteboardId },
+    page: pageWhere(await getPageAccess(prisma, userId, workspaceId)),
+  };
+}
+
 export async function listEmbedsForWhiteboard(
   prisma: PrismaClient,
   ctx: CallerCtx,
@@ -754,7 +780,7 @@ export async function listEmbedsForWhiteboard(
   if (canView === "NONE") return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
 
   const blocks = await prisma.pageBlock.findMany({
-    where: { type: "whiteboard_embed", props: { path: ["whiteboardId"], equals: whiteboardId } },
+    where: await embedsShownTo(prisma, ctx.userId, ctx.workspaceId, whiteboardId),
     select: { id: true, pageId: true, createdAt: true, page: { select: { title: true } } },
     orderBy: { createdAt: "desc" },
   });

@@ -1,4 +1,4 @@
-import type { PrismaClient, Prisma } from "@prisma/client";
+import type { MemberRole, PrismaClient, Prisma } from "@prisma/client";
 import type { CreateProjectInput, UpdateProjectInput } from "@axon/shared-types";
 import { generateUniqueProjectSlug } from "../lib/slug.js";
 import { assertCanCreate } from "../edition/entitlements.js";
@@ -7,6 +7,11 @@ import { hasCapability } from "./permission-resolver.service.js";
 import { randomUUID } from "node:crypto";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import { spaceRoleRefusal } from "./space/space-permissions.service.js";
+import { asMissing, getProjectAccess, openProject, projectWhere } from "./project-access/index.js";
+import { nameOfRun, RUN_NAME_TEMPLATE } from "./form-process/run-projects.js";
+import { createProjectWithOwner } from "./project-create.js";
+import { publishProjectsCreated, publishProjectUpdated } from "./project-events.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 
 // ─── Project statuses (spec 080, R14) ─────────────────────────
 
@@ -62,19 +67,6 @@ async function verifyWorkspaceMembership(prisma: PrismaClient, workspaceId: stri
   });
 }
 
-async function verifyProjectAccess(prisma: PrismaClient, projectId: string, userId: string) {
-  const project = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: { id: true, workspaceId: true },
-  });
-  if (!project) return null;
-
-  const member = await verifyWorkspaceMembership(prisma, project.workspaceId, userId);
-  if (!member) return null;
-
-  return { project, member };
-}
-
 export async function createProject(
   prisma: PrismaClient,
   workspaceId: string,
@@ -104,24 +96,19 @@ export async function createProject(
     spaceId = space.id;
   }
 
-  const project = await prisma.project.create({
-    data: {
-      workspaceId,
-      name: data.name,
-      slug,
-      description: data.description,
-      color: data.color,
-      icon: data.icon,
-      defaultView: data.defaultView ?? "BOARD",
-      templateId: data.templateId,
-      spaceId,
-      members: {
-        create: { userId, role: "OWNER" },
-      },
-    },
-    include: { _count: { select: { sections: true, tasks: true } } },
+  const project = await createProjectWithOwner(prisma, userId, {
+    workspaceId,
+    name: data.name,
+    slug,
+    description: data.description,
+    color: data.color,
+    icon: data.icon,
+    defaultView: data.defaultView ?? "BOARD",
+    templateId: data.templateId,
+    spaceId,
   });
 
+  await publishProjectsCreated(prisma, workspaceId, [project.id]);
   // project.created (spec 080, T116): the project is committed. The project is its own project scope.
   await publishWorkflowEvents(prisma, [{
     eventId: randomUUID(),
@@ -136,14 +123,16 @@ export async function createProject(
   return { data: project };
 }
 
-// Feature #6 — list projects linked to a space (excludes archived/deleted).
+// Feature #6 — list projects linked to a space (excludes archived/deleted), as far as they are open to the person.
 export async function listSpaceProjects(
   prisma: PrismaClient,
   spaceId: string,
   workspaceId: string,
+  userId: string,
 ) {
+  const access = await getProjectAccess(prisma, userId, workspaceId);
   const projects = await prisma.project.findMany({
-    where: { spaceId, workspaceId, archivedAt: null, deletedAt: null },
+    where: projectWhere(access, { spaceId, archivedAt: null }),
     orderBy: { sortOrder: "asc" },
     include: { _count: { select: { sections: true, tasks: true } } },
   });
@@ -156,12 +145,12 @@ export async function setProjectSpace(
   projectId: string,
   workspaceId: string,
   spaceId: string | null,
+  userId: string,
 ) {
-  const project = await prisma.project.findFirst({
-    where: { id: projectId, workspaceId, deletedAt: null },
-    select: { id: true },
-  });
-  if (!project) return { error: "NOT_FOUND" as const, message: "Project not found in this workspace" };
+  const missing = { error: "NOT_FOUND" as const, message: "Project not found in this workspace" };
+  const opened = await openProject(prisma, projectId, userId, "change");
+  if ("error" in opened) return asMissing(opened, missing.message);
+  if (opened.project.workspaceId !== workspaceId) return missing;
   // The project is proven to be this workspace's; the SPACE must be too. Without
   // this a caller could attach its own project to another tenant's space, which
   // then owns it (and lists it) there.
@@ -173,6 +162,7 @@ export async function setProjectSpace(
     if (!space) return { error: "NOT_FOUND" as const, message: "Space not found in this workspace" };
   }
   const updated = await prisma.project.update({ where: { id: projectId }, data: { spaceId } });
+  publishProjectUpdated(updated, { spaceId });
   return { data: updated };
 }
 
@@ -181,8 +171,8 @@ export async function getProject(
   projectId: string,
   userId: string,
 ) {
-  const access = await verifyProjectAccess(prisma, projectId, userId);
-  if (!access) return null;
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return null;
 
   const project = await prisma.project.findFirst({
     where: { id: projectId, deletedAt: null },
@@ -196,7 +186,9 @@ export async function getProject(
           id: true,
           templateId: true,
           masterRecordId: true,
-          template: { select: { name: true } },
+          workspaceId: true,
+          nodeStates: true,
+          template: { select: RUN_NAME_TEMPLATE },
           masterRecord: { select: { sourceEntityName: true } },
           workspace: { select: { slug: true } },
         },
@@ -214,7 +206,18 @@ export async function getProject(
     _max: { dueDate: true },
   });
 
-  return { ...project, forecastDueDate: forecast._max.dueDate ?? null };
+  // The name of the run can contain the name of another project, one that is closed to this person.
+  const origin = project.sourceFormProcessInstance;
+  const accesses = origin ? [await getProjectAccess(prisma, userId, project.workspaceId)] : [];
+  const sourceFormProcessInstance = origin && {
+    id: origin.id,
+    templateId: origin.templateId,
+    masterRecordId: origin.masterRecordId,
+    template: { name: origin.template.name },
+    masterRecord: origin.masterRecord && { sourceEntityName: nameOfRun(accesses, origin, origin.template.name) },
+    workspace: origin.workspace,
+  };
+  return { ...project, sourceFormProcessInstance, forecastDueDate: forecast._max.dueDate ?? null };
 }
 
 export async function listProjects(
@@ -230,11 +233,7 @@ export async function listProjects(
   // from the Process page — exclude them from the generic Projects view by
   // default so the list isn't crowded with run-time process artefacts.
   // Pass `includeProcess: true` to opt in (e.g. from a "Show process projects" toggle).
-  const where: Prisma.ProjectWhereInput = {
-    workspaceId,
-    archivedAt: null,
-    deletedAt: null,
-  };
+  const where: Prisma.ProjectWhereInput = { archivedAt: null };
   if (!options.includeProcess) {
     where.processTemplateId = null;
     where.sourceFormProcessInstanceId = null;
@@ -250,14 +249,16 @@ export async function listProjects(
 
   const take = options.limit ? Math.min(Math.max(options.limit, 1), 50) : undefined;
 
+  const access = await getProjectAccess(prisma, userId, workspaceId);
   const projects = await prisma.project.findMany({
-    where,
+    where: projectWhere(access, where),
     orderBy: { sortOrder: "asc" },
     take,
     include: { _count: { select: { sections: true, tasks: true } } },
   });
 
-  return { data: projects };
+  const canManageMembers = await whereManagesMembers(prisma, workspaceId, userId, member.role);
+  return { data: projects.map((project) => ({ ...project, canManageMembers: canManageMembers(project.id) })) };
 }
 
 export async function updateProject(
@@ -266,9 +267,8 @@ export async function updateProject(
   userId: string,
   data: UpdateProjectInput,
 ) {
-  const access = await verifyProjectAccess(prisma, projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Project not found" };
-  if (access.member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   // Validate assignedToCompanyId before writing it. assertCanAssignTo rejects
   // assignment to a Company that isn't the workspace owner or doesn't hold an
@@ -308,6 +308,8 @@ export async function updateProject(
     include: { _count: { select: { sections: true, tasks: true } } },
   });
 
+  const changed = Object.keys(updateData) as (keyof typeof project)[];
+  publishProjectUpdated(project, Object.fromEntries(changed.map((key) => [key, project[key]])));
   return { data: project };
 }
 
@@ -316,8 +318,8 @@ export async function deleteProject(
   projectId: string,
   userId: string,
 ) {
-  const access = await verifyProjectAccess(prisma, projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Project not found" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
   if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
     return { error: "FORBIDDEN" as const, message: "Only owners and admins can delete projects" };
   }
@@ -331,8 +333,8 @@ export async function duplicateProject(
   projectId: string,
   userId: string,
 ) {
-  const access = await verifyProjectAccess(prisma, projectId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Project not found" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
   if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
     return { error: "FORBIDDEN" as const, message: "Only owners and admins can duplicate projects" };
   }
@@ -348,35 +350,51 @@ export async function duplicateProject(
 
   const newName = `${original.name} (copy)`;
   const newSlug = await generateUniqueProjectSlug(prisma, newName);
-  const newProject = await prisma.project.create({
-    data: {
-      workspaceId: original.workspaceId,
-      name: newName,
-      slug: newSlug,
-      description: original.description,
-      color: original.color,
-      icon: original.icon,
-      defaultView: original.defaultView,
-      metadata: original.metadata ?? undefined,
-      // Carry the PMO document (charter, scope, deliverables, …) so a
-      // duplicate isn't left with the seeded defaults — same intent as
-      // sections/tasks: keep the duplicate ready to use.
-      documentSections: (original.documentSections ?? undefined) as Prisma.InputJsonValue | undefined,
-      sections: {
-        create: original.sections.map((s) => ({
-          name: s.name,
-          color: s.color,
-          sortOrder: s.sortOrder,
-        })),
-      },
-      members: {
-        create: { userId, role: "OWNER" },
-      },
+  const newProject = await createProjectWithOwner(prisma, userId, {
+    workspaceId: original.workspaceId,
+    name: newName,
+    slug: newSlug,
+    description: original.description,
+    color: original.color,
+    icon: original.icon,
+    defaultView: original.defaultView,
+    metadata: original.metadata ?? undefined,
+    // Carry the PMO document (charter, scope, deliverables, …) so a
+    // duplicate isn't left with the seeded defaults — same intent as
+    // sections/tasks: keep the duplicate ready to use.
+    documentSections: (original.documentSections ?? undefined) as Prisma.InputJsonValue | undefined,
+    sections: {
+      create: original.sections.map((s) => ({
+        name: s.name,
+        color: s.color,
+        sortOrder: s.sortOrder,
+      })),
     },
-    include: { _count: { select: { sections: true, tasks: true } } },
   });
 
+  await publishProjectsCreated(prisma, newProject.workspaceId, [newProject.id]);
   return { data: newProject };
+}
+
+/** The members of a project with their names. `canManageProjectMembers` says who may change them. */
+export async function listProjectMembers(prisma: PrismaClient, projectId: string, userId: string) {
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return access;
+  const members = await prisma.projectMember.findMany({ where: { projectId } });
+  const users = await prisma.user.findMany({
+    where: { id: { in: members.map((member) => member.userId) } },
+    select: { id: true, name: true, email: true, avatarUrl: true },
+  });
+  const visible = await getVisiblePeople(prisma, userId, access.project.workspaceId);
+  const byId = new Map(users.map((user) => [user.id, withoutAddress(visible, user)]));
+  return {
+    data: members.filter((member) => seesPerson(visible, member.userId)).map((member) => ({
+      id: member.id,
+      userId: member.userId,
+      role: member.role,
+      user: byId.get(member.userId) ?? { id: member.userId, name: null, email: "", avatarUrl: null },
+    })),
+  };
 }
 
 // ─── workspace-guard helpers (spec 078 §2) ──────────────────────────────────
@@ -412,36 +430,49 @@ export const memberBelongsToProject: BelongsFn = async (prisma, _scope, params) 
  * `manage_members` capability, or a person whose own role on this project is
  * OWNER or ADMIN. Plain workspace membership is not enough. The caller's
  * membership of the project's workspace is the floor and is checked here too,
- * so the function is safe to call without a guard in front of it.
+ * so the function is safe to call without a guard in front of it. Nobody manages
+ * a project that is closed to them (spec 086).
  */
 export async function canManageProjectMembers(
   prisma: PrismaClient,
   projectId: string,
   userId: string,
 ): Promise<boolean> {
-  const project = await prisma.project.findFirst({
-    where: { id: projectId, deletedAt: null },
-    select: { workspaceId: true },
-  });
-  if (!project) return false;
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return false;
+  const { project, member } = access;
+  return (await whereManagesMembers(prisma, project.workspaceId, userId, member.role))(projectId);
+}
 
-  const membership = await prisma.workspaceMember.findFirst({
-    where: {
-      workspaceId: project.workspaceId,
-      userId,
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-    select: { role: true },
+/** The same rule for many projects at once: the answer counts for projects that are open to the person. */
+async function whereManagesMembers(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  type: MemberRole,
+): Promise<(projectId: string) => boolean> {
+  if (type === "GUEST") return () => false;
+  if (type === "OWNER" || type === "ADMIN") return () => true;
+  if (await hasCapability(prisma, userId, workspaceId, "manage_members")) return () => true;
+  const own = await prisma.projectMember.findMany({
+    where: { userId, role: { in: ["OWNER", "ADMIN"] }, project: { workspaceId } },
+    select: { projectId: true },
   });
-  if (!membership || membership.role === "GUEST") return false;
-  if (membership.role === "OWNER" || membership.role === "ADMIN") return true;
+  const ids = new Set(own.map(({ projectId }) => projectId));
+  return (projectId) => ids.has(projectId);
+}
 
-  if (await hasCapability(prisma, userId, project.workspaceId, "manage_members")) return true;
-
-  const own = await prisma.projectMember.findUnique({
-    where: { projectId_userId: { projectId, userId } },
-    select: { role: true },
-  });
-  return own?.role === "OWNER" || own?.role === "ADMIN";
+/** May the person add members to every one of these projects of the workspace? */
+export async function managesMembersOfAll(
+  prisma: PrismaClient,
+  workspaceId: string,
+  projectIds: string[],
+  userId: string,
+): Promise<boolean> {
+  if (projectIds.length === 0) return true;
+  const member = await verifyWorkspaceMembership(prisma, workspaceId, userId);
+  if (!member) return false;
+  const access = await getProjectAccess(prisma, userId, workspaceId);
+  const open = await prisma.project.count({ where: projectWhere(access, { id: { in: projectIds } }) });
+  return open === projectIds.length && projectIds.every(await whereManagesMembers(prisma, workspaceId, userId, member.role));
 }

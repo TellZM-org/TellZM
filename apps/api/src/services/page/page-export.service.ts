@@ -2,6 +2,8 @@ import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PageExportJobDTO, CreatePageExportInput } from "@axon/shared-types";
 import { pageExportQueue } from "../../lib/queues.js";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
+import { checkPageAccess } from "./page-permission.service.js";
 
 type ExportRow = {
   id: string;
@@ -33,6 +35,18 @@ function rowToDTO(row: ExportRow): PageExportJobDTO {
   };
 }
 
+/**
+ * Whether the person who asked for the export may (still) read what is in it. Asked at the request, when the file is
+ * made and when it is fetched, because access can end in between. A wiki is open to every member; the file itself has to
+ * leave out the pages that are closed to this person.
+ */
+export async function exportOpens(prisma: PrismaClient, job: Pick<ExportRow, "pageId" | "wikiId" | "workspaceId" | "userId">): Promise<boolean> {
+  if (job.pageId) return checkPageAccess(prisma, job.pageId, job.userId, "view", { allowDeleted: true });
+  if (!job.wikiId) return false;
+  const access = await getPageAccess(prisma, job.userId, job.workspaceId);
+  return access.all || access.member;
+}
+
 export async function requestExport(
   prisma: PrismaClient,
   userId: string,
@@ -44,9 +58,8 @@ export async function requestExport(
   }
 
   if (input.pageId) {
-    const page = await prisma.page.findFirst({
-      where: { id: input.pageId, workspaceId, deletedAt: null },
-    });
+    const access = await getPageAccess(prisma, userId, workspaceId);
+    const page = await prisma.page.findFirst({ where: pageWhere(access, { id: input.pageId, deletedAt: null }), select: { id: true } });
     if (!page) return { error: "NOT_FOUND", message: "Page not found" };
   }
 
@@ -79,31 +92,16 @@ export async function requestExport(
 }
 
 /**
- * Export-job status is `self` class (access-control.md §1): when `requesterId`
- * is given, a job requested by anyone else answers the same NOT_FOUND as a
- * missing job, so one user cannot probe another's exports. Callers that have
- * already scoped the actor (workers, MCP) omit the argument.
+ * Export-job status is `self` class (access-control.md §1): a job requested by
+ * anyone else, or of a page that has closed since, answers the same NOT_FOUND
+ * as a missing job.
  */
 export async function getExportStatus(
   prisma: PrismaClient,
   jobId: string,
-  requesterId?: string,
+  requesterId: string,
 ): Promise<ServiceResult<PageExportJobDTO>> {
-  const row = requesterId
-    ? await prisma.pageExportJob.findFirst({ where: { id: jobId, userId: requesterId } })
-    : await prisma.pageExportJob.findUnique({ where: { id: jobId } });
-  if (!row) return { error: "NOT_FOUND", message: "Export job not found" };
+  const row = await prisma.pageExportJob.findFirst({ where: { id: jobId, userId: requesterId } });
+  if (!row || !(await exportOpens(prisma, row))) return { error: "NOT_FOUND", message: "Export job not found" };
   return { data: rowToDTO(row) };
-}
-
-export async function listExports(
-  prisma: PrismaClient,
-  userId: string,
-): Promise<ServiceResult<PageExportJobDTO[]>> {
-  const rows = await prisma.pageExportJob.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
-  return { data: rows.map(rowToDTO) };
 }

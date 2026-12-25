@@ -37,6 +37,8 @@ type WebhookDelivery = {
   event: string;
   statusCode: number | null;
   response?: string | null;
+  /** The person cannot open what was sent, so content and answer are left out (spec 086). */
+  contentHidden?: true;
   attempt: number;
   deliveredAt: string | null;
   createdAt: string;
@@ -552,8 +554,11 @@ export function WebhookEndpointPanel({
                               <span className="text-text-muted max-w-[12rem] truncate" title={delivery.response ?? undefined}>
                                 {delivery.statusCode !== null
                                   ? delivery.statusCode
-                                  : delivery.response ?? "Refused"}
+                                  : delivery.response ?? (delivery.contentHidden ? "Failed" : "Refused")}
                               </span>
+                              {delivery.contentHidden && (
+                                <span className="text-text-muted italic truncate">You cannot open what was sent</span>
+                              )}
                               <span className="ml-auto text-text-muted">
                                 {formatDistanceToNow(
                                   new Date(delivery.createdAt),

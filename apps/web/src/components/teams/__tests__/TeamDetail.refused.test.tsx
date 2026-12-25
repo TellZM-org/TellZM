@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+/** Spec 086 T073: a team lead who may not open closed projects to somebody is told so. */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({}) }));
+vi.mock("../../../hooks/useCompanySlug", () => ({ useCompanySlug: () => "" }));
+vi.mock("../../../lib/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/api-client")>()),
+  api,
+}));
+
+import { ApiError } from "../../../lib/api-client";
+import TeamDetail from "../TeamDetail";
+
+afterEach(cleanup);
+
+it("shows why somebody could not be added", async () => {
+  const hugo = { id: "m2", userId: "u2", role: "MEMBER", status: "active", isActive: true, user: { id: "u2", name: "Hugo", email: "hugo@example.test", avatarUrl: null } };
+  api.get.mockImplementation(async (path: string) => {
+    if (path === "/teams/t1") return { id: "t1", name: "Design", description: null, color: null, members: [], roleId: null };
+    return path.endsWith("/members") ? [hugo] : [];
+  });
+  api.post.mockRejectedValue(new ApiError("FORBIDDEN", "This would open closed projects. Ask an admin.", 403));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TeamDetail teamId="t1" workspaceId="w1" workspaceSlug="main" />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /add member/i }));
+  fireEvent.click(await screen.findByText("Hugo"));
+  expect((await screen.findByRole("alert")).textContent).toBe("This would open closed projects. Ask an admin.");
+});

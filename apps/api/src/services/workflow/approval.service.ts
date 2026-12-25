@@ -319,7 +319,7 @@ export async function analyseSavedRules(
 ): Promise<DefinitionAnalysis> {
   return analyseDefinition(
     prisma,
-    { id: workflow.id, workspaceId: workflow.workspaceId, ownerId: workflow.ownerId },
+    { id: workflow.id, workspaceId: workflow.workspaceId, ownerId: workflow.ownerId, projectId: workflow.projectId },
     { rules: rules.map((rule) => ({ id: rule.id ?? "", steps: rule.steps, trigger: rule.trigger })) },
     saverId,
   );
@@ -737,6 +737,7 @@ async function notifyAdmins(prisma: PrismaClient, workflow: NamedWorkflowRef, ap
       typeKey: "workflow.approval_requested",
       userId: admin.userId,
       workspaceId: workflow.workspaceId,
+      about: { workspaceId: workflow.workspaceId },
       title: "A workflow needs approval",
       body: `${workflow.name} has steps its owner cannot run. Review them in the approvals queue.`,
       data: { workflowId: workflow.id, approvalId: approvalId, url },
@@ -758,6 +759,7 @@ async function notifyOwner(
     typeKey: "workflow.approval_decided",
     userId: notice.workflow.ownerId,
     workspaceId: notice.workflow.workspaceId,
+    about: { workspaceId: notice.workflow.workspaceId },
     title: approved ? "Your workflow was approved" : "Your workflow approval was rejected",
     body: approved
       ? `${notice.workflow.name} can run with the steps an admin approved.`

@@ -37,11 +37,8 @@ export default async function processTemplatesRoute(fastify: FastifyInstance) {
           404;
         return reply.status(status).send(error(result.error, result.message));
       }
-      fastify.socketService?.emitToWorkspace(
-        request.params.workspaceId,
-        "process:template_created",
-        { processTemplateId: result.data.id, projectId: result.data.projectId },
-      );
+      const { id: processTemplateId, projectId } = result.data;
+      fastify.socketService?.emitToProject(request.params.workspaceId, { projectId }, "process:template_created", { processTemplateId, projectId });
       return reply.status(201).send(success(result.data));
     },
   );
@@ -108,11 +105,8 @@ export default async function processTemplatesRoute(fastify: FastifyInstance) {
           404;
         return reply.status(status).send(error(result.error, result.message));
       }
-      fastify.socketService?.emitToWorkspace(
-        result.data.workspaceId,
-        "process:template_updated",
-        { processTemplateId: result.data.id },
-      );
+      const { id: processTemplateId, projectId, workspaceId } = result.data;
+      fastify.socketService?.emitToProject(workspaceId, { projectId }, "process:template_updated", { processTemplateId });
       return reply.send(success(result.data));
     },
   );
@@ -217,32 +211,11 @@ export default async function processTemplatesRoute(fastify: FastifyInstance) {
       const limit = request.query.limit ? Number(request.query.limit) : 50;
       const offset = request.query.offset ? Number(request.query.offset) : 0;
 
-      // Inline membership check via the existing template fetch
-      const template = await fastify.prisma.processTemplate.findUnique({
-        where: { id: request.params.id },
-        select: { id: true, workspaceId: true },
-      });
-      if (!template) return reply.status(404).send(error("NOT_FOUND", "Process template not found"));
-      const member = await fastify.prisma.workspaceMember.findUnique({
-        where: {
-          workspaceId_userId: { workspaceId: template.workspaceId, userId: request.user.id },
-          isActive: true,
-          workspace: { deletedAt: null },
-          user: { deletedAt: null },
-        },
-      });
-      if (!member) return reply.status(404).send(error("NOT_FOUND", "Process template not found"));
-
-      const rows = await fastify.prisma.processChangelog.findMany({
-        where: { processTemplateId: request.params.id },
-        include: {
-          changedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: limit,
-        skip: offset,
-      });
-      return reply.send(success(rows));
+      const result = await templateService.listChangelog(fastify.prisma, request.params.id, request.user.id, { limit, offset });
+      if (isServiceError(result)) {
+        return reply.status(404).send(error(result.error, result.message));
+      }
+      return reply.send(success(result.data));
     },
   );
 

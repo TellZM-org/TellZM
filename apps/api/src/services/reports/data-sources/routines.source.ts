@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { WidgetConfig, PivotTableData, LineChartData, NumberTileEnhanced, StackedBarData, HeatmapData, LeaderboardData } from "@axon/shared-types";
+import type { MetricOptions } from "./projects.source.js";
 
 function getDateRange(config: WidgetConfig): { gte?: Date; lte?: Date } {
   if (config.timeRange.from && config.timeRange.to) {
@@ -61,10 +62,11 @@ async function withRunSparkline(
   config: WidgetConfig,
   countFn: (df: { completedAt?: { gte: Date; lte: Date } }) => Promise<number>,
   baseResult: { value: number; label: string },
+  options: MetricOptions,
 ): Promise<NumberTileEnhanced> {
   const { current, previous, days } = getPeriods(config);
   const sparkline: number[] = [];
-  if (current) {
+  if (current && !options.withoutTrendLine) {
     const step = Math.max(1, Math.ceil(days / 30));
     let cursor = new Date(current.gte);
     while (cursor <= current.lte && sparkline.length < 30) {
@@ -104,6 +106,7 @@ export async function queryRoutineMetric(
   workspaceId: string,
   userId: string,
   config: WidgetConfig,
+  options: MetricOptions = {},
 ): Promise<unknown> {
   const routineWhere = config.sourceIds?.length
     ? { id: { in: config.sourceIds }, workspaceId }
@@ -135,6 +138,7 @@ export async function queryRoutineMetric(
       return withRunSparkline(prisma, routineIds, config,
         (df) => prisma.routineRun.count({ where: { routineId: { in: routineIds }, status: "COMPLETED", deletedAt: null, ...df, ...ddWhere } }),
         { value: count, label: "Runs completed" },
+        options,
       );
     }
     case "runs_pending": {
@@ -200,7 +204,7 @@ export async function queryRoutineMetric(
         where: { runId: { in: runIds }, completedById: { not: null } },
         select: { runId: true, completedBy: { select: { id: true, name: true, email: true } } },
       });
-      const byUser = new Map<string, { label: string; value: number }>();
+      const byUser = new Map<string, { userId: string; label: string; value: number }>();
       const seenRuns = new Map<string, Set<string>>();
       for (const rt of runTasks) {
         if (!rt.completedBy) continue;
@@ -210,7 +214,7 @@ export async function queryRoutineMetric(
         seenRuns.get(uid)!.add(rt.runId);
         const existing = byUser.get(uid);
         if (existing) existing.value++;
-        else byUser.set(uid, { label: rt.completedBy.name ?? rt.completedBy.email, value: 1 });
+        else byUser.set(uid, { userId: uid, label: rt.completedBy.name ?? rt.completedBy.email, value: 1 });
       }
       return { series: Array.from(byUser.values()).sort((a, b) => b.value - a.value) };
     }
@@ -363,6 +367,7 @@ export async function queryRoutineMetric(
 
   // Pivot table — also return line chart series format for LINE_CHART widgets
   if (config.metric === "pivot" && config.pivotColumns) {
+    if (options.onTypedLabels && (await groupsByTypedText(prisma, routineIds, config))) options.onTypedLabels();
     const pivotResult = await queryPivotTable(prisma, routineIds, config);
     // Also generate line chart series from pivot data for LINE_CHART compatibility
     const dateDim = config.pivotGroupBy?.find((d) =>
@@ -456,6 +461,26 @@ async function queryFieldMetric(
   };
 }
 
+const RUN_DIMENSIONS = new Set(["submission_date", "run_date", "assignee"]);
+const FIXED_LABEL_FIELDS = new Set(["select", "number", "date", "datetime"]);
+
+/** Whether a pivot table groups by a collected field that people fill in freely, or whose kind is not known. */
+async function groupsByTypedText(prisma: PrismaClient, routineIds: string[], config: WidgetConfig): Promise<boolean> {
+  const names = (config.pivotGroupBy ?? [])
+    .filter((dim) => !RUN_DIMENSIONS.has(dim.dimension))
+    .map((dim) => dim.dimension.replace("field_date:", ""));
+  if (names.length === 0) return false;
+  const steps = await prisma.routineTask.findMany({ where: { routineId: { in: routineIds } }, select: { config: true } });
+  const fields = steps.flatMap((step) => {
+    const found = (step.config as { fields?: unknown } | null)?.fields;
+    return Array.isArray(found) ? (found as Array<{ name?: string; type?: string }>) : [];
+  });
+  return names.some((name) => {
+    const same = fields.filter((field) => field.name === name);
+    return same.length === 0 || same.some((field) => !FIXED_LABEL_FIELDS.has(field.type ?? ""));
+  });
+}
+
 async function queryPivotTable(
   prisma: PrismaClient,
   routineIds: string[],
@@ -500,7 +525,8 @@ async function queryPivotTable(
 
   // Build grouping key per merged run
   type AggBucket = Record<string, number[]>;
-  const buckets = new Map<string, AggBucket>();
+  const buckets = new Map<string, { parts: string[]; values: AggBucket }>();
+  const people = new Map<string, Set<string>>();
 
   for (const [, { cd, completedAt, runCreatedAt, completedBy }] of mergedByRun) {
     if (!isInRange(config, cd, completedAt)) continue;
@@ -530,7 +556,9 @@ async function queryPivotTable(
           groupParts.push(weekStart.toISOString().slice(0, 10));
         } else groupParts.push(d.toISOString().slice(0, 10));
       } else if (dim.dimension === "assignee") {
-        groupParts.push(completedBy?.name ?? completedBy?.email ?? "Unassigned");
+        const label = completedBy?.name ?? completedBy?.email ?? "Unassigned";
+        groupParts.push(label);
+        if (completedBy) people.set(label, (people.get(label) ?? new Set()).add(completedBy.id));
       } else if (dim.dimension.startsWith("field_date:")) {
         // Date/datetime field from collected data — used as a time dimension
         const fieldName = dim.dimension.replace("field_date:", "");
@@ -565,9 +593,9 @@ async function queryPivotTable(
     if (!buckets.has(groupKey)) {
       const bucket: AggBucket = {};
       for (const col of pivotCols) bucket[col.field] = [];
-      buckets.set(groupKey, bucket);
+      buckets.set(groupKey, { parts: groupParts, values: bucket });
     }
-    const bucket = buckets.get(groupKey)!;
+    const bucket = buckets.get(groupKey)!.values;
     for (const col of pivotCols) {
       const raw = cd[col.field];
       const num = typeof raw === "number" ? raw : typeof raw === "string" ? parseFloat(raw) : NaN;
@@ -579,10 +607,9 @@ async function queryPivotTable(
   const rows: Array<Record<string, unknown>> = [];
   const totals: Record<string, number> = {};
 
-  for (const [groupKey, bucket] of buckets) {
+  for (const [groupKey, { parts: groupParts, values: bucket }] of buckets) {
     const row: Record<string, unknown> = {};
     // Set group dimension values on the row using the dimension keys
-    const groupParts = groupKey.split(" | ");
     for (let i = 0; i < groupDims.length; i++) {
       row[groupDims[i]!.dimension] = groupParts[i] ?? groupKey;
     }
@@ -611,6 +638,9 @@ async function queryPivotTable(
     groupColumns: groupDims.map((d) => ({ key: d.dimension, label: d.dimension })),
     rows,
     totals,
+    ...(people.size > 0
+      ? { people: Object.fromEntries([...people].map(([label, ids]) => [label, [...ids]])) }
+      : {}),
   };
 }
 

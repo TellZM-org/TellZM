@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, Suspense, useState, useCallback, useMemo, useEffect, useRef, use } from "react";
-import { ArrowUpDown, Columns3, Download, Plus, X, GripVertical, ChevronLeft, ChevronRight, ChevronDown, FileSpreadsheet, Loader2, Pencil, ListChecks } from "lucide-react";
+import { ArrowUpDown, Columns3, Download, Plus, X, GripVertical, ChevronLeft, ChevronRight, ChevronDown, FileSpreadsheet, Loader2, Eye, Pencil, ListChecks } from "lucide-react";
 import { csvCell } from "@axon/shared-types";
 import { DndContext, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
@@ -14,6 +14,7 @@ import { useSections } from "../../../../../../src/hooks/useProjects";
 import { useSectionReorder, useSectionReparent, computeSectionReorder } from "../../../../../../src/hooks/useSectionReorder";
 import { useCustomFields } from "../../../../../../src/hooks/useCustomFields";
 import { useWorkspaceBySlug, useWorkspaceMembers } from "../../../../../../src/hooks/useWorkspace";
+import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
 import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDetailPanel";
 import { SectionDetailPanel } from "../../../../../../src/components/sections/SectionDetailPanel";
 import FieldValueEditor from "../../../../../../src/components/custom-fields/FieldValueEditor";
@@ -21,6 +22,7 @@ import ColumnSettings from "../../../../../../src/components/views/ColumnSetting
 import { ChecklistQuickAction } from "../../../../../../src/components/tasks/ChecklistQuickAction";
 import { ExportOptionsDialog, type ExportOptions } from "../../../../../../src/components/tasks/ExportOptionsDialog";
 import { api } from "../../../../../../src/lib/api-client";
+import { MemberPicker } from "../../../../../../src/components/ui/MemberPicker";
 import {
   exportTasksToXlsx,
   type ExportCell,
@@ -173,6 +175,7 @@ function SortableSectionRow({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({
       id: sectionId,
+      disabled: useViewOnly(),
       // Tag the draggable so the parent DndContext can dispatch correctly
       // when this row is *active* (being dragged) OR *over* (a task is being
       // dropped onto this section row).
@@ -211,7 +214,7 @@ function SortableRow({
   }) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: taskId, disabled: !showHandle, data: { type: "task" } });
+    useSortable({ id: taskId, disabled: useViewOnly() || !showHandle, data: { type: "task" } });
   const bg = DEPTH_ROW_COLORS[Math.min(depth, DEPTH_ROW_COLORS.length - 1)];
   return (
     <tr
@@ -234,6 +237,7 @@ function SortableRow({
 
 export default function TableView(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
   const params = use(props.params);
+  const isViewOnly = useViewOnly();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const openTask = useCallback((id: string) => setSelectedTaskId(id), []);
   const [editingSection, setEditingSection] = useState<{
@@ -582,8 +586,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
     (id: string | null): string => {
       if (!id) return "";
       const m = members.find((mm) => mm.userId === id || mm.user.id === id);
-      if (!m) return "";
-      return m.user.name ?? m.user.email;
+      return m ? m.user.name ?? m.user.email : "Somebody";
     },
     [members],
   );
@@ -815,6 +818,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
   }, [customValueMap]);
 
   const isEditable = (col: ColumnState): boolean => {
+    if (isViewOnly) return false;
     if (col.type === "custom") return true;
     return ["title", "status", "priority", "assigneeId", "sectionId", "subSectionId", "dueDate", "startDate"].includes(
       col.key,
@@ -1056,26 +1060,15 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
         );
       case "assigneeId":
         return (
-          <select
-            value={(editValue as string) ?? ""}
-            onChange={(e) => {
-              setEditValue(e.target.value);
-              commitBuiltinEdit(task.id, "assigneeId", e.target.value);
-            }}
-            onBlur={() => commitBuiltinEdit(task.id, "assigneeId", editValue)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") cancelEdit();
-            }}
-            autoFocus
-            className={`${commonInput} appearance-none cursor-pointer`}
-          >
-            <option value="">Unassigned</option>
-            {members.map((m) => (
-              <option key={m.userId} value={m.userId}>
-                {m.user.name ?? m.user.email}
-              </option>
-            ))}
-          </select>
+          <MemberPicker
+            members={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email, avatarUrl: null }))}
+            value={task.assigneeId}
+            onChange={(userId) => commitBuiltinEdit(task.id, "assigneeId", userId ?? "")}
+            projectId={params.projectId}
+            workspaceId={workspace?.id}
+            defaultOpen
+            onClose={cancelEdit}
+          />
         );
       case "sectionId":
         return (
@@ -1244,13 +1237,15 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                 );
               })}
               <th className="px-3 py-2">
-                <button
-                  type="button"
-                  onClick={() => setShowColumnsPanel(true)}
-                  className="flex items-center gap-1 text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
-                >
-                  <Plus size={12} /> Add field
-                </button>
+                {!isViewOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setShowColumnsPanel(true)}
+                    className="flex items-center gap-1 text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
+                  >
+                    <Plus size={12} /> Add field
+                  </button>
+                )}
               </th>
             </tr>
           </thead>
@@ -1360,7 +1355,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                 {renderNodes.map((node, nodeIdx) => {
                   const nextNode = renderNodes[nodeIdx + 1];
                   const totalColsForInserter = visibleColumns.length + 3 + (hierarchyActive ? 1 : 0);
-                  const inserter = (
+                  const inserter = isViewOnly ? null : (
                     <tr key={`${node.id}-inserter`} className="group/inserter">
                       <td colSpan={totalColsForInserter} className="p-0 h-1.5 relative">
                         <button
@@ -1402,7 +1397,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             className="flex items-center gap-2"
                             style={{ paddingLeft: node.depth * 24 }}
                           >
-                            {canDrag && (
+                            {canDrag && !isViewOnly && (
                               <button
                                 type="button"
                                 {...dragHandleProps}
@@ -1436,6 +1431,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             />
                             <button
                               type="button"
+                              disabled={isViewOnly}
                               onClick={() => setEditingSection({
                                 id: s.id,
                                 name: s.name,
@@ -1456,7 +1452,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] bg-[var(--color-surface-2)] px-2 py-0.5 rounded-full">
                               {node.kind === "milestone" ? "Milestone" : "Section"}
                             </span>
-                            {node.id !== "__no_section__" && (
+                            {node.id !== "__no_section__" && !isViewOnly && (
                               <button
                                 type="button"
                                 onClick={() => void addMilestone(node.id)}
@@ -1502,7 +1498,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                     <>
                       {hierarchyActive && (
                         <td className="w-8 px-2 align-middle">
-                          <div className="flex items-center gap-0.5 text-[var(--color-text-muted)]">
+                          <div className={isViewOnly ? "hidden" : "flex items-center gap-0.5 text-[var(--color-text-muted)]"}>
                             <button
                               type="button"
                               {...dragHandleProps}
@@ -1541,9 +1537,10 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             setSelectedTaskId(task.id);
                           }}
                           className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-all"
-                          title="Edit task"
+                          title={isViewOnly ? "Open task" : "Edit task"}
+                          aria-label={isViewOnly ? "Open task" : "Edit task"}
                         >
-                          <Pencil size={12} />
+                          {isViewOnly ? <Eye size={12} /> : <Pencil size={12} />}
                         </button>
                       </td>
                       <td
@@ -1641,6 +1638,8 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                                           <input
                                             type="checkbox"
                                             checked={item.isCompleted}
+                                            disabled={isViewOnly}
+                                            aria-label={item.title}
                                             onChange={(e) => {
                                               e.stopPropagation();
                                               void api
@@ -1705,7 +1704,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                     colSpan={visibleColumns.length + 3 + (hierarchyActive ? 1 : 0)}
                     className="px-3 py-1"
                   >
-                    <div className="flex items-center gap-4">
+                    <div className={isViewOnly ? "hidden" : "flex items-center gap-4"}>
                       <button
                         type="button"
                         onClick={() =>

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useBucketGrouped } from "../../hooks/useBuckets";
 import type { BucketGroupItem, BucketEntityType } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
 
 type BucketGroupedViewProps = {
   workspaceId?: string;
@@ -46,7 +47,7 @@ function typeIcon(type: BucketEntityType) {
 function itemHref(item: BucketGroupItem): string {
   switch (item.entityType) {
     case "TASK":
-      return `/${item.workspaceSlug}/projects/${item.slug ?? item.entityId}`;
+      return taskPath(item.workspaceSlug, item.entityId);
     case "PROJECT":
       return `/${item.workspaceSlug}/projects/${item.slug ?? item.entityId}`;
     case "ROUTINE":

@@ -7,9 +7,9 @@
  * body (owner decision 2026-12-13).
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { WorkflowAction, WorkflowContext } from "@axon/shared-types";
+import type { WorkflowAction } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
-import { executeAction } from "../action-executor.js";
+import { executeAction, type ExecutorContext } from "../action-executor.js";
 import { seedTwoWorkspaces } from "../../../routes/__tests__/authz-harness.js";
 import type { TwoWorkspaceWorld } from "../../../routes/__tests__/authz-harness.js";
 
@@ -20,7 +20,8 @@ let world: TwoWorkspaceWorld;
 const action = (config: Record<string, unknown>) =>
   ({ type: "email.send", config }) as unknown as WorkflowAction;
 
-const context = (): WorkflowContext => ({
+const context = (): ExecutorContext => ({
+  about: { workspaceId: world.b.workspace.id },
   trigger: { type: "task.status_changed", payload: {} },
   task: { id: "t1", workspaceId: world.b.workspace.id, creatorId: world.b.owner.id, assigneeId: null },
   workspace: { id: world.b.workspace.id, name: "B" },
@@ -65,7 +66,7 @@ describe("email.send builds the job itself", () => {
       replyTo: "attacker@example.com",
     });
     expect(sent()).toEqual([
-      { type: "workflow_email", to: owner.email, userId: owner.id, title: "Weekly summary", body: "Done" },
+      { type: "workflow_email", to: owner.email, userId: owner.id, about: { workspaceId: world.b.workspace.id }, title: "Weekly summary", body: "Done" },
     ]);
   });
 

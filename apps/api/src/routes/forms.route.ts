@@ -148,7 +148,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
       if (!(await mayReadForm(fastify.prisma, request.user.id, request.guardedWorkspaceId ?? "", request.params.formId))) {
         return reply.status(403).send(error("FORBIDDEN", "You do not have permission to do this"));
       }
-      const result = await formService.getForm(fastify.prisma, request.params.formId);
+      const result = await formService.getForm(fastify.prisma, request.params.formId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -159,7 +159,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/forms/by-slug/:slug",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await formService.getFormBySlug(fastify.prisma, request.params.workspaceId, request.params.slug);
+      const result = await formService.getFormBySlug(fastify.prisma, request.params.workspaceId, request.params.slug, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -466,7 +466,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { entityType, entityId } = request.body;
-      const result = await formService.linkForm(fastify.prisma, request.params.formId, entityType, entityId);
+      const result = await formService.linkForm(fastify.prisma, request.params.formId, request.user.id, entityType, entityId);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(201).send(success(result.data));
     },
@@ -478,7 +478,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { entityType, entityId } = request.body;
-      const result = await formService.unlinkForm(fastify.prisma, request.params.formId, entityType, entityId);
+      const result = await formService.unlinkForm(fastify.prisma, request.params.formId, request.user.id, entityType, entityId);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -540,7 +540,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const q = request.query;
-      const result = await formService.listSubmissions(fastify.prisma, request.params.formId, {
+      const result = await formService.listSubmissions(fastify.prisma, request.params.formId, request.user.id, {
         limit: q.limit ? Number(q.limit) : undefined,
         cursor: q.cursor,
         status: q.status as any,
@@ -584,7 +584,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const q = request.query;
       const result = await formService.exportSubmissionsCsv(
-        fastify.prisma, request.params.formId,
+        fastify.prisma, request.params.formId, request.user.id,
         { status: q.status as any, dateFrom: q.dateFrom, dateTo: q.dateTo },
         (q.language as "en" | "ar" | "both") ?? "en",
       );
@@ -612,7 +612,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     "/forms/:formId/automations",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await autoService.listAutomations(fastify.prisma, request.params.formId);
+      const result = await autoService.listAutomations(fastify.prisma, request.params.formId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -632,7 +632,7 @@ export default async function formsRoutes(fastify: FastifyInstance) {
     "/form-automations/:automationId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await autoService.updateAutomation(fastify.prisma, request.params.automationId, request.body);
+      const result = await autoService.updateAutomation(fastify.prisma, request.params.automationId, request.user.id, request.body);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

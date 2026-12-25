@@ -73,8 +73,8 @@ export function getFormTools(): ToolDefinition[] {
         if (!formId && !slug) throw new Error("Provide either form_id or slug");
         if (formId) await assertFormInWorkspace(ctx, formId);
         const r = formId
-          ? await formService.getForm(ctx.prisma, formId)
-          : await formService.getFormBySlug(ctx.prisma, ctx.connection.workspaceId, slug!);
+          ? await formService.getForm(ctx.prisma, formId, ctx.connection.userId)
+          : await formService.getFormBySlug(ctx.prisma, ctx.connection.workspaceId, slug!, ctx.connection.userId);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -340,7 +340,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await formService.getForm(ctx.prisma, args.form_id as string);
+        const r = await formService.getForm(ctx.prisma, args.form_id as string, ctx.connection.userId);
         if ("error" in r) throw new Error(r.message);
         const form = r.data as any;
         const lang = stringArg(args, "language") ?? form.defaultLanguage ?? "en";
@@ -553,7 +553,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertOptionSourceInWorkspace(ctx, args.source_id as string);
-        const r = await optionService.resolveOptions(ctx.prisma, args.source_id as string, ctx.connection.workspaceId, args.filters as any);
+        const r = await optionService.resolveOptions(ctx.prisma, args.source_id as string, ctx.connection.workspaceId, ctx.connection.userId, args.filters as any);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -1330,7 +1330,7 @@ export function getFormTools(): ToolDefinition[] {
         if (args.conditions !== undefined) input.conditions = args.conditions;
         if (args.actions !== undefined) input.actions = args.actions;
         if (args.is_active !== undefined) input.isActive = args.is_active;
-        const r = await autoService.updateAutomation(ctx.prisma, args.automation_id as string, input);
+        const r = await autoService.updateAutomation(ctx.prisma, args.automation_id as string, ctx.connection.userId, input);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -1366,7 +1366,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await autoService.listAutomations(ctx.prisma, args.form_id as string);
+        const r = await autoService.listAutomations(ctx.prisma, args.form_id as string, ctx.connection.userId);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -1388,12 +1388,12 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         // List matching automations and return what they would do
-        const automations = await ctx.prisma.formAutomation.findMany({
-          where: { formId: args.form_id as string, triggerType: args.trigger as string, isActive: true },
-        });
+        const listed = await autoService.listAutomations(ctx.prisma, args.form_id as string, ctx.connection.userId);
+        if ("error" in listed) throw new Error(listed.message);
+        const automations = listed.data.filter((a) => a.isActive && a.triggerType === args.trigger);
         return {
           matchingAutomations: automations.length,
-          automations: automations.map((a: any) => ({ id: a.id, name: a.name, actions: a.actions })),
+          automations: automations.map((a) => ({ id: a.id, name: a.name, actions: a.actions })),
           note: "Dry-run only — no actions were executed",
         };
       },
@@ -1531,7 +1531,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await formService.listSubmissions(ctx.prisma, args.form_id as string, {
+        const r = await formService.listSubmissions(ctx.prisma, args.form_id as string, ctx.connection.userId, {
           status: stringArg(args, "status") as any, submitterId: stringArg(args, "submitter_id"),
           dateFrom: stringArg(args, "date_from"), dateTo: stringArg(args, "date_to"),
           limit: numberArg(args, "limit"), cursor: stringArg(args, "cursor"),
@@ -1553,10 +1553,11 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (_args, ctx) => {
         await assertFormSubmissionInWorkspace(ctx, _args.submission_id as string);
-        const sub = await ctx.prisma.formSubmission.findUnique({
+        const stored = await ctx.prisma.formSubmission.findMany({
           where: { id: _args.submission_id as string },
           include: { submitter: { select: { id: true, name: true, email: true } }, approvals: true },
         });
+        const [sub] = await formService.hideClosedSources(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId, stored);
         if (!sub) throw new Error("Submission not found");
         return {
           id: sub.id, formId: sub.formId, values: sub.values, status: sub.status,
@@ -1687,7 +1688,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await formService.exportSubmissionsCsv(ctx.prisma, args.form_id as string, {
+        const r = await formService.exportSubmissionsCsv(ctx.prisma, args.form_id as string, ctx.connection.userId, {
           status: stringArg(args, "status") as any, dateFrom: stringArg(args, "date_from"), dateTo: stringArg(args, "date_to"),
         }, (stringArg(args, "language") as "en" | "ar" | "both") ?? "en");
         if ("error" in r) throw new Error(r.message);
@@ -1715,7 +1716,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await formService.linkForm(ctx.prisma, args.form_id as string, args.entity_type as string, args.entity_id as string);
+        const r = await formService.linkForm(ctx.prisma, args.form_id as string, ctx.connection.userId, args.entity_type as string, args.entity_id as string);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -1737,7 +1738,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
-        const r = await formService.unlinkForm(ctx.prisma, args.form_id as string, args.entity_type as string, args.entity_id as string);
+        const r = await formService.unlinkForm(ctx.prisma, args.form_id as string, ctx.connection.userId, args.entity_type as string, args.entity_id as string);
         if ("error" in r) throw new Error(r.message);
         return r.data;
       },
@@ -1760,7 +1761,7 @@ export function getFormTools(): ToolDefinition[] {
           select: { links: true },
         });
         if (!form) throw new Error("Form not found");
-        return form.links.map((l: any) => ({ id: l.id, entityType: l.entityType, entityId: l.entityId, createdAt: l.createdAt.toISOString() }));
+        return formService.linksFor(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId, form.links);
       },
     },
 

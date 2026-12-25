@@ -4,10 +4,12 @@
  * `page:blocks_*` events are gone. The page's live document is what carries
  * content now.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { PAGE_FORMAT, PAGE_FORMAT_HEADER } from "@axon/shared-types";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { prisma } from "../../__tests__/setup.js";
+import type { SocketService } from "../../lib/socket-service.js";
+import { setRealtimeSocketService } from "../../lib/realtime-slot.js";
 import pagesRoute from "../pages.route.js";
 import { seedTwoWorkspaces, type TwoWorkspaceWorld } from "./authz-harness.js";
 
@@ -46,11 +48,13 @@ beforeEach(async () => {
   emits = [];
   app = Fastify();
   app.decorate("prisma", prisma);
-  app.decorate("socketService", {
-    emitToWorkspace: (workspaceId: string, event: string, payload: unknown, excludeSocketId?: string) => {
+  const socket: Pick<SocketService, "emitToWorkspace"> = {
+    emitToWorkspace: (workspaceId, event, payload, excludeSocketId) => {
       emits.push([workspaceId, event, payload, excludeSocketId]);
     },
-  } as never);
+  };
+  app.decorate("socketService", socket as never);
+  setRealtimeSocketService(() => socket as SocketService);
   app.decorateRequest("user", null);
   app.decorateRequest("authKind", null);
   app.addHook("onRequest", async (request: FastifyRequest) => {
@@ -62,6 +66,8 @@ beforeEach(async () => {
   await app.register(pagesRoute);
   await app.ready();
 });
+
+afterEach(() => setRealtimeSocketService(null));
 
 const SENDER = "socket-of-the-sender";
 const headers = { "x-socket-id": SENDER };

@@ -73,7 +73,7 @@ export function LibraryFolderShareDialog({ workspaceId, kind, folder, open, onCl
   const labelFor = (g: { subjectType: string; subjectId: string }) => {
     if (g.subjectType === "USER") {
       const m = (members ?? []).find((x) => x.userId === g.subjectId);
-      return m ? m.user.name ?? m.user.email : g.subjectId;
+      return m ? m.user.name ?? m.user.email : "Somebody";
     }
     if (g.subjectType === "TEAM") {
       const t = (teams ?? []).find((x) => x.id === g.subjectId);

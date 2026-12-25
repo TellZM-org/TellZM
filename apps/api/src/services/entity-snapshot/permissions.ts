@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { EntityKind } from "@axon/shared-types";
 import { checkPageAccess } from "../page/page-permission.service.js";
-import { canEditWhiteboard } from "../../lib/whiteboard-permissions.js";
+import { boardPageIsOpen, canEditWhiteboard } from "../../lib/whiteboard-permissions.js";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import { hasCapability } from "../permission-resolver.service.js";
 import { ADAPTERS } from "./adapters/index.js";
@@ -91,11 +91,20 @@ export async function canEditEntity(
 
 export type EntityEditDecision = "ALLOWED" | "FORBIDDEN" | "NOT_FOUND";
 
+/** Whether the page, or the page a board stands on, can be read. A deleted one is not closed: it has its own answer. */
+async function pageOfEntityIsOpen(prisma: PrismaClient, userId: string, entityType: EntityKind, entityId: string): Promise<boolean> {
+  if (entityType === "WORKFLOW") return true;
+  if (entityType === "PAGE") return checkPageAccess(prisma, entityId, userId, "view", { allowDeleted: true });
+  const board = await prisma.whiteboard.findUnique({ where: { id: entityId }, select: { homePageId: true } });
+  return board === null || boardPageIsOpen(prisma, userId, board.homePageId);
+}
+
 /**
- * Spec 078 T216 — three-way version of `canEditEntity` for REST routes so a
- * missing entity and an entity in another workspace both answer 404 NOT_FOUND,
- * while an active member of the owning workspace who lacks edit permission
- * still gets 403 FORBIDDEN.
+ * Spec 078 T216 — three-way version of `canEditEntity` for REST routes and
+ * assistant tools, so a missing entity, one in another workspace and one on a
+ * page that is closed to this person (spec 086) all answer NOT_FOUND, while an
+ * active member of the owning workspace who lacks edit permission still gets
+ * FORBIDDEN.
  */
 export async function checkEntityEditAccess(
   prisma: PrismaClient,
@@ -106,5 +115,6 @@ export async function checkEntityEditAccess(
   const workspaceId = await ADAPTERS[entityType].resolveWorkspaceId(prisma, entityId);
   if (!workspaceId) return "NOT_FOUND";
   if (!(await isActiveWorkspaceMember(prisma, workspaceId, userId))) return "NOT_FOUND";
-  return (await canEditEntity(prisma, userId, entityType, entityId)) ? "ALLOWED" : "FORBIDDEN";
+  if (await canEditEntity(prisma, userId, entityType, entityId)) return "ALLOWED";
+  return (await pageOfEntityIsOpen(prisma, userId, entityType, entityId)) ? "FORBIDDEN" : "NOT_FOUND";
 }

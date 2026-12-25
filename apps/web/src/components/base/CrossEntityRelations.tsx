@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { Plus, X, Search, Link2 } from "lucide-react";
 import { useCrossEntityLinksByEntity, useCreateCrossEntityLink, useDeleteCrossEntityLink } from "../../hooks/useCrossEntityLinks";
 import { useBaseRecords } from "../../hooks/useBaseTables";
+import { useViewOnly } from "../access/ViewOnly";
 
 type Props = {
   entityType: string;
@@ -26,6 +27,7 @@ export function CrossEntityRelations({
 }: Props) {
   const { data: links } = useCrossEntityLinksByEntity(entityType, entityId, workspaceId);
   const { data: recordsPage } = useBaseRecords(sourceTableId);
+  const isViewOnly = useViewOnly();
   const createLink = useCreateCrossEntityLink();
   const deleteLink = useDeleteCrossEntityLink();
   const [adding, setAdding] = useState(false);
@@ -67,13 +69,15 @@ export function CrossEntityRelations({
           <span className="text-sm font-medium text-text">{fieldName}</span>
           <span className="text-[10px] text-text-muted px-1.5 py-0.5 bg-surface-2 rounded">{sourceTableName}</span>
         </div>
-        <button
-          type="button"
-          onClick={() => setAdding(!adding)}
-          className="text-xs text-accent hover:text-accent-hover flex items-center gap-1"
-        >
-          <Plus size={12} /> Add
-        </button>
+        {!isViewOnly && (
+          <button
+            type="button"
+            onClick={() => setAdding(!adding)}
+            className="text-xs text-accent hover:text-accent-hover flex items-center gap-1"
+          >
+            <Plus size={12} /> Add
+          </button>
+        )}
       </div>
 
       {fieldLinks.length === 0 && !adding && (
@@ -85,13 +89,15 @@ export function CrossEntityRelations({
           {fieldLinks.map((l) => (
             <div key={l.link.id} className="flex items-center justify-between px-2 py-1.5 bg-bg rounded border border-border/50 group">
               <span className="text-xs text-text">{l.record.displayName}</span>
-              <button
-                type="button"
-                onClick={() => deleteLink.mutate(l.link.id)}
-                className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-              >
-                <X size={12} />
-              </button>
+              {!isViewOnly && (
+                <button
+                  type="button"
+                  onClick={() => deleteLink.mutate(l.link.id)}
+                  className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
           ))}
         </div>

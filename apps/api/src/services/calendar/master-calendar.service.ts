@@ -32,6 +32,8 @@ import {
   type RoutineForProjection,
 } from "./routine-projection.js";
 import type { MemberRole } from "@prisma/client";
+import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "../project-access/index.js";
+import { nameOfRun, RUN_NAME_TEMPLATE } from "../form-process/run-projects.js";
 
 export type QueryRangeInput = {
   workspaceId: string;
@@ -112,6 +114,10 @@ export async function queryRange(
   });
   if (!ws) throw new Error("queryRange: workspace not found");
 
+  const access = await getProjectAccess(prisma, input.callerUserId, input.workspaceId);
+  // In which calendars a closed project stands shows nowhere, not even by an assigned task that comes and goes.
+  const openOnly = (ids: ReadonlySet<string>) => new Set([...ids].filter((projectId) => canOpen(access, { projectId })));
+
   // Sub-calendar membership filter — applies only when the caller has
   // explicitly selected a subset of sub-calendars. Two modes:
   //
@@ -144,7 +150,7 @@ export async function queryRange(
       entityIdsInSubCalendars(prisma, "PROCESS_INSTANCE", input.subCalendars!),
       entityIdsInSubCalendars(prisma, "ROUTINE", input.subCalendars!),
     ]);
-    allowedProjectIds = a;
+    allowedProjectIds = openOnly(a);
     allowedInstanceIds = b;
     allowedRoutineIds = c;
   } else if (filterActive) {
@@ -153,7 +159,7 @@ export async function queryRange(
       entitiesHiddenByCalendarFilter(prisma, "PROCESS_INSTANCE", input.subCalendars!),
       entitiesHiddenByCalendarFilter(prisma, "ROUTINE", input.subCalendars!),
     ]);
-    hiddenProjectIds = a;
+    hiddenProjectIds = openOnly(a);
     hiddenInstanceIds = b;
     hiddenRoutineIds = c;
   }
@@ -191,14 +197,14 @@ export async function queryRange(
     subCalendars,
   ] = await Promise.all([
     want("task")
-      ? loadTasks(prisma, input, fromDate, toDate, allowedProjectIds, hiddenProjectIds, bucketAllowedTaskIds)
+      ? loadTasks(prisma, access, input, fromDate, toDate, allowedProjectIds, hiddenProjectIds, bucketAllowedTaskIds)
       : Promise.resolve([]),
     want("project")
-      ? loadProjects(prisma, input, fromDate, toDate, allowedProjectIds, hiddenProjectIds, bucketAllowedProjectIds)
+      ? loadProjects(prisma, access, input, fromDate, toDate, allowedProjectIds, hiddenProjectIds, bucketAllowedProjectIds)
       : Promise.resolve([]),
     want("routine_run") ? loadRoutineRuns(prisma, input, fromDate, toDate, allowedRoutineIds, hiddenRoutineIds) : Promise.resolve([]),
-    want("form_instance") ? loadFormInstances(prisma, input, fromDate, toDate, allowedInstanceIds, hiddenInstanceIds) : Promise.resolve([]),
-    want("page") ? loadPageSchedules(prisma, input, fromDate, toDate) : Promise.resolve([]),
+    want("form_instance") ? loadFormInstances(prisma, access, input, fromDate, toDate, allowedInstanceIds, hiddenInstanceIds) : Promise.resolve([]),
+    want("page") ? loadPageSchedules(prisma, access, input, fromDate, toDate) : Promise.resolve([]),
     want("calendar_event") ? loadSubCalendars(prisma, input) : Promise.resolve([]),
   ]);
 
@@ -216,7 +222,7 @@ export async function queryRange(
       allDay: true,
       color: DEFAULT_COLOR.task,
       icon: ICONS.task,
-      link: `/projects/${t.projectId}/tasks/${t.id}`,
+      link: `/tasks/${t.id}`,
       meta: { projectId: t.projectId, status: t.status, priority: t.priority },
     });
   }
@@ -398,6 +404,7 @@ export async function queryRange(
 
 async function loadTasks(
   prisma: PrismaClient,
+  access: ProjectAccess,
   input: QueryRangeInput,
   from: Date,
   to: Date,
@@ -427,8 +434,7 @@ async function loadTasks(
   if (projectIdFilter !== null && projectIdFilter.length === 0) return [];
 
   const tasks = await prisma.task.findMany({
-    where: {
-      workspaceId: input.workspaceId,
+    where: taskWhere(access, { assigned: true }, {
       deletedAt: null,
       dueDate: { gte: from, lte: to },
       ...(projectIdFilter !== null
@@ -439,7 +445,7 @@ async function loadTasks(
       ...(input.userIds && input.userIds.length > 0 ? { assigneeId: { in: input.userIds } } : {}),
       ...(input.teamIds && input.teamIds.length > 0 ? { teamId: { in: input.teamIds } } : {}),
       ...(bucketAllowedTaskIds !== null ? { id: { in: [...bucketAllowedTaskIds] } } : {}),
-    },
+    }),
     select: { id: true, title: true, dueDate: true, projectId: true, status: true, priority: true },
   });
   return tasks as Array<{ id: string; title: string; dueDate: Date | null; projectId: string; status: string; priority: string }>;
@@ -465,6 +471,7 @@ type ProjectRow = {
 
 async function loadProjects(
   prisma: PrismaClient,
+  access: ProjectAccess,
   input: QueryRangeInput,
   from: Date,
   to: Date,
@@ -491,16 +498,14 @@ async function loadProjects(
   if (idFilter !== null && idFilter.length === 0) return [];
 
   const projects = await prisma.project.findMany({
-    where: {
-      workspaceId: input.workspaceId,
-      deletedAt: null,
+    where: projectWhere(access, {
       ...(idFilter !== null
         ? { id: { in: idFilter } }
         : hiddenProjectIds !== null && hiddenProjectIds.size > 0
         ? { id: { notIn: [...hiddenProjectIds] } }
         : {}),
       ...(input.teamIds && input.teamIds.length > 0 ? { teamId: { in: input.teamIds } } : {}),
-    },
+    }),
     select: {
       id: true,
       name: true,
@@ -708,6 +713,7 @@ async function loadRoutineRuns(
 
 async function loadFormInstances(
   prisma: PrismaClient,
+  access: ProjectAccess,
   input: QueryRangeInput,
   from: Date,
   to: Date,
@@ -738,7 +744,7 @@ async function loadFormInstances(
       ...(input.userIds && input.userIds.length > 0 ? { triggeredById: { in: input.userIds } } : {}),
     },
     include: {
-      template: { select: { name: true } },
+      template: { select: RUN_NAME_TEMPLATE },
       masterRecord: { select: { sourceEntityName: true } },
     },
   });
@@ -746,12 +752,13 @@ async function loadFormInstances(
     id: i.id,
     slaDeadline: i.slaDeadline!,
     templateId: i.templateId,
-    title: i.masterRecord?.sourceEntityName ?? i.template.name,
+    title: nameOfRun([access], i, i.template.name),
   }));
 }
 
 async function loadPageSchedules(
   prisma: PrismaClient,
+  access: ProjectAccess,
   input: QueryRangeInput,
   from: Date,
   to: Date,
@@ -765,36 +772,15 @@ async function loadPageSchedules(
       || (input.userIds && input.userIds.length > 0)) {
     return [];
   }
-  if (input.projectIds && input.projectIds.length > 0) {
-    const rows = await prisma.pageSchedule.findMany({
-      where: {
-        workspaceId: input.workspaceId,
-        isActive: true,
-        targetProjectId: { in: input.projectIds },
-        nextRunAt: { gte: from, lte: to, not: null },
-      },
-      select: { id: true, name: true, nextRunAt: true, templateId: true },
-    });
-    return rows.map((s) => ({ id: s.id, name: s.name, nextRunAt: s.nextRunAt!, templateId: s.templateId }));
-  }
-  if (input.projectId) {
-    // Schedules can target a project — filter to those when projectId is set.
-    const rows = await prisma.pageSchedule.findMany({
-      where: {
-        workspaceId: input.workspaceId,
-        isActive: true,
-        targetProjectId: input.projectId,
-        nextRunAt: { gte: from, lte: to, not: null },
-      },
-      select: { id: true, name: true, nextRunAt: true, templateId: true },
-    });
-    return rows.map((s) => ({ id: s.id, name: s.name, nextRunAt: s.nextRunAt!, templateId: s.templateId }));
-  }
+  // Schedules can target a project — filter to those when projects are named.
+  const targets = input.projectIds?.length ? input.projectIds : input.projectId ? [input.projectId] : null;
   const rows = await prisma.pageSchedule.findMany({
     where: {
       workspaceId: input.workspaceId,
       isActive: true,
       nextRunAt: { gte: from, lte: to, not: null },
+      ...(targets === null ? {} : { targetProjectId: { in: targets } }),
+      OR: [{ targetProjectId: null }, { targetProject: projectWhere(access) }],
     },
     select: { id: true, name: true, nextRunAt: true, templateId: true },
   });

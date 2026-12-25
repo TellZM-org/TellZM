@@ -30,6 +30,8 @@ function buildApp(stub: Stub) {
     workspaceMember: {
       findUnique: async () => stub.member,
     },
+    // The people of the workspace, for the access rule: an owner sees every project.
+    $queryRaw: async () => (stub.member?.isActive ? [{ userId: "u1", role: "OWNER", roleId: null, capabilities: null }] : []),
     task: { findMany: async () => [], groupBy: async () => [] },
     project: { findMany: async () => [] },
     routineRun: { findMany: async () => [] },

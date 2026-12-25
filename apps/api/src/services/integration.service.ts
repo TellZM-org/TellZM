@@ -6,7 +6,24 @@ import { checkPermission } from "./permission-check.js";
 import { getAdapter } from "../integrations/base/adapter.js";
 import { integrationSyncQueue } from "../lib/queues.js";
 import { assertCanCreate, assertCapability } from "../edition/entitlements.js";
+import { visibleDeliveries, type VisibleDelivery } from "./outbound-events/event-access.js";
 import { networkFailure } from "../lib/network-failure.js";
+import { getProjectAccess, type ProjectAccess } from "./project-access/index.js";
+import { successorOf } from "./workflow/owner-left.service.js";
+import { isActiveWorkspaceMember } from "./workspace-membership.service.js";
+
+/**
+ * The projects an integration may write to (spec 086, R17): those its creator can open. An integration goes on when its
+ * creator leaves; then it reaches what the workspace owner can open, as a workflow does.
+ */
+export async function integrationAccess(
+  prisma: PrismaClient,
+  { createdById, workspaceId }: { createdById: string; workspaceId: string },
+): Promise<ProjectAccess> {
+  const creatorIsHere = await isActiveWorkspaceMember(prisma, workspaceId, createdById);
+  const userId = creatorIsHere ? createdById : ((await successorOf(prisma, workspaceId, createdById)) ?? createdById);
+  return getProjectAccess(prisma, userId, workspaceId);
+}
 
 /**
  * Spec 078 T225 / T239 item 2 — read ENCRYPTION_KEY at CALL time and check
@@ -638,6 +655,7 @@ export async function createWebhookEndpoint(
   const endpoint = await prisma.webhookEndpoint.create({
     data: {
       workspaceId,
+      createdById: userId,
       name: data.name,
       secret,
       secretEnc: encryptString(secret, encKey),
@@ -703,6 +721,8 @@ export async function updateWebhookEndpoint(
       if (!check.ok) return invalid(check.message);
     }
     updateData["url"] = url;
+    // What goes to an address is what the person who set it can open (spec 086, R17).
+    if (url !== endpoint.url) updateData["createdById"] = userId;
   }
   if (input["events"] !== undefined) {
     const events = input["events"];
@@ -802,7 +822,7 @@ export async function getWebhookDeliveries(
   endpointId: string,
   userId: string,
   limit = 50,
-) {
+): Promise<{ data: VisibleDelivery[] } | { error: "NOT_FOUND" | "FORBIDDEN"; message: string }> {
   const endpoint = await prisma.webhookEndpoint.findUnique({
     where: { id: endpointId },
   });
@@ -832,5 +852,7 @@ export async function getWebhookDeliveries(
     take,
   });
 
-  return { data: deliveries };
+  // What others sent to an inbound address is no content of a project.
+  if (endpoint.isInbound) return { data: deliveries };
+  return { data: await visibleDeliveries(prisma, { userId, workspaceId: endpoint.workspaceId }, deliveries) };
 }

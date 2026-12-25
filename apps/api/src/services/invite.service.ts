@@ -38,6 +38,7 @@ import {
 import { normalizeEmail } from "../lib/normalize-email.js";
 import { scheduleSeatSync } from "../edition/entitlements.js";
 import { isOwnInstallation } from "./installation.service.js";
+import { projectAccessChanged } from "./project-access/index.js";
 import { registerAttempt } from "./auth/attempt-limit.service.js";
 import { hashPassword, validateNewPassword } from "./auth/password.service.js";
 import { passwordRejected, tooManyAttempts, type AuthRefusal } from "./auth/refusals.js";
@@ -293,6 +294,28 @@ const COMPANY_ACCEPTED_FIELDS = {
   inviteExpiresAt: null,
 } as const;
 
+/**
+ * An accepted invitation opens the projects it names (spec 086), in the transaction that accepts it: those of the
+ * workspace that are still there. The list is used once. The caller calls `projectAccessChanged` after the commit.
+ */
+async function joinInvitedProjects(db: Db, memberIds: string[]): Promise<void> {
+  const accepted = await db.workspaceMember.findMany({
+    where: { id: { in: memberIds }, inviteProjectIds: { isEmpty: false } },
+    select: { id: true, userId: true, workspaceId: true, inviteProjectIds: true },
+  });
+  for (const { id, userId, workspaceId, inviteProjectIds } of accepted) {
+    const projects = await db.project.findMany({
+      where: { id: { in: inviteProjectIds }, workspaceId, deletedAt: null },
+      select: { id: true },
+    });
+    await db.projectMember.createMany({
+      data: projects.map((project) => ({ projectId: project.id, userId, role: "MEMBER" as const })),
+      skipDuplicates: true,
+    });
+    await db.workspaceMember.update({ where: { id }, data: { inviteProjectIds: [] } });
+  }
+}
+
 type JoinCompanyOpts = {
   /** False when the link alone set a password — the person is always MEMBER and an open company invite is closed. */
   identityProven?: boolean;
@@ -349,6 +372,7 @@ export async function acceptPendingInvitesForUser(
   await db.workspaceMember.deleteMany({ where: { userId, ...expired } });
   await db.companyMember.deleteMany({ where: { userId, ...expired } });
 
+  const joins = await pendingWorkspaceJoins(db, userId, now);
   const [ws, co, wsLegacy, coLegacy] = await Promise.all([
     db.workspaceMember.updateMany({
       // `deactivatedAt: null`: an admin who deactivated a pending invitee is
@@ -372,6 +396,7 @@ export async function acceptPendingInvitesForUser(
       data: { invitedAt: null },
     }),
   ]);
+  await joinInvitedProjects(db, joins.map(({ memberId }) => memberId));
   return ws.count + co.count + wsLegacy.count + coLegacy.count;
 }
 
@@ -428,8 +453,10 @@ async function acceptWorkspaceInvite(
       });
       await removeOrphanedPlaceholderUser(tx, placeholderId);
     }
+    await joinInvitedProjects(tx, [invite.id]);
     await joinCompanyOfWorkspace(tx, invite.workspaceId, caller.id);
   });
+  await projectAccessChanged({ workspaceId: invite.workspaceId });
   await syncWorkspaceCompanySeatsById(prisma, invite.workspaceId);
   // Spec 080 (T116): the accepted row is the join. Published after the transaction above has committed.
   await publishMemberJoined(prisma, [
@@ -796,6 +823,7 @@ export async function acceptInviteWithPassword(
       });
       await switchOffOtherMemberships(tx, invitee.id, lookup.invite.id, now);
       if (lookup.kind === "workspace") {
+        await joinInvitedProjects(tx, [lookup.invite.id]);
         await joinCompanyOfWorkspace(tx, lookup.invite.workspaceId, invitee.id, { identityProven: false });
       }
 
@@ -815,6 +843,7 @@ export async function acceptInviteWithPassword(
 
   if (lookup.kind === "workspace") {
     const { id: memberId, workspaceId, workspace } = lookup.invite;
+    await projectAccessChanged({ workspaceId });
     await syncWorkspaceCompanySeatsById(prisma, workspaceId);
     await publishMemberJoined(prisma, [{ memberId, workspaceId, userId: invitee.id, actorId: invitee.id }]);
     return { ok: true, inviteType: "workspace", slug: workspace.slug, sessionToken };

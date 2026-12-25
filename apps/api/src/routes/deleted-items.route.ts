@@ -4,6 +4,7 @@ import { isServiceError } from "../lib/service-result.js";
 import { requireCapability } from "../lib/require-capability.js";
 import { restoreEntity } from "../services/soft-delete.service.js";
 import * as deletedItemsService from "../services/deleted-items.service.js";
+import { emitAboutPage } from "../services/page/page-live.js";
 
 export default async function deletedItemsRoute(fastify: FastifyInstance) {
   // GET /deleted-items — personal "My Deleted Items"
@@ -71,42 +72,10 @@ export default async function deletedItemsRoute(fastify: FastifyInstance) {
         return reply.status(status).send(error(result.error, result.message));
       }
 
-      // Emit socket event so other clients can refresh
-      const workspaceId = await getWorkspaceIdFromRestore(fastify.prisma, entityType, request.params.id);
-      if (workspaceId) {
-        fastify.socketService?.emitToWorkspace(workspaceId, "item:restored", {
-          entityType,
-          entityId: request.params.id,
-        });
-      }
+      // The other kinds announce themselves in restoreEntity.
+      if (entityType === "Page") await emitAboutPage(fastify.prisma, request.params.id, "page:restored");
 
       return reply.send(success(result.data));
     },
   );
-}
-
-async function getWorkspaceIdFromRestore(prisma: import("@prisma/client").PrismaClient, entityType: string, entityId: string): Promise<string | null> {
-  try {
-    if (entityType === "Task") {
-      const t = await prisma.task.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return t?.workspaceId ?? null;
-    }
-    if (entityType === "Project") {
-      const p = await prisma.project.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return p?.workspaceId ?? null;
-    }
-    if (entityType === "Routine") {
-      const r = await prisma.routine.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return r?.workspaceId ?? null;
-    }
-    if (entityType === "Report") {
-      const rp = await prisma.report.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return rp?.workspaceId ?? null;
-    }
-    if (entityType === "Page") {
-      const pg = await prisma.page.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return pg?.workspaceId ?? null;
-    }
-  } catch { /* ignore */ }
-  return null;
 }

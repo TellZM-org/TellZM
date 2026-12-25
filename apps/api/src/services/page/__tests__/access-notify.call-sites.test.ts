@@ -45,7 +45,7 @@ describe("page writes", () => {
     expect([...pages].sort()).toEqual([parent.id, child.id, grandchild.id].sort());
 
     pages.length = 0;
-    await restorePage(prisma, parent.id);
+    await restorePage(prisma, parent.id, world.a.owner.id);
     expect([...pages].sort()).toEqual([parent.id, child.id, grandchild.id].sort());
     expect(pages).not.toContain(unrelated.id);
   });

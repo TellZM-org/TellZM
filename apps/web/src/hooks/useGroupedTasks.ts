@@ -31,9 +31,10 @@ export function useGroupedTasks({
   members,
   customFields,
 }: UseGroupedTasksParams): UseGroupedTasksResult {
+  const assigned = groupBy === "assignee" ? tasks : undefined;
   const config = useMemo(
-    () => getGroupByConfig(groupBy, sections, members, customFields),
-    [groupBy, sections, members, customFields],
+    () => getGroupByConfig(groupBy, sections, members, customFields, assigned),
+    [groupBy, sections, members, customFields, assigned],
   );
 
   const groups = useMemo(

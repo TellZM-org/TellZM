@@ -35,6 +35,8 @@ import type { SocketService } from "../../lib/socket-service.js";
 import { createForm } from "../form.service.js";
 import { isServiceError } from "../../lib/service-result.js";
 import { assertCanCreate } from "../../edition/entitlements.js";
+import { createProjectWithOwner } from "../project-create.js";
+import { publishProjectsCreated } from "../project-events.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -298,15 +300,13 @@ export async function installTemplate(
     } else if (c.kind === "PROJECT") {
       const spec = c.spec as { name: string; description?: string; color?: string };
       const slug = await generateProjectSlug(prisma, spec.name);
-      const proj = await prisma.project.create({
-        data: {
-          workspaceId,
-          name: spec.name,
-          slug,
-          description: spec.description,
-          color: spec.color ?? bp.color,
-          defaultView: "BOARD",
-        },
+      const proj = await createProjectWithOwner(prisma, caller.userId, {
+        workspaceId,
+        name: spec.name,
+        slug,
+        description: spec.description,
+        color: spec.color ?? bp.color,
+        defaultView: "BOARD",
       });
       refToPrimitive.set(c.ref, { kind: "PROJECT", id: proj.id, createdByApp: true });
       created.push({ kind: "PROJECT", id: proj.id });
@@ -418,15 +418,12 @@ export async function installTemplate(
   });
 
   // ── Step 3: emit socket + return ─────────────────────────────────────
-  if (socketService) {
-    const fullApp = await prisma.app.findUnique({ where: { id: result.app.id } });
-    if (fullApp) {
-      emitAppEvent(socketService, "app:created", {
-        workspaceId,
-        app: rowToApp(fullApp),
-      });
-    }
-  }
+  await publishProjectsCreated(
+    prisma,
+    workspaceId,
+    created.flatMap((entry) => (entry.kind === "PROJECT" ? [entry.id] : [])),
+  );
+  emitAppEvent(socketService, "app:created", { workspaceId, app: { id: result.app.id } });
 
   return {
     ok: true,

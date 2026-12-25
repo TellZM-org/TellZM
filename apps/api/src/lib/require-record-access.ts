@@ -2,6 +2,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import type { MemberRole } from "@prisma/client";
 import type { MinRole } from "./workspace-guard.js";
 import { error } from "./response.js";
+import { tableOpens } from "../services/base/table-access.js";
 import { spaceWriteRefusal } from "../services/space/space-permissions.service.js";
 import type { SpaceWrite } from "../services/space/space-permissions.service.js";
 
@@ -22,9 +23,9 @@ const ROLE_RANK: Record<MemberRole, number> = { GUEST: 0, MEMBER: 1, ADMIN: 2, O
  * the caller has already been scoped, and threading a userId through all of
  * them would change six signatures and every internal call site.
  *
- * Membership — not a capability — is the right baseline. There is no
- * data-table capability in the role model, and this matches what the
- * neighbouring activity endpoint already enforces.
+ * Membership — not a capability — is the right baseline: there is no
+ * data-table capability in the role model. A guest is the exception, see
+ * services/base/table-access.ts.
  */
 
 type IdSource =
@@ -142,6 +143,11 @@ export function requireRecordAccess(source: IdSource, options?: Options) {
       member.workspace.deletedAt !== null ||
       member.user.deletedAt !== null
     ) {
+      return reply.status(404).send(error("NOT_FOUND", "Not found"));
+    }
+
+    // Data tables are closed to guests, those of a space are not: services/base/table-access.ts decides.
+    if (member.role === "GUEST" && target.tableId !== null && !(await tableOpens(request.server.prisma, request.user.id, target.tableId))) {
       return reply.status(404).send(error("NOT_FOUND", "Not found"));
     }
 

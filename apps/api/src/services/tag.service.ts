@@ -1,11 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 import type { CreateTagInput } from "@axon/shared-types";
 import { randomUUID } from "node:crypto";
-import { verifyTaskAccess } from "./task-access.js";
+import { openTask } from "./project-access/index.js";
 import { evaluateRulesForItem } from "./bucket.service.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import { fireAndForget } from "../lib/fire-and-forget.js";
-import type { WorkspaceResolver, BelongsFn } from "../lib/workspace-guard.js";
+import { GUEST_REFUSED, type WorkspaceResolver, type BelongsFn } from "../lib/workspace-guard.js";
 import type { ActionSource } from "../lib/workflow/actions/registry.js";
 
 /**
@@ -31,6 +31,7 @@ export async function createTag(prisma: PrismaClient, workspaceId: string, userI
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
   });
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
+  if (member.role === "GUEST") return GUEST_REFUSED;
 
   try {
     const tag = await prisma.tag.create({ data: { workspaceId, name: data.name, color: data.color } });
@@ -55,6 +56,7 @@ export async function deleteTag(prisma: PrismaClient, tagId: string, userId: str
     },
   });
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
+  if (member.role === "GUEST") return GUEST_REFUSED;
 
   await prisma.$transaction([
     prisma.taskTag.deleteMany({ where: { tagId } }),
@@ -70,8 +72,8 @@ export async function addTagToTask(
   userId: string,
   opts: TagWriteOptions = {},
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   // The tag must live in the task's workspace — attaching a tag across
   // workspaces would let one workspace's taxonomy leak into another's tasks
@@ -134,8 +136,8 @@ export async function removeTagFromTask(
   userId: string,
   opts: TagWriteOptions = {},
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   const existed = await prisma.taskTag.findUnique({ where: { taskId_tagId: { taskId, tagId } } });
   await prisma.taskTag.delete({ where: { taskId_tagId: { taskId, tagId } } }).catch(() => {

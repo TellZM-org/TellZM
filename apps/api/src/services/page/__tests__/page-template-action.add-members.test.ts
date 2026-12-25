@@ -6,6 +6,7 @@
  * added to a demo sandbox.
  */
 import { describe, it, expect } from "vitest";
+import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import { executeTemplateActions } from "../page-template-action.service.js";
 
@@ -33,6 +34,10 @@ async function seedWorkspace(ownerId: string, opts: { sandbox?: boolean } = {}):
       members: { create: { userId: ownerId, role: "OWNER" } },
     },
   });
+  const role = await prisma.workspaceRole.create({
+    data: { workspaceId: workspace.id, name: "Owner", isBuiltIn: true, capabilities: BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities },
+  });
+  await prisma.workspaceMember.updateMany({ where: { workspaceId: workspace.id }, data: { roleId: role.id } });
   return workspace.id;
 }
 

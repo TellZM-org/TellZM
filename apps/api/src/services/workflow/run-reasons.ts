@@ -26,6 +26,8 @@ export const DEFINITION_UNREADABLE = "The rule's definition could not be loaded 
 export const ITEM_DELETED = "The item was deleted before this run finished";
 /** The owner of a run is no longer an active member when the run would act (T121). */
 export const OWNER_INACTIVE = "The owner is no longer an active member";
+/** The run is about something of a project the owner cannot open (spec 086). It is skipped: nothing is evaluated or done. */
+export const OWNER_CANNOT_OPEN = "The workflow's owner cannot open this project";
 
 /** A cancel writes "cancelled by <name>"; the name is the canceller's own. */
 export const CANCELLED_BY_PREFIX = "cancelled by ";
@@ -44,6 +46,7 @@ const KNOWN_REASONS: ReadonlySet<string> = new Set([
   DEFINITION_UNREADABLE,
   ITEM_DELETED,
   OWNER_INACTIVE,
+  OWNER_CANNOT_OPEN,
 ]);
 
 /**

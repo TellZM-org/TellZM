@@ -131,7 +131,7 @@ export default function AssistantsSettingsPage() {
       </div>
 
       {/* Server URL card */}
-      <div className="border border-border rounded-xl p-5 bg-surface">
+      <div data-guide="assistant-address" className="border border-border rounded-xl p-5 bg-surface">
         <div className="flex items-start justify-between gap-4 mb-3">
           <div>
             <h2 className="text-sm font-semibold text-text mb-1">MCP server URL</h2>
@@ -429,7 +429,7 @@ function ConnectionsSection() {
   const revoked = connections.filter((c) => c.revokedAt);
 
   return (
-    <section>
+    <section data-guide="assistant-connections">
       <div className="flex items-center justify-between mb-3">
         <h2 className="text-sm font-semibold text-text uppercase tracking-wider">
           Active connections

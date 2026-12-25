@@ -5,6 +5,8 @@ import type { App, AppComponent, AppEditScope, AppUseScope } from "@axon/shared-
 import { useDeleteApp, useUpdateApp } from "../../../hooks/useApps";
 import { useRouter } from "next/navigation";
 import { useCompanySlug } from "../../../hooks/useCompanySlug";
+import { componentText, keptText } from "../../../lib/closed-app-parts";
+import { useToast } from "../../ui/Toast";
 
 const PALETTE = [
   "#7C6FF7", "#FBBF24", "#34D399", "#FB923C", "#60A5FA",
@@ -34,6 +36,8 @@ export function AppSettingsPanel({
   const router = useRouter();
   const updateApp = useUpdateApp(app.workspaceId);
   const deleteApp = useDeleteApp(app.workspaceId);
+  const { toast } = useToast();
+  const closedCount = components.filter((c) => c.closed && (deleteCascade === "all" || c.createdByApp)).length;
 
   useEffect(() => {
     setName(app.name);
@@ -73,7 +77,9 @@ export function AppSettingsPanel({
 
   const doDelete = async () => {
     try {
-      await deleteApp.mutateAsync({ id: app.id, cascadePrimitives: deleteCascade });
+      const deleted = await deleteApp.mutateAsync({ id: app.id, cascadePrimitives: deleteCascade });
+      const kept = keptText(deleted.keptPrimitives, components);
+      if (kept !== null) toast("info", `The app was deleted. ${kept}`);
       router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/apps`);
     } catch (e) {
       setError((e as Error).message ?? "Delete failed");
@@ -133,7 +139,7 @@ export function AppSettingsPanel({
         >
           <option value="">None</option>
           {components.map((c) => (
-            <option key={c.id} value={c.id}>{c.label}</option>
+            <option key={c.id} value={c.id} disabled={c.closed}>{componentText(c)}</option>
           ))}
         </select>
         <div className="text-[11px] text-[var(--color-text-muted)] mt-1">
@@ -202,6 +208,11 @@ export function AppSettingsPanel({
               <input type="radio" checked={deleteCascade === "all"} onChange={() => setDeleteCascade("all")} className="mt-0.5" />
               <span className="text-xs"><strong>Delete every primitive</strong> this app references — destructive (admin override)</span>
             </label>
+            {deleteCascade !== "none" && closedCount > 0 && (
+              <p className="mb-2 text-xs">
+                {closedCount === 1 ? "1 project or page is" : `${closedCount} projects or pages are`} closed to you and will stay.
+              </p>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"

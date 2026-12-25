@@ -2,14 +2,14 @@ import { z } from "zod";
 import { queueEmailJob } from "../../../services/mail/queue.js";
 import { workflowJobId } from "../job-ids.js";
 import { priorEffect, recipientStep, recordEffectAfter } from "../step-effects.js";
-import { resolveEmailRecipients } from "../email-recipients.js";
 import { LongTemplateSchema, RecipientsSchema, SETTINGS_INVALID, TemplateTextSchema, readConfig } from "./config-schemas.js";
 import { demoSandboxBlocked } from "./demo-guard.js";
-import { recipientIds } from "./recipients.js";
+import { aboutItem } from "../../../services/workflow/item-access.js";
+import { leftOutReason, nobodyReason, recipientIds, toldOf } from "./recipients.js";
 import { failed } from "./task-common.js";
 import type { ActionModule, ActionRunContext, StepOutcome } from "./registry.js";
 
-// email.send (catalogue "Other actions"): members of the workspace only, by way of emailsQueue. One
+// email.send (catalogue "Other actions"): members who can open the item of the run, by way of emailsQueue. One
 // job per recipient, each with an idempotent job id: a resumed run cannot send twice (spec 080, R8).
 // The subject is plain text: it becomes the email's heading, which the template renders through
 // React, so it is not escaped here. The body reaches the template as text, also escaped by React
@@ -99,38 +99,37 @@ async function sendEmail(ctx: ActionRunContext, dry: boolean): Promise<StepOutco
   }
 
   const named = recipientIds(ctx, config.recipients);
-  const { members, refused } = await resolveEmailRecipients(ctx.prisma, ctx.workspaceId, named.ids, null);
-  const skipped = [...named.skipped, ...refused.map((userId) => ({ kind: "user", userId, reason: "Not a member of this workspace" }))];
-  if (members.length === 0) {
-    return { status: "skipped", plainReason: "No recipient is a member of this workspace", details: { skipped } };
-  }
+  const { told, skipped: leftOut } = await toldOf(ctx, named.ids);
+  const skipped = [...named.skipped, ...leftOut];
+  if (told.length === 0) return { status: "skipped", plainReason: nobodyReason(leftOut), details: { skipped } };
   if (hasUnsafeLink(config.body)) {
     return failed("The email contains a link that is not allowed");
   }
 
   const title = plainSubject(config.subject);
   if (dry) {
-    return { status: "succeeded", details: { dryRun: true, recipients: members.map((m) => m.userId), skipped } };
+    return { status: "succeeded", details: { dryRun: true, recipients: told, skipped } };
   }
   // At most once per recipient per run step (R8, fix round 26a): each recipient has an effect row keyed
   // `<stepId>#<userId>`, written after its job is queued. A retry queues only the recipients not yet recorded.
   const queued: string[] = [];
-  for (const member of members) {
-    const key = recipientStep(ctx.stepId, member.userId);
+  const users = await ctx.prisma.user.findMany({ where: { id: { in: told } }, select: { id: true, email: true } });
+  for (const user of users) {
+    const key = recipientStep(ctx.stepId, user.id);
     if ((await priorEffect(ctx.prisma, ctx.source.runId, key)) !== null) continue;
     // One job per recipient: the run and step make the first part, the recipient the last.
-    const jobId = workflowJobId("email", ctx.source.runId, ctx.stepId, member.userId);
+    const jobId = workflowJobId("email", ctx.source.runId, ctx.stepId, user.id);
     const sent = await queueEmailJob(
       "send-email",
-      { type: "workflow_email", to: member.email, userId: member.userId, title, body: config.body },
+      { type: "workflow_email", to: user.email, userId: user.id, about: aboutItem(ctx.event), title, body: config.body },
       { jobId },
     );
     if (!sent) return failed("This installation sends no mail. The administrator can set it up.", { reason: "no_mail" });
     await recordEffectAfter(ctx.prisma, ctx.source.runId, key, { itemKind: "email", itemId: jobId });
-    queued.push(member.userId);
+    queued.push(user.id);
   }
   if (queued.length === 0) return { status: "succeeded", details: { alreadyQueued: true, skipped } };
-  return { status: "succeeded", details: { queued, skipped } };
+  return { status: "succeeded", ...leftOutReason(leftOut), details: { queued, skipped } };
 }
 
 export const emailSend: ActionModule = {

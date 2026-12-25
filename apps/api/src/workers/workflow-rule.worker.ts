@@ -1,8 +1,7 @@
 import { prisma } from "@axon/db";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { WorkflowContext } from "@axon/shared-types";
 import { PLAN_LIMIT_EXCEEDED, workflowV2 } from "@axon/shared-types";
-import { executeAction } from "../lib/workflow/action-executor.js";
+import { executeAction, type ExecutorContext } from "../lib/workflow/action-executor.js";
 // Registers every action module the runner calls (spec 080, T039, T040). Imported for its side effect.
 import "../lib/workflow/actions/index.js";
 import { Redis } from "ioredis";
@@ -22,6 +21,7 @@ import {
 import { buildRunContext, resolverFor } from "../lib/workflow/context.js";
 import { checkWireCondition } from "../lib/workflow/wire-condition.js";
 import { wireAuthority } from "../services/workflow/authority.service.js";
+import { aboutItem, canOpenItem } from "../services/workflow/item-access.js";
 import { reportError } from "../lib/instrument.js";
 import { workflowRulesQueue, emailsQueue, webhooksQueue, redisConnection } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
@@ -347,6 +347,10 @@ export async function handleAppWireJob(
   if (creatorMember === null) {
     return { status: "skipped", details: { reason: "creator_not_member" } };
   }
+  // The wire sees and changes what its creator can open (spec 086, R16).
+  if (!(await canOpenItem(prisma, actorId, data.event))) {
+    return { status: "skipped", details: { reason: "creator_cannot_open_item" } };
+  }
 
   // Load the workspace and the creator before anything is written. A throw after the instance record
   // is created would make a retry create a second one, so nothing between here and the action may throw
@@ -426,8 +430,9 @@ export async function handleAppWireJob(
     type: wire.targetAction as Exclude<import("@axon/shared-types").ActionType, "conditional_branch">,
     config: (wire.actionConfig ?? {}) as Record<string, unknown>,
   };
-  const wireContext: WorkflowContext = {
+  const wireContext: ExecutorContext = {
     task: wireTask,
+    about: aboutItem(data.event),
     workspace: { id: workspace.id, name: workspace.name },
     trigger: { type: data.triggerEvent, payload: data.triggerPayload },
     actor: { id: actor.id, name: actor.name, email: actor.email },

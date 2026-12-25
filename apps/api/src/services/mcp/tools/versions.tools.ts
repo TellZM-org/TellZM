@@ -11,10 +11,11 @@
  *      throws "not found" (lower-cased so mcp-server.ts:316-322 maps it to
  *      the NOT_FOUND error code) — we deliberately leak no information about
  *      whether the id exists elsewhere.
- *   2. PER-ENTITY EDIT ACL — `canEditEntity(prisma, userId, type, id)`
+ *   2. PER-ENTITY EDIT ACL — `checkEntityEditAccess(prisma, userId, type, id)`
  *      composes the per-entity-kind permission helpers (page ACL / whiteboard
- *      ACL / workflow workspace-membership). On false → "forbidden" (mapped
- *      to FORBIDDEN by mcp-server.ts:316-322).
+ *      ACL / workflow workspace-membership). No edit right → "forbidden"
+ *      (mapped to FORBIDDEN by mcp-server.ts); a page or board that is closed
+ *      to the person → "not found", like a missing id (spec 086).
  *
  *      Per spec, the same ACL gates read AND write history operations — viewing
  *      history requires edit permission on the entity. This is more restrictive
@@ -28,7 +29,7 @@
  * whether MCP-the-protocol may invoke these tools at all.
  */
 import * as svc from "../../entity-snapshot/entity-snapshot.service.js";
-import { canEditEntity } from "../../entity-snapshot/permissions.js";
+import { checkEntityEditAccess } from "../../entity-snapshot/permissions.js";
 import { ADAPTERS } from "../../entity-snapshot/adapters/index.js";
 import type { ToolDefinition, ToolContext } from "./types.js";
 import { stringArg, numberArg, boolArg } from "./types.js";
@@ -44,18 +45,10 @@ function parseEntityKind(v: string | undefined): EntityKind | undefined {
 /**
  * Two-step authorization for an entity reference:
  *   (a) workspace tenancy — entity's workspace must match the connection's,
- *   (b) per-entity edit ACL — canEditEntity must return true.
- *
- * Both gates are evaluated inside `canEditEntity` itself (post-review fix 1):
- * by passing `ctx.connection.workspaceId` as the expected workspace, the
- * helper resolves the entity's actual workspace via its adapter and rejects
- * any mismatch BEFORE consulting the per-entity ACL. We still differentiate
- * the two failure modes for the MCP error-string mapping: a workspace
- * mismatch (or a missing entity) should surface as "not found", while a
- * legitimate ACL denial should surface as "forbidden".
+ *   (b) per-entity edit ACL — checkEntityEditAccess, the answer the REST routes give.
  *
  * Error strings are deliberately lowercase to match the MCP server's
- * string-matching error mapping (see mcp-server.ts:316-322):
+ * string-matching error mapping:
  *   "not found" → NOT_FOUND, "forbidden" → FORBIDDEN.
  */
 async function assertEntityAccess(
@@ -63,27 +56,10 @@ async function assertEntityAccess(
   entityType: EntityKind,
   entityId: string,
 ): Promise<void> {
-  // First check workspace tenancy explicitly so we can emit the "not found"
-  // string (rather than "forbidden") for cross-workspace reads — we leak no
-  // information about whether the id exists elsewhere.
-  const adapter = ADAPTERS[entityType];
-  const entityWorkspaceId = await adapter.resolveWorkspaceId(ctx.prisma, entityId);
-  if (!entityWorkspaceId || entityWorkspaceId !== ctx.connection.workspaceId) {
-    throw new Error("not found");
-  }
-  // Then run the per-entity ACL through canEditEntity, passing the expected
-  // workspace as defense-in-depth (the adapter resolveWorkspaceId is called
-  // a second time inside canEditEntity, but for a typical MCP request the
-  // cost is one extra cheap SELECT and the invariant is enforced in one
-  // place for all future entity kinds).
-  const allowed = await canEditEntity(
-    ctx.prisma,
-    ctx.connection.userId,
-    entityType,
-    entityId,
-    ctx.connection.workspaceId,
-  );
-  if (!allowed) throw new Error("forbidden");
+  const entityWorkspaceId = await ADAPTERS[entityType].resolveWorkspaceId(ctx.prisma, entityId);
+  if (!entityWorkspaceId || entityWorkspaceId !== ctx.connection.workspaceId) throw new Error("not found");
+  const access = await checkEntityEditAccess(ctx.prisma, ctx.connection.userId, entityType, entityId);
+  if (access !== "ALLOWED") throw new Error(access === "NOT_FOUND" ? "not found" : "forbidden");
 }
 
 export function getVersionsTools(_ctx: ToolContext): ToolDefinition[] {

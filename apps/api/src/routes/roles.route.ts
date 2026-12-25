@@ -1,8 +1,15 @@
 import type { FastifyInstance } from "fastify";
-import { CreateRoleSchema, UpdateRoleSchema } from "@axon/shared-types";
+import {
+  AssignMemberRoleSchema,
+  ConfirmAccessLossSchema,
+  CreateRoleSchema,
+  SEAT_CHARGE_CONFIRMATION_REQUIRED,
+  UpdateRoleSchema,
+} from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
-import { isServiceError } from "../lib/service-result.js";
+import { isPlanError, isServiceError, sendPlanError } from "../lib/service-result.js";
+import { isAccessLoss } from "../services/project-access/index.js";
 import { requireCapability } from "../lib/require-capability.js";
 import { workspaceGuard } from "../lib/workspace-guard.js";
 import * as roleService from "../services/role.service.js";
@@ -74,7 +81,10 @@ export default async function rolesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(UpdateRoleSchema, request.body);
-      const result = await roleService.updateRole(fastify.prisma, request.params.roleId, request.params.workspaceId, data, request.user.id);
+      const { confirmAccessLoss } = validate(ConfirmAccessLossSchema, request.body);
+      const { roleId, workspaceId } = request.params;
+      const result = await roleService.updateRole(fastify.prisma, roleId, workspaceId, data, request.user.id, confirmAccessLoss);
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : result.error === "CONFLICT" ? 409 : 400;
         return reply.status(status).send(error(result.error, result.message));
@@ -90,7 +100,10 @@ export default async function rolesRoute(fastify: FastifyInstance) {
     { preHandler: [requireCapability("manage_roles")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await roleService.deleteRole(fastify.prisma, request.params.roleId, request.params.workspaceId, request.user.id);
+      const { confirmAccessLoss } = validate(ConfirmAccessLossSchema, request.query);
+      const { roleId, workspaceId } = request.params;
+      const result = await roleService.deleteRole(fastify.prisma, roleId, workspaceId, request.user.id, confirmAccessLoss);
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
         const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));
@@ -106,18 +119,24 @@ export default async function rolesRoute(fastify: FastifyInstance) {
     { preHandler: [requireCapability("manage_members")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const body = request.body as { roleId: string };
-      if (!body?.roleId) return reply.status(400).send(error("BAD_REQUEST", "roleId is required"));
+      const { roleId, confirmSeatCharge } = validate(AssignMemberRoleSchema, request.body);
+      const { confirmAccessLoss } = validate(ConfirmAccessLossSchema, request.body);
       const result = await roleService.assignRoleToMember(
         fastify.prisma,
         request.params.memberId,
-        body.roleId,
+        roleId,
         request.params.workspaceId,
         request.user.id,
+        { confirmAccessLoss, confirmSeatCharge },
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
+      if (isPlanError(result)) return sendPlanError(reply, result);
       if (isServiceError(result)) {
-        const status = result.error === "NOT_FOUND" ? 404 : 400;
-        return reply.status(status).send(error(result.error, result.message));
+        // A guest who becomes a member can add a paid seat; the details name its cost.
+        const details = "details" in result ? result.details : undefined;
+        const status =
+          result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : result.error === SEAT_CHARGE_CONFIRMATION_REQUIRED ? 409 : 400;
+        return reply.status(status).send(error(result.error, result.message, details));
       }
       return reply.send(success(result.data));
     },
@@ -138,9 +157,11 @@ export default async function rolesRoute(fastify: FastifyInstance) {
         body.roleId,
         request.params.workspaceId,
         request.user.id,
+        validate(ConfirmAccessLossSchema, request.body).confirmAccessLoss,
       );
+      if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
       if (isServiceError(result)) {
-        const status = result.error === "NOT_FOUND" ? 404 : 400;
+        const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.send(success(result.data));
@@ -168,6 +189,7 @@ export default async function rolesRoute(fastify: FastifyInstance) {
       const result = await roleService.getPermissionAuditLog(
         fastify.prisma,
         request.params.workspaceId,
+        request.user.id,
         {
           actorId,
           action,

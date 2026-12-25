@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 import type {
   App,
+  AppDeleteResult,
   AppSummary,
   CreateAppInput,
   UpdateAppInput,
@@ -50,7 +51,7 @@ export function useDeleteApp(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, cascadePrimitives }: { id: string; cascadePrimitives?: "none" | "created-by-app" | "all" }) =>
-      api.delete<{ id: string; deletedAt: string }>(
+      api.delete<AppDeleteResult>(
         `/apps/${id}?cascadePrimitives=${cascadePrimitives ?? "none"}`,
       ),
     onSuccess: () => {

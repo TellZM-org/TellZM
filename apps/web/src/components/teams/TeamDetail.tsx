@@ -20,8 +20,8 @@ import {
   Shield,
 } from "lucide-react";
 import RoleAssigner from "../roles/RoleAssigner";
-import { api } from "../../lib/api-client";
-import { useQueryClient } from "@tanstack/react-query";
+import { useAssignTeamRole } from "../../hooks/useRoles";
+import { changeErrorText } from "../../lib/access-loss";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 
 type TeamDetailProps = {
@@ -43,14 +43,11 @@ export default function TeamDetail({
   const addMemberMutation = useAddTeamMember(teamId, workspaceId);
   const removeMemberMutation = useRemoveTeamMember(teamId, workspaceId);
 
-  const queryClient = useQueryClient();
-
-  const handleAssignTeamRole = async (roleId: string | null) => {
-    await api.patch(`/workspaces/${workspaceId}/teams/${teamId}/role`, {
-      roleId,
-    });
-    void queryClient.invalidateQueries({ queryKey: ["team", teamId] });
-  };
+  const assignRoleMutation = useAssignTeamRole(workspaceId, teamId);
+  const changeError =
+    changeErrorText(assignRoleMutation.error, "The role could not be changed.") ??
+    changeErrorText(removeMemberMutation.error, "The person could not be removed.") ??
+    changeErrorText(addMemberMutation.error, "The team could not be changed.");
 
   const [editingName, setEditingName] = useState(false);
   const [editingDesc, setEditingDesc] = useState(false);
@@ -157,6 +154,11 @@ export default function TeamDetail({
       </div>
 
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        {changeError && (
+          <p role="alert" className="text-sm text-danger">
+            {changeError}
+          </p>
+        )}
         {/* Description */}
         <div>
           <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-2 block">
@@ -201,7 +203,7 @@ export default function TeamDetail({
             <RoleAssigner
               workspaceId={workspaceId}
               currentRoleId={team.roleId ?? null}
-              onAssign={(roleId) => void handleAssignTeamRole(roleId)}
+              onAssign={(roleId) => assignRoleMutation.mutate(roleId)}
               allowNull
             />
           </div>

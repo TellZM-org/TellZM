@@ -25,6 +25,8 @@ describe("deliverEvent SSRF (T218)", () => {
   const captured: { headers: http.IncomingHttpHeaders; body: string }[] = [];
 
   let workspaceId: string;
+
+  let projectId: string;
   let endpointId: string;
 
   beforeAll(async () => {
@@ -62,6 +64,7 @@ describe("deliverEvent SSRF (T218)", () => {
       },
     });
     workspaceId = ws.id;
+    projectId = (await prisma.project.create({ data: { workspaceId, name: "Open", slug: `open-${s}` } })).id;
     const ep = await prisma.webhookEndpoint.create({
       data: {
         workspaceId,
@@ -72,6 +75,7 @@ describe("deliverEvent SSRF (T218)", () => {
         isInbound: false,
         isActive: true,
         subscriptionEventType: "task.created",
+        createdById: user.id,
       },
     });
     endpointId = ep.id;
@@ -90,7 +94,7 @@ describe("deliverEvent SSRF (T218)", () => {
     workspaceId,
     emittedAt: new Date().toISOString(),
     attemptNumber: 1,
-    data: { id: "t1" },
+    data: { id: "t1", projectId },
   });
 
   it("BEFORE-behaviour probe: the delivery reaches a loopback URL when unguarded", async () => {

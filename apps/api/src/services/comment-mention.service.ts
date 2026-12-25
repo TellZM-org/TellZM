@@ -1,35 +1,34 @@
 import type { PrismaClient } from "@prisma/client";
-import { getAccessibleProjectIds } from "./permission-check.js";
+import { whoCanOpen } from "./project-access/index.js";
 import { dispatchNotification } from "./notification-dispatcher.service.js";
 import { taskUrl } from "./task-watcher.service.js";
 import { reportError } from "../lib/instrument.js";
 import { commentExcerptOf, mentionedUserIdsOf } from "./comment-body.js";
 
+/** What became of the mentions in a comment. `notTold`: members of the workspace who cannot open the task. */
+export type MentionResult = { told: string[]; notTold: { id: string; name: string | null }[] };
+const NOBODY: MentionResult = { told: [], notTold: [] };
+
 async function mentionTargets(
   prisma: PrismaClient,
-  task: { id: string; workspaceId: string; projectId: string; title: string },
+  task: { id: string; workspaceId: string },
   actorId: string,
   rawMentionIds: string[],
-): Promise<string[]> {
+): Promise<MentionResult> {
   const requested = Array.from(new Set(rawMentionIds)).filter((id) => id !== actorId).slice(0, 50);
-  if (requested.length === 0) return [];
+  if (requested.length === 0) return NOBODY;
 
-  const members = await prisma.workspaceMember.findMany({
-    where: { workspaceId: task.workspaceId, userId: { in: requested }, isActive: true },
-    select: { userId: true },
+  const seeing = await whoCanOpen(prisma, task.workspaceId, requested, { taskId: task.id });
+  const others = requested.filter((userId) => !seeing.has(userId));
+  // Someone who is not in the workspace is not named: the id can be made up.
+  const members = others.length === 0 ? [] : await prisma.workspaceMember.findMany({
+    where: { workspaceId: task.workspaceId, isActive: true, userId: { in: others } },
+    select: { user: { select: { id: true, name: true } } },
   });
-  const active = new Set(members.map((m) => m.userId));
-
-  const out: string[] = [];
-  for (const userId of requested) {
-    if (!active.has(userId)) continue;
-    const canSee = await getAccessibleProjectIds(prisma, userId, task.workspaceId);
-    if (canSee.includes(task.projectId)) out.push(userId);
-  }
-  return out;
+  return { told: requested.filter((userId) => seeing.has(userId)), notTold: members.map((member) => member.user) };
 }
 
-/** Notifies the people a task comment mentions, and returns who they are. Never throws. */
+/** Notifies the people a task comment mentions, and returns who was told and who was not. Never throws. */
 export async function notifyTaskCommentMentions(
   prisma: PrismaClient,
   input: {
@@ -39,23 +38,23 @@ export async function notifyTaskCommentMentions(
     body: unknown;
     mentionedUserIds?: string[];
   },
-): Promise<string[]> {
+): Promise<MentionResult> {
   try {
     const task = await prisma.task.findUnique({
       where: { id: input.taskId },
       select: { id: true, title: true, workspaceId: true, projectId: true, deletedAt: true },
     });
-    if (!task || task.deletedAt) return [];
+    if (!task || task.deletedAt) return NOBODY;
 
     const mentionIds = input.mentionedUserIds ?? mentionedUserIdsOf(input.body);
-    const targets = await mentionTargets(prisma, task, input.actorId, mentionIds);
-    if (targets.length === 0) return [];
+    const result = await mentionTargets(prisma, task, input.actorId, mentionIds);
+    if (result.told.length === 0) return result;
 
     const workspace = await prisma.workspace.findUnique({
       where: { id: task.workspaceId },
       select: { slug: true },
     });
-    if (!workspace) return [];
+    if (!workspace) return NOBODY;
 
     const actor = await prisma.user.findUnique({
       where: { id: input.actorId },
@@ -63,14 +62,15 @@ export async function notifyTaskCommentMentions(
     });
     const who = actor?.name?.trim() || "Someone";
     const excerpt = commentExcerptOf(input.body);
-    const url = taskUrl(workspace.slug, task.projectId, task.id);
+    const url = taskUrl(workspace.slug, task.id);
 
-    for (const userId of targets) {
+    for (const userId of result.told) {
       try {
         await dispatchNotification(prisma, {
           typeKey: "comment_mention",
           userId,
           workspaceId: task.workspaceId,
+          about: { workspaceId: task.workspaceId, projectId: task.projectId, taskId: task.id },
           title: `${who} mentioned you on “${task.title}”`,
           body: excerpt || "You were mentioned in a comment.",
           data: { taskId: task.id, projectId: task.projectId, commentId: input.commentId, url },
@@ -88,11 +88,11 @@ export async function notifyTaskCommentMentions(
         });
       }
     }
-    return targets;
+    return result;
   } catch (err) {
     reportError(err, { tags: { area: "comment-mention", sink: "notify", taskId: input.taskId } });
   }
-  return [];
+  return NOBODY;
 }
 
 /** On edit, notify only people newly mentioned compared to the previous body. */
@@ -105,12 +105,12 @@ export async function notifyNewMentionsOnCommentEdit(
     previousBody: unknown;
     body: unknown;
   },
-): Promise<void> {
+): Promise<MentionResult> {
   const before = new Set(mentionedUserIdsOf(input.previousBody));
   const after = mentionedUserIdsOf(input.body);
   const newly = after.filter((id) => !before.has(id));
-  if (newly.length === 0) return;
-  await notifyTaskCommentMentions(prisma, {
+  if (newly.length === 0) return NOBODY;
+  return notifyTaskCommentMentions(prisma, {
     taskId: input.taskId,
     actorId: input.actorId,
     commentId: input.commentId,

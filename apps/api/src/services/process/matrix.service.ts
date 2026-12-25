@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { getProjectAccess, projectWhere, taskWhere } from "../project-access/index.js";
 
 async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -14,9 +15,12 @@ export async function getResponsibilityMatrix(
   const member = await verifyWorkspaceMember(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
 
+  // Processes and tasks of open projects only.
+  const access = await getProjectAccess(prisma, userId, workspaceId);
+
   // Active (non-archived) process templates only
   const templates = await prisma.processTemplate.findMany({
-    where: { workspaceId, archivedAt: null },
+    where: { workspaceId, archivedAt: null, project: projectWhere(access) },
     include: {
       project: { select: { id: true, name: true, slug: true } },
       ownerTeam: { select: { id: true, name: true, color: true } },
@@ -55,9 +59,9 @@ export async function getResponsibilityMatrix(
     templates.map(async (t) => {
       // All tasks belonging to template's own project + all clones
       const tasks = await prisma.task.findMany({
-        where: {
+        where: taskWhere(access, { assigned: false }, {
           OR: [{ projectId: t.projectId }, { project: { processTemplateId: t.id } }],
-        },
+        }),
         select: { assigneeId: true },
       });
 

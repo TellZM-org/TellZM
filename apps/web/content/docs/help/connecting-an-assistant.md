@@ -43,7 +43,7 @@ When your assistant redirects you to TellZM (`/oauth/authorize`):
 4. **Review permissions (scopes)**: toggle individual read and write scopes, or use **Grant all**, **Read-only**, or **Clear**.
 5. Click **Approve** to return to your assistant.
 
-The assistant always acts **as you**: your workspace role, team permissions, guest restrictions, and project membership still apply.
+The assistant always acts **as you**: it reaches the projects and tasks that you can open, and nothing else. For a project that is closed to you, it gets the same answer as for one that does not exist. If you are a guest, it can read and not change. See [Who can see a project](/docs/help/who-can-see-a-project).
 
 ## Manage or revoke a connection
 

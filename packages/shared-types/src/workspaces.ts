@@ -46,13 +46,20 @@ export type MemberProfilePatchInput = z.infer<typeof MemberProfilePatchSchema>;
  * Body of POST /workspaces/:workspaceId/invite. confirmSeatCharge (feature
  * 078): when the invite adds a billable seat to a company with a live
  * subscription, the API refuses with SEAT_CHARGE_CONFIRMATION_REQUIRED unless
- * the caller confirms the shown cost with this flag.
+ * the caller confirms the shown cost with this flag. projectIds (spec 086): the
+ * projects a guest will see once they accept.
  */
-export const WorkspaceInviteSchema = z.object({
-  email: z.string().email(),
-  role: z.enum(["MEMBER", "ADMIN"]).optional().default("MEMBER"),
-  confirmSeatCharge: z.boolean().optional(),
-});
+export const WorkspaceInviteSchema = z
+  .object({
+    email: z.string().email(),
+    role: z.enum(["MEMBER", "ADMIN", "GUEST"]).optional().default("MEMBER"),
+    projectIds: z.array(z.string().min(1)).max(200).optional(),
+    confirmSeatCharge: z.boolean().optional(),
+  })
+  .refine((invite) => invite.projectIds === undefined || invite.role === "GUEST", {
+    path: ["projectIds"],
+    message: "Only the invitation of a guest names projects",
+  });
 
 export type WorkspaceInviteInput = z.output<typeof WorkspaceInviteSchema>;
 
@@ -79,6 +86,17 @@ export const TransferWorkspaceOwnershipSchema = z.object({
 
 export type TransferWorkspaceOwnershipInput = z.output<typeof TransferWorkspaceOwnershipSchema>;
 
+/**
+ * Body of PATCH /workspaces/:workspaceId/members/:memberId/role. Another role than Guest makes a guest a member, which
+ * adds a billable seat: the API asks for confirmSeatCharge as it does for an invitation (spec 086).
+ */
+export const AssignMemberRoleSchema = z.object({
+  roleId: z.string().min(1),
+  confirmSeatCharge: z.boolean().optional(),
+});
+
+export type AssignMemberRoleInput = z.output<typeof AssignMemberRoleSchema>;
+
 export type WorkspaceDTO = {
   id: string;
   name: string;
@@ -102,7 +120,11 @@ export type MemberDTO = {
   user: {
     id: string;
     name: string | null;
+    /** Empty for a guest who looks at somebody else (spec 086). */
     email: string;
     avatarUrl: string | null;
   };
+  /** Of an open invitation: the chosen projects the asker can open, and the number of the others. */
+  inviteProjects?: { id: string; name: string }[];
+  inviteProjectsClosed?: number;
 };

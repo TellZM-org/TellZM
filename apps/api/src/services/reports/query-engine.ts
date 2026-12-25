@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { WidgetConfig, ReportDataResponse, WidgetDataResult, LineChartData, CalculatedData } from "@axon/shared-types";
-import { queryProjectMetric } from "./data-sources/projects.source.js";
+import { queryProjectMetric, type MetricOptions } from "./data-sources/projects.source.js";
 import { queryRoutineMetric } from "./data-sources/routines.source.js";
 import { queryProcessMetric } from "./data-sources/processes.source.js";
 import { queryDataTableMetric } from "./data-sources/data-tables.source.js";
@@ -15,16 +15,17 @@ async function queryMetric(
   workspaceId: string,
   userId: string,
   config: WidgetConfig,
+  options: MetricOptions = {},
 ): Promise<unknown> {
   switch (config.sourceKind) {
     case "projects":
-      return queryProjectMetric(prisma, workspaceId, userId, config);
+      return queryProjectMetric(prisma, workspaceId, userId, config, options);
     case "routines":
-      return queryRoutineMetric(prisma, workspaceId, userId, config);
+      return queryRoutineMetric(prisma, workspaceId, userId, config, options);
     case "processes":
-      return queryProcessMetric(prisma, workspaceId, userId, config);
+      return queryProcessMetric(prisma, workspaceId, userId, config, options);
     case "data_tables":
-      return queryDataTableMetric(prisma, workspaceId, userId, config);
+      return queryDataTableMetric(prisma, workspaceId, userId, config, options);
     default:
       throw new Error(`Unknown source kind: ${config.sourceKind}`);
   }
@@ -35,6 +36,7 @@ async function queryCrossSource(
   workspaceId: string,
   userId: string,
   config: WidgetConfig,
+  options: MetricOptions = {},
 ): Promise<LineChartData> {
   const configs = config.crossSourceConfigs ?? [];
   const seriesResults = await Promise.all(
@@ -47,12 +49,17 @@ async function queryCrossSource(
         dataTableId: cs.dataTableId ?? config.dataTableId,
         crossSourceConfigs: undefined,
       };
-      const result = await queryMetric(prisma, workspaceId, userId, subConfig);
+      const result = await queryMetric(prisma, workspaceId, userId, subConfig, options);
       const r = result as { series?: Array<{ name: string; data: Array<{ x: string; y: number }> }> };
       return r.series ?? [];
     }),
   );
   return { series: seriesResults.flat() };
+}
+
+/** The tiles a formula refers to, written as `$<tile id>`. */
+export function tilesOfFormula(formula: string): string[] {
+  return [...formula.matchAll(/\$([a-zA-Z0-9_-]+)/g)].map((match) => match[1]!);
 }
 
 function evaluateFormula(
@@ -89,12 +96,46 @@ function evaluateFormula(
   }
 }
 
+export type SnapshotQueries = { response: ReportDataResponse; projects: Map<string, string[]>; typedLabels: Set<string> };
+
 export async function executeReportQueries(
   prisma: PrismaClient,
   workspaceId: string,
   userId: string,
   widgetConfigs: WidgetQueryInput[],
 ): Promise<ReportDataResponse> {
+  return (await runReportQueries(prisma, workspaceId, userId, widgetConfigs, {})).response;
+}
+
+/**
+ * The same queries for a snapshot: also says which projects each figure includes, and leaves out the small line of
+ * number tiles. A tile whose figures belong to no project has no entry. `typedLabels` names the tiles whose labels are
+ * text that people typed.
+ */
+export async function executeSnapshotQueries(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  widgetConfigs: WidgetQueryInput[],
+): Promise<SnapshotQueries> {
+  return runReportQueries(prisma, workspaceId, userId, widgetConfigs, { withoutTrendLine: true });
+}
+
+async function runReportQueries(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  widgetConfigs: WidgetQueryInput[],
+  options: { withoutTrendLine?: boolean },
+): Promise<SnapshotQueries> {
+  const projects = new Map<string, Set<string>>();
+  const typedLabels = new Set<string>();
+  const addProjects = (widgetId: string, ids: Iterable<string>) => {
+    const known = projects.get(widgetId) ?? new Set<string>();
+    for (const id of ids) known.add(id);
+    projects.set(widgetId, known);
+  };
+
   const calculated: WidgetQueryInput[] = [];
   const regular: WidgetQueryInput[] = [];
   for (const wc of widgetConfigs) {
@@ -104,12 +145,17 @@ export async function executeReportQueries(
 
   const results = await Promise.allSettled(
     regular.map(async ({ widgetId, config }): Promise<WidgetDataResult> => {
+      const metricOptions: MetricOptions = {
+        ...options,
+        onProjects: (ids) => addProjects(widgetId, ids),
+        onTypedLabels: () => typedLabels.add(widgetId),
+      };
       try {
         let data: unknown;
         if (config.crossSourceConfigs?.length) {
-          data = await queryCrossSource(prisma, workspaceId, userId, config);
+          data = await queryCrossSource(prisma, workspaceId, userId, config, metricOptions);
         } else {
-          data = await queryMetric(prisma, workspaceId, userId, config);
+          data = await queryMetric(prisma, workspaceId, userId, config, metricOptions);
         }
         return { widgetId, status: "ok", data };
       } catch (err) {
@@ -130,8 +176,14 @@ export async function executeReportQueries(
 
   for (const { widgetId, config } of calculated) {
     const data = evaluateFormula(config.formula!, resolvedMap);
+    // A formula includes the projects of every tile it refers to; an empty list says that there are none.
+    addProjects(widgetId, tilesOfFormula(config.formula!).flatMap((id) => [...(projects.get(id) ?? [])]));
     allResults.push({ widgetId, status: data.error ? "error" : "ok", data, error: data.error });
   }
 
-  return { widgets: allResults };
+  return {
+    response: { widgets: allResults },
+    projects: new Map([...projects].map(([widgetId, ids]) => [widgetId, [...ids].sort()])),
+    typedLabels,
+  };
 }

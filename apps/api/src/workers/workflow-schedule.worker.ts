@@ -3,9 +3,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@axon/db";
 import { workflowV2 } from "@axon/shared-types";
 import { Redis } from "ioredis";
-import { redisConnection, workflowRulesQueue, workflowScheduleQueue } from "../lib/queues.js";
+import { redisConnection, workflowRulesQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
-import { fireAndForget } from "../lib/fire-and-forget.js";
 import { reportError } from "../lib/instrument.js";
 import { workflowJobId } from "../lib/workflow/job-ids.js";
 import { LEASE_TTL_MS, redisRunLease, type RunLease } from "../lib/workflow/run-lease.js";
@@ -31,8 +30,6 @@ import { cancelWaitingRuns } from "../services/workflow/waiting-runs.js";
 //      kind) fires once, recorded in WorkflowTimedFire before its event is queued, and removed
 //      again if the queueing fails, so the next scan retries it.
 
-/** The repeatable tick's interval. */
-export const TICK_EVERY_MS = 60_000;
 /** How often a workspace's due-date scan runs (T059). */
 export const TIMED_SCAN_EVERY_MS = 4 * 60_000;
 /** Due schedule rules are read this many at a time. */
@@ -623,9 +620,6 @@ const worker = createWorker("workflow-schedule", async () => runScheduleTick(pri
   concurrency: 1,
 });
 
-fireAndForget(
-  workflowScheduleQueue.upsertJobScheduler("workflow-schedule-tick", { every: TICK_EVERY_MS }),
-  "workflow-schedule:register-tick",
-);
+// The schedule stands in lib/schedules.ts.
 
 export { worker };

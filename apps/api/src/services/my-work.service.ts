@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { addDays, format, startOfDay, endOfDay } from "date-fns";
 import type {
   MyWorkFilters,
@@ -14,7 +14,42 @@ import type {
   NodeState,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
-import { getAccessibleProjectIds } from "./permission-check.js";
+import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "./project-access/index.js";
+import { nameOfRun, RUN_NAME_TEMPLATE } from "./form-process/run-projects.js";
+
+/** What the person sees in each workspace. Assigned tasks of closed projects belong to their work too (spec 086). */
+async function accessOf(prisma: PrismaClient, userId: string, workspaceIds: string[]): Promise<ProjectAccess[]> {
+  return Promise.all(workspaceIds.map((workspaceId) => getProjectAccess(prisma, userId, workspaceId)));
+}
+
+function tasksIn(accesses: ProjectAccess[], ...and: Prisma.TaskWhereInput[]): Prisma.TaskWhereInput {
+  return { OR: accesses.map((access) => taskWhere(access, { assigned: true }, ...and)) };
+}
+
+type TaskRow = Prisma.TaskGetPayload<{ include: typeof TASK_INCLUDE }>;
+const TASK_INCLUDE = {
+  project: { select: { name: true, slug: true, workspace: { select: { id: true, name: true, slug: true } } } },
+} as const;
+
+function toTaskItem(accesses: ProjectAccess[], task: TaskRow): MyWorkTaskItem {
+  const { workspace } = task.project;
+  const open = accesses.some((access) => access.workspaceId === workspace.id && canOpen(access, { projectId: task.projectId }));
+  return {
+    type: "task",
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    priority: task.priority,
+    dueDate: task.dueDate?.toISOString() ?? null,
+    projectName: task.project.name,
+    // A closed project has a name beside an assigned task, and no address.
+    projectSlug: open ? task.project.slug : "",
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    workspaceSlug: workspace.slug,
+    assigneeId: task.assigneeId,
+  };
+}
 
 // ─── getMyWork ──────────────────────────────────────────────────
 
@@ -49,13 +84,7 @@ export async function getMyWork(
   }
 
   const workspaceIds = targetMemberships.map((m) => m.workspaceId);
-  const wsMap = new Map(targetMemberships.map((m) => [m.workspace.id, m.workspace]));
-
-  // Get accessible project IDs across all target workspaces
-  const accessibleProjectIdSets = await Promise.all(
-    workspaceIds.map((wsId) => getAccessibleProjectIds(prisma, userId, wsId)),
-  );
-  const accessibleProjectIds = accessibleProjectIdSets.flat();
+  const accesses = await accessOf(prisma, userId, workspaceIds);
 
   const type = filters.type ?? "all";
   const limit = filters.limit ?? 50;
@@ -75,24 +104,14 @@ export async function getMyWork(
     // Tasks
     type === "all" || type === "tasks"
       ? prisma.task.findMany({
-          where: {
+          where: tasksIn(accesses, {
             assigneeId: userId,
-            projectId: { in: accessibleProjectIds },
-            workspaceId: { in: workspaceIds },
             deletedAt: null,
             ...(filters.status ? { status: filters.status } : {}),
             ...(filters.priority ? { priority: filters.priority as "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE" } : {}),
             ...(Object.keys(taskDateFilter).length > 0 ? { dueDate: taskDateFilter } : {}),
-          },
-          include: {
-            project: {
-              select: {
-                name: true,
-                slug: true,
-                workspace: { select: { id: true, name: true, slug: true } },
-              },
-            },
-          },
+          }),
+          include: TASK_INCLUDE,
           orderBy: filters.sort === "createdAt"
             ? { createdAt: "desc" }
             : filters.sort === "updatedAt"
@@ -104,12 +123,7 @@ export async function getMyWork(
     // Projects
     type === "all" || type === "projects"
       ? prisma.project.findMany({
-          where: {
-            workspaceId: { in: workspaceIds },
-            id: { in: accessibleProjectIds },
-            deletedAt: null,
-            members: { some: { userId } },
-          },
+          where: { OR: accesses.map((access) => projectWhere(access, { members: { some: { userId } } })) },
           include: {
             workspace: { select: { id: true, name: true, slug: true } },
             _count: {
@@ -155,7 +169,7 @@ export async function getMyWork(
             status: { in: ["ACTIVE", "BLOCKED_NO_TRANSITION", "BLOCKED_UNRESOLVED_OWNER", "SLA_BREACHED"] },
           },
           include: {
-            template: { select: { name: true, nodes: true } },
+            template: { select: { ...RUN_NAME_TEMPLATE, nodes: true } },
             masterRecord: { select: { sourceEntityName: true } },
             workspace: { select: { id: true, name: true, slug: true } },
           },
@@ -168,21 +182,7 @@ export async function getMyWork(
   for (const task of tasks) {
     allStatuses.add(task.status);
     allPriorities.add(task.priority);
-    const item: MyWorkTaskItem = {
-      type: "task",
-      id: task.id,
-      title: task.title,
-      status: task.status,
-      priority: task.priority,
-      dueDate: task.dueDate?.toISOString() ?? null,
-      projectName: task.project.name,
-      projectSlug: task.project.slug,
-      workspaceId: task.project.workspace.id,
-      workspaceName: task.project.workspace.name,
-      workspaceSlug: task.project.workspace.slug,
-      assigneeId: task.assigneeId,
-    };
-    items.push(item);
+    items.push(toTaskItem(accesses, task));
   }
 
   for (const proj of projects) {
@@ -231,7 +231,7 @@ export async function getMyWork(
     const item: MyWorkFormProcessInstanceItem = {
       type: "form-process-instance",
       id: instance.id,
-      masterName: instance.masterRecord?.sourceEntityName ?? "Untitled",
+      masterName: nameOfRun(accesses, instance, "Untitled"),
       templateName: instance.template.name,
       status: instance.status as MyWorkFormProcessInstanceItem["status"],
       activeNodeLabels,
@@ -367,11 +367,8 @@ export async function getMyDashboard(
     };
   }
 
-  // Get accessible project IDs
-  const accessibleProjectIdSets = await Promise.all(
-    workspaceIds.map((wsId) => getAccessibleProjectIds(prisma, userId, wsId)),
-  );
-  const accessibleProjectIds = accessibleProjectIdSets.flat();
+  const accesses = await accessOf(prisma, userId, workspaceIds);
+  const mine: Prisma.TaskWhereInput = { assigneeId: userId, deletedAt: null };
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -382,36 +379,18 @@ export async function getMyDashboard(
     await Promise.all([
       // 1. Upcoming tasks: assigned to user, due in next 7 days
       prisma.task.findMany({
-        where: {
-          assigneeId: userId,
-          workspaceId: { in: workspaceIds },
-          projectId: { in: accessibleProjectIds },
-          deletedAt: null,
+        where: tasksIn(accesses, mine, {
           status: { notIn: ["done", "cancelled"] },
           dueDate: { gte: todayStart, lte: sevenDaysOut },
-        },
-        include: {
-          project: {
-            select: {
-              name: true,
-              slug: true,
-              workspace: { select: { id: true, name: true, slug: true } },
-            },
-          },
-        },
+        }),
+        include: TASK_INCLUDE,
         orderBy: { dueDate: "asc" },
         take: 50,
       }),
 
       // 2. Recent activity: last 10 entries by this user
       prisma.activityLog.findMany({
-        where: {
-          actorId: userId,
-          task: {
-            workspaceId: { in: workspaceIds },
-            projectId: { in: accessibleProjectIds },
-          },
-        },
+        where: { actorId: userId, task: tasksIn(accesses) },
         include: {
           task: {
             select: {
@@ -430,36 +409,17 @@ export async function getMyDashboard(
 
       // 3. Quick stats: total open tasks
       prisma.task.count({
-        where: {
-          assigneeId: userId,
-          workspaceId: { in: workspaceIds },
-          projectId: { in: accessibleProjectIds },
-          deletedAt: null,
-          status: { notIn: ["done", "cancelled"] },
-        },
+        where: tasksIn(accesses, mine, { status: { notIn: ["done", "cancelled"] } }),
       }),
 
       // 4. Quick stats: overdue tasks
       prisma.task.count({
-        where: {
-          assigneeId: userId,
-          workspaceId: { in: workspaceIds },
-          projectId: { in: accessibleProjectIds },
-          deletedAt: null,
-          status: { notIn: ["done", "cancelled"] },
-          dueDate: { lt: todayStart },
-        },
+        where: tasksIn(accesses, mine, { status: { notIn: ["done", "cancelled"] }, dueDate: { lt: todayStart } }),
       }),
 
       // 5. Quick stats: completed today
       prisma.task.count({
-        where: {
-          assigneeId: userId,
-          workspaceId: { in: workspaceIds },
-          projectId: { in: accessibleProjectIds },
-          deletedAt: null,
-          completedAt: { gte: todayStart, lte: todayEnd },
-        },
+        where: tasksIn(accesses, mine, { completedAt: { gte: todayStart, lte: todayEnd } }),
       }),
 
       // Active form-process instances assigned to me with imminent SLA deadlines
@@ -471,7 +431,7 @@ export async function getMyDashboard(
           slaDeadline: { gte: todayStart, lte: sevenDaysOut },
         },
         include: {
-          template: { select: { name: true } },
+          template: { select: RUN_NAME_TEMPLATE },
           masterRecord: { select: { sourceEntityName: true } },
           workspace: { select: { id: true, name: true, slug: true } },
         },
@@ -484,22 +444,8 @@ export async function getMyDashboard(
   const tasksByDate = new Map<string, MyWorkTaskItem[]>();
   for (const task of upcomingTasksRaw) {
     const dateKey = task.dueDate ? format(task.dueDate, "yyyy-MM-dd") : "no-date";
-    const taskItem: MyWorkTaskItem = {
-      type: "task",
-      id: task.id,
-      title: task.title,
-      status: task.status,
-      priority: task.priority,
-      dueDate: task.dueDate?.toISOString() ?? null,
-      projectName: task.project.name,
-      projectSlug: task.project.slug,
-      workspaceId: task.project.workspace.id,
-      workspaceName: task.project.workspace.name,
-      workspaceSlug: task.project.workspace.slug,
-      assigneeId: task.assigneeId,
-    };
     if (!tasksByDate.has(dateKey)) tasksByDate.set(dateKey, []);
-    tasksByDate.get(dateKey)!.push(taskItem);
+    tasksByDate.get(dateKey)!.push(toTaskItem(accesses, task));
   }
 
   const upcomingTasks = Array.from(tasksByDate.entries())
@@ -512,7 +458,7 @@ export async function getMyDashboard(
     const item: MyWorkFormProcessInstanceItem = {
       type: "form-process-instance",
       id: instance.id,
-      masterName: instance.masterRecord?.sourceEntityName ?? "Untitled",
+      masterName: nameOfRun(accesses, instance, "Untitled"),
       templateName: instance.template.name,
       status: instance.status as MyWorkFormProcessInstanceItem["status"],
       activeNodeLabels: [],

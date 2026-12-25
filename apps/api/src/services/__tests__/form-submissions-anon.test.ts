@@ -57,7 +57,7 @@ async function seedFormWithAnonymousSubmission() {
       sourceType: "public_form",
     },
   });
-  return { formId: form.id, submissionId: submission.id };
+  return { formId: form.id, submissionId: submission.id, userId: user.id };
 }
 
 describe("073 anonymous submissions — list and export", () => {
@@ -66,8 +66,8 @@ describe("073 anonymous submissions — list and export", () => {
   });
 
   it("listSubmissions surfaces anonymous rows without throwing", async () => {
-    const { formId, submissionId } = await seedFormWithAnonymousSubmission();
-    const r = await listSubmissions(prisma, formId);
+    const { formId, submissionId, userId } = await seedFormWithAnonymousSubmission();
+    const r = await listSubmissions(prisma, formId, userId);
     if ("error" in r) throw new Error(r.message);
 
     const item = r.data.items.find((i) => (i as { id: string }).id === submissionId);
@@ -78,7 +78,7 @@ describe("073 anonymous submissions — list and export", () => {
   });
 
   it("exportSubmissionsCsv formats attachment values as file names", async () => {
-    const { formId, submissionId } = await seedFormWithAnonymousSubmission();
+    const { formId, submissionId, userId } = await seedFormWithAnonymousSubmission();
     await prisma.formSubmission.update({
       where: { id: submissionId },
       data: {
@@ -99,15 +99,15 @@ describe("073 anonymous submissions — list and export", () => {
       },
     });
     void form;
-    const r = await exportSubmissionsCsv(prisma, formId);
+    const r = await exportSubmissionsCsv(prisma, formId, userId);
     if ("error" in r) throw new Error(r.message);
     expect(r.data.csv).toContain("scan.pdf");
     expect(r.data.csv).not.toContain("[object Object]");
   });
 
   it("exportSubmissionsCsv labels anonymous submitter as Anonymous", async () => {
-    const { formId } = await seedFormWithAnonymousSubmission();
-    const r = await exportSubmissionsCsv(prisma, formId);
+    const { formId, userId } = await seedFormWithAnonymousSubmission();
+    const r = await exportSubmissionsCsv(prisma, formId, userId);
     if ("error" in r) throw new Error(r.message);
 
     expect(r.data.count).toBe(1);

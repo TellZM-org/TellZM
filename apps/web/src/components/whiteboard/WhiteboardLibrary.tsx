@@ -16,6 +16,7 @@ import { WhiteboardThumbnail } from "./WhiteboardThumbnail";
 import { LibraryFolderTree } from "./LibraryFolderTree";
 import { LibraryFolderShareDialog } from "./LibraryFolderShareDialog";
 import { WhiteboardShareDialog } from "./WhiteboardShareDialog";
+import { useIsGuest } from "../../hooks/useWorkspace";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { TransferOwnershipDialog } from "./TransferOwnershipDialog";
 
@@ -37,6 +38,7 @@ const DEFAULT_TITLES: Record<WhiteboardKind, string> = {
 export function WhiteboardLibrary({ workspaceId, workspaceSlug, kind }: Props) {
   const companySlug = useCompanySlug();
   const router = useRouter();
+  const isGuest = useIsGuest(workspaceId);
   const [filters, setFilters] = useState<WhiteboardLibraryQuery>({ location: "any", sort: "updated_desc", kind });
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<LibraryFolderDTO | null>(null);
@@ -125,13 +127,15 @@ export function WhiteboardLibrary({ workspaceId, workspaceSlug, kind }: Props) {
               </p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={openCreateDialog}
-            className="flex items-center gap-2 px-3 py-1.5 bg-accent text-white rounded-md hover:bg-accent-hover text-sm shrink-0"
-          >
-            <Plus size={14} /> {NEW_LABELS[kind]}
-          </button>
+          {!isGuest && (
+            <button
+              type="button"
+              onClick={openCreateDialog}
+              className="flex items-center gap-2 px-3 py-1.5 bg-accent text-white rounded-md hover:bg-accent-hover text-sm shrink-0"
+            >
+              <Plus size={14} /> {NEW_LABELS[kind]}
+            </button>
+          )}
         </div>
 
         <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
@@ -218,7 +222,7 @@ export function WhiteboardLibrary({ workspaceId, workspaceSlug, kind }: Props) {
           <div className="text-sm text-text-muted text-center py-12">
             {selectedFolder
               ? `No items in this folder yet.`
-              : `No ${kind === "diagram" ? "diagrams" : "whiteboards"} yet. Click "${NEW_LABELS[kind]}" to create one.`}
+              : `No ${kind === "diagram" ? "diagrams" : "whiteboards"} yet.${isGuest ? "" : ` Click "${NEW_LABELS[kind]}" to create one.`}`}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

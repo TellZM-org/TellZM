@@ -7,6 +7,7 @@ import { IntegrationMappingsDialog } from "../../../../src/components/integratio
 import { WebhookEndpointPanel } from "../../../../src/components/integrations/WebhookEndpointPanel";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { api, ApiError } from "../../../../src/lib/api-client";
+import { useAccessMayHaveChanged } from "../../../../src/lib/useAccessMayHaveChanged";
 import { absoluteApiUrl } from "../../../../src/lib/api-url";
 
 type Integration = {
@@ -196,6 +197,12 @@ export default function IntegrationsPage() {
       // silently fail
     }
   }, []);
+
+  // The answers in an open list can name what has closed since (spec 086): the lists are read again.
+  useAccessMayHaveChanged(() => {
+    setDeliveries({});
+    for (const endpointId of Object.keys(deliveries)) void handleLoadDeliveries(endpointId);
+  });
 
   const apiBaseUrl = absoluteApiUrl();
 

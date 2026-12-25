@@ -7,9 +7,11 @@ import { planActionStep, type PlanStepInput } from "../../lib/workflow/runner.js
 import "../../lib/workflow/actions/index.js";
 import type { WorkflowJobEvent } from "./events.js";
 import { checkDefinitionDraft, describeProblem, type DefinitionProblem } from "./definition.service.js";
+import { canOpenItem } from "./item-access.js";
+import { OWNER_CANNOT_OPEN } from "./run-reasons.js";
 import { stepLabel, toConditionResult } from "./run.service.js";
 import { editableWorkflow, type ServiceFailure } from "./workflow.service.js";
-import { verifyProjectMembership, verifyTaskAccess } from "../task-access.js";
+import { openProject, openTask } from "../project-access/index.js";
 import { checkPageAccess } from "../page/page-permission.service.js";
 import { canAccessTable } from "../data-table-api/data-table-api.service.js";
 import { hasCapability } from "../permission-resolver.service.js";
@@ -121,7 +123,7 @@ async function planList(
 /**
  * Whether the caller may see the item a dry run reads (fix round 17b, item 6). The item must be in the
  * workflow's workspace, and the caller must pass the access check the matching "get" uses: a task's
- * workspace membership (task-access), a project's membership, a page's view permission, a table's
+ * an open task, an open project (project-access), a page's view permission, a table's
  * workspace membership; a submission's `manage_form_submissions`; a calendar event's sub-calendar (no
  * grant read, so a team calendar is for its creator and admins); a member, the active-member list.
  * A process instance and an endpoint had no reusable read check: an admin or owner only. Any other kind
@@ -135,12 +137,12 @@ async function itemVisible(
 ): Promise<boolean> {
   switch (item.kind) {
     case "task": {
-      const access = await verifyTaskAccess(prisma, item.id, userId);
-      return access !== null && access.task.workspaceId === workspaceId;
+      const access = await openTask(prisma, item.id, userId, "read");
+      return !("error" in access) && access.task.workspaceId === workspaceId;
     }
     case "project": {
-      const access = await verifyProjectMembership(prisma, item.id, userId);
-      return access !== null && access.project.workspaceId === workspaceId;
+      const access = await openProject(prisma, item.id, userId, "read");
+      return !("error" in access) && access.project.workspaceId === workspaceId;
     }
     case "page": {
       const page = await prisma.page.findFirst({
@@ -327,6 +329,8 @@ export async function dryRunRule(
   const draft = await checkDefinitionDraft(prisma, {
     workspaceId: workflow.workspaceId,
     projectId: workflow.projectId,
+    ownerId: workflow.ownerId,
+    saverId: userId,
     save: { version: workflow.version, name: workflow.name, projectId: workflow.projectId, rules: [input.rule] },
   });
   if (!draft.ok) return { error: "VALIDATION_ERROR", message: describeProblem(draft.problem), details: draft.problem };
@@ -398,6 +402,10 @@ export async function dryRunRule(
   const note = filter.fromUnchecked ? FROM_NOT_CHECKED : undefined;
   if (!parsed.ok || !trigger.matchesParsed(parsed.value, runEvent)) {
     return { data: { wouldRun: false, conditionResults: [], steps: [], reason: FILTER_MISMATCH } };
+  }
+  // The run asks this before the conditions, so the test does too.
+  if (picked && !(await canOpenItem(prisma, workflow.ownerId, runEvent))) {
+    return { data: { wouldRun: false, conditionResults: [], steps: [], reason: OWNER_CANNOT_OPEN } };
   }
 
   const now = new Date();

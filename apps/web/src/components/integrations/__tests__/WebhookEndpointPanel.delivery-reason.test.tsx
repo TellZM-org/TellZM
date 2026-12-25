@@ -38,4 +38,17 @@ describe("WebhookEndpointPanel delivery list", () => {
     fireEvent.click(screen.getByRole("button", { name: /Toggle Out details/i }));
     expect(screen.getByText("That address is not allowed.")).toBeInTheDocument();
   });
+
+  it("says that the content is hidden from somebody who cannot open what was sent", () => {
+    const delivery = { event: "task.updated", attempt: 1, deliveredAt: null, createdAt: new Date().toISOString(), response: null, contentHidden: true as const };
+    render(
+      <WebhookEndpointPanel
+        endpoints={[{ ...endpoint, id: "e2", name: "Closed" }]}
+        deliveries={{ e2: [{ ...delivery, id: "d1", statusCode: 200 }, { ...delivery, id: "d2", statusCode: null }] }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Toggle Closed details/i }));
+    expect(screen.getAllByText("You cannot open what was sent")).toHaveLength(2);
+    expect(screen.queryByText("Refused")).toBeNull();
+  });
 });

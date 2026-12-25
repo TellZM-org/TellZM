@@ -52,6 +52,8 @@ type NodeState = {
   submissions?: Array<{ submissionId: string }>;
   workingValues?: Record<string, unknown>;
   spawnedProjectId?: string | null;
+  /** There is a project, and the person cannot open it: its id is left out (spec 086). */
+  projectClosed?: true;
   spawnedChecklistRunId?: string | null;
 };
 type CompletedEntry = { nodeRef: string; submissionId: string };
@@ -141,7 +143,7 @@ export default function InstanceFormsPrintPage() {
                   {node.label}
                 </h2>
                 {node.nodeType === "project_step" ? (
-                  <SpawnedProjectPrint spawnedProjectId={ns?.spawnedProjectId ?? null} />
+                  <SpawnedProjectPrint spawnedProjectId={ns?.spawnedProjectId ?? null} isClosed={ns?.projectClosed === true} />
                 ) : node.nodeType === "checklist" ? (
                   <SpawnedChecklistPrint runId={ns?.spawnedChecklistRunId ?? null} />
                 ) : (
@@ -267,7 +269,7 @@ function FormFieldsPrint({
 // project_step nodes don't have a form — they spawn a Project. The print
 // sheet shows the project name + its task list with statuses so reviewers
 // can see what got done at this stage.
-function SpawnedProjectPrint({ spawnedProjectId }: { spawnedProjectId: string | null }) {
+function SpawnedProjectPrint({ spawnedProjectId, isClosed }: { spawnedProjectId: string | null; isClosed: boolean }) {
   const { data: project } = useQuery({
     queryKey: ["print-spawned-project-detail", spawnedProjectId ?? ""],
     queryFn: () =>
@@ -297,7 +299,7 @@ function SpawnedProjectPrint({ spawnedProjectId }: { spawnedProjectId: string | 
   if (!spawnedProjectId) {
     return (
       <p className="text-[11px] italic text-black/50 ml-2">
-        — Project not yet spawned for this stage —
+        {isClosed ? "— In a project you cannot open —" : "— Project not yet spawned for this stage —"}
       </p>
     );
   }

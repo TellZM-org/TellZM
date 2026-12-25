@@ -9,7 +9,7 @@
  *
  * Anyone who needs a richer check (return a typed error envelope, include the
  * loaded entity, etc.) should still call the existing service-level helpers
- * (`verifyTaskAccess`, `verifyWorkspaceMember`). These are pure boolean
+ * (`openTask`, `verifyWorkspaceMember`). These are pure boolean
  * predicates suitable for guard-style usage.
  */
 import type { PrismaClient } from "@prisma/client";
@@ -61,48 +61,10 @@ export async function isTeamMember(
 }
 
 /**
- * FR-016: only members of the owner Team — or workspace admins — may edit
- * the recipe / checklist / notes / decision-tree on tasks belonging to a
- * Process Template.
- *
- * Returns true for:
- *   - workspace ADMIN/OWNER (always)
- *   - any member of the template's `ownerTeam`
- *   - any user when the task is NOT in a process template (ad-hoc tasks have
- *     no owner-team gating; they fall back to workspace membership)
- */
-export async function canEditProcessGuidance(
-  prisma: PrismaClient,
-  taskId: string,
-  userId: string,
-): Promise<boolean> {
-  const task = await prisma.task.findUnique({
-    where: { id: taskId },
-    select: {
-      workspaceId: true,
-      project: {
-        select: {
-          processTemplate: { select: { ownerTeamId: true } },
-        },
-      },
-    },
-  });
-  if (!task) return false;
-
-  if (await isWorkspaceAdmin(prisma, task.workspaceId, userId)) return true;
-
-  const ownerTeamId = task.project.processTemplate?.ownerTeamId ?? null;
-  if (!ownerTeamId) {
-    // Ad-hoc task — fall back to plain workspace membership
-    return isWorkspaceMember(prisma, task.workspaceId, userId);
-  }
-  return isTeamMember(prisma, ownerTeamId, userId);
-}
-
-/**
  * FR-016a / template-write: who can edit a Process Template's metadata
- * (cadence, owner team, responsible user, SLA, archive). Same rule as
- * guidance editing — owner team members + workspace admins.
+ * (cadence, owner team, responsible user, SLA, archive): owner team members
+ * and workspace admins. Whether the process is open to them is asked before
+ * (`openProcess`).
  */
 export async function canEditProcessTemplate(
   prisma: PrismaClient,

@@ -30,6 +30,7 @@ import {
 import { useParams } from "next/navigation";
 import type { FormFieldDef, FormLayoutBlock, StageActionDef } from "@axon/shared-types";
 import { useForm } from "../../../hooks/useForms";
+import { useIsGuest } from "../../../hooks/useWorkspace";
 import { useMyCapabilities } from "../../../hooks/useCapabilities";
 import { useAcceptPrefills } from "../../../hooks/useAcceptPrefills";
 import { api } from "../../../lib/api-client";
@@ -62,6 +63,8 @@ type NodeState = {
   prefills?: { values: Record<string, unknown>; byUserId: string; draftedAt: string; accepted: boolean };
   /** Set when the engine has spawned a project for a project_step node. */
   spawnedProjectId?: string | null;
+  /** There is a project, and the person cannot open it: its id is left out (spec 086). */
+  projectClosed?: true;
   /** Set when the engine has spawned a checklist run for a checklist node. */
   spawnedChecklistRunId?: string | null;
 };
@@ -536,6 +539,8 @@ function EditableStage({
             <>
               {node.nodeType === "project_step" ? (
                 <SpawnedProjectPanel
+                  workspaceId={instance.workspaceId}
+                  isClosed={nodeState.projectClosed === true}
                   spawnedProjectId={nodeState.spawnedProjectId ?? null}
                   templateProjectName={processTemplateData?.project.name}
                   currentUserId={currentUserId}
@@ -836,10 +841,14 @@ function PreviewChecklistTree({
 // ─── Live "spawned" panels for active project_step / checklist stages ─
 
 function SpawnedProjectPanel({
+  workspaceId,
+  isClosed,
   spawnedProjectId,
   templateProjectName,
   currentUserId,
 }: {
+  workspaceId: string;
+  isClosed: boolean;
   spawnedProjectId: string | null;
   templateProjectName: string | undefined;
   currentUserId: string;
@@ -847,6 +856,7 @@ function SpawnedProjectPanel({
   const params = useParams<{ workspaceSlug: string }>();
   const slug = params?.workspaceSlug;
   const qc = useQueryClient();
+  const isGuest = useIsGuest(workspaceId);
 
   const { data: project } = useQuery({
     queryKey: ["spawned-project-detail", spawnedProjectId ?? ""],
@@ -886,6 +896,14 @@ function SpawnedProjectPanel({
       void qc.invalidateQueries({ queryKey: ["spawned-project-detail", spawnedProjectId ?? ""] });
     },
   });
+
+  if (isClosed) {
+    return (
+      <p className="px-4 py-3 text-xs text-text-muted">
+        The work of this stage is in a project you cannot open. If you need it, ask an admin of this workspace.
+      </p>
+    );
+  }
 
   if (!spawnedProjectId) {
     return (
@@ -952,7 +970,7 @@ function SpawnedProjectPanel({
               const isDone = TERMINAL.has((t.status ?? "").toLowerCase());
               // The assigned user can complete their own task here. Unassigned
               // tasks are open to anyone working on the stage.
-              const canComplete = !isDone && (t.assigneeId === currentUserId || t.assigneeId === null);
+              const canComplete = !isGuest && !isDone && (t.assigneeId === currentUserId || t.assigneeId === null);
               const completing = completeTaskMut.isPending && completeTaskMut.variables === t.id;
               return (
                 <div key={t.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">

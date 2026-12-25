@@ -111,10 +111,20 @@ describe("project metrics of the report editor", () => {
     }
   });
 
+  it("leaves deleted tasks out of the overdue figure and of its comparison", async () => {
+    const month = 30 * 86400000;
+    const live = await prisma.task.findFirstOrThrow({ where: { projectId: seed.projectId, status: "todo" } });
+    const { id: _id, ...copy } = live;
+    await prisma.task.create({
+      data: { ...copy, title: "Deleted", dueDate: new Date(Date.now() - 2 * month), deletedAt: new Date() } as Prisma.TaskUncheckedCreateInput,
+    });
+    expect(await compute("tasks_overdue")).toMatchObject({ value: 1, previousValue: 0 });
+  });
+
   it("counts tasks without a person as unassigned", async () => {
     expect(await compute("tasks_by_assignee")).toEqual({
       series: expect.arrayContaining([
-        { label: "Owner", value: 1 },
+        { label: "Owner", value: 1, userId: seed.userId },
         { label: "Unassigned", value: 1 },
       ]),
     });

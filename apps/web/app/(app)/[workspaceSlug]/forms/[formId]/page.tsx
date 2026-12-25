@@ -59,7 +59,8 @@ type FormData = {
     notifyOwner?: boolean;
     publicDailySubmissionQuota?: number;
   };
-  links: { id: string; entityType: string; entityId: string; createdAt: string }[];
+  /** `entityId` is null when the entity belongs to a project the person cannot open (spec 086). */
+  links: { id: string; entityType: string; entityId: string | null; closed?: true; createdAt: string }[];
   submissionCount: number;
   assignedToCompanyId: string | null;
 };

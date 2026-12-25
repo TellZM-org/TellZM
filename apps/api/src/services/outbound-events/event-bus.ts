@@ -4,7 +4,7 @@ import { outboundEventsQueue } from "../../lib/queues.js";
 import { evaluateFilterTree } from "../../lib/filter-tree-eval.js";
 import { isDemoWorkspace } from "../../edition/demo.js";
 import { withAbsoluteFileUrls } from "../../lib/stored-file-address.js";
-import { activeWorkspaceMemberIds } from "../workspace-membership.service.js";
+import { whoCanReadEvent } from "./event-access.js";
 
 // Emit a platform event to every matching outbound subscription. Looks up
 // active WebhookEndpoint rows where (workspaceId, subscriptionEventType)
@@ -19,7 +19,9 @@ export async function emitEvent(
   prisma: PrismaClient,
   workspaceId: string,
   eventType: string,
-  data: unknown,
+  data: Record<string, unknown>,
+  /** Fields that differ for each subscription, because its creator can open more or less of them (spec 086). */
+  fieldsFor?: (creatorId: string) => Promise<Record<string, unknown>>,
 ): Promise<void> {
   try {
     // Spec 078 T067 — no outbound delivery is made for events of a demo
@@ -50,15 +52,17 @@ export async function emitEvent(
 
     if (endpoints.length === 0) return;
     const creatorIds = [...new Set(endpoints.flatMap(({ createdById }) => createdById ?? []))];
-    const stillHere = await activeWorkspaceMemberIds(prisma, workspaceId, creatorIds);
+    // A subscription sends what its creator can open now (spec 086). Without a creator nobody can be asked, and nothing
+    // is sent; the migration gave the old ones to the owner of their workspace.
+    const readers = await whoCanReadEvent(prisma, workspaceId, creatorIds, eventType, data);
 
     const now = new Date().toISOString();
-    const outboundData = withAbsoluteFileUrls(data);
 
     for (const ep of endpoints) {
-      if (ep.createdById && !stillHere.has(ep.createdById)) continue;
+      if (ep.createdById === null || !readers.has(ep.createdById)) continue;
       const tree = ep.subscriptionFilters as TriggerFilterTree | null;
-      if (!evaluateFilterTree(tree, data)) continue;
+      const toSend = fieldsFor ? { ...data, ...(await fieldsFor(ep.createdById)) } : data;
+      if (!evaluateFilterTree(tree, toSend)) continue;
 
       await outboundEventsQueue.add(
         "deliver",
@@ -69,7 +73,7 @@ export async function emitEvent(
             workspaceId,
             emittedAt: now,
             attemptNumber: 1,
-            data: outboundData,
+            data: withAbsoluteFileUrls(toSend),
           },
         },
         {

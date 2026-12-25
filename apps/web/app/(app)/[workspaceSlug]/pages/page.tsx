@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Loader2, FileText, Plus } from "lucide-react";
 import { usePages, useCreatePage } from "../../../../src/hooks/usePages";
-import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useRouter } from "next/navigation";
 import { useCallback, use } from "react";
 import { formatDistanceToNow } from "date-fns";
@@ -15,6 +15,7 @@ export default function PagesIndexPage(props: { params: Promise<{ workspaceSlug:
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: pages = [], isLoading } = usePages(workspace?.id);
+  const isGuest = useIsGuest(workspace?.id);
   const createPage = useCreatePage(workspace?.id ?? "");
   const router = useRouter();
 
@@ -38,15 +39,18 @@ export default function PagesIndexPage(props: { params: Promise<{ workspaceSlug:
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between px-6 py-4 border-b border-border">
         <h1 className="text-lg font-semibold text-text">Pages</h1>
-        <button
-          type="button"
-          onClick={handleCreate}
-          disabled={!workspace?.id}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
-        >
-          <Plus size={14} />
-          New Page
-        </button>
+        {!isGuest && (
+          <button
+            type="button"
+            data-guide="new-page"
+            onClick={handleCreate}
+            disabled={!workspace?.id}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
+          >
+            <Plus size={14} />
+            New Page
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">

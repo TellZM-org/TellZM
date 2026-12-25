@@ -1,8 +1,8 @@
 "use client";
 
 import type { JSX } from "react";
-import { Loader2, AlertTriangle, Settings } from "lucide-react";
-import type { WidgetDataResult } from "@axon/shared-types";
+import { Loader2, AlertTriangle, CircleSlash, EyeOff, Settings } from "lucide-react";
+import type { ReportSnapshotTileStatus, WidgetDataResult } from "@axon/shared-types";
 import dynamic from "next/dynamic";
 
 // Lazy-load all widget components with ssr:false to prevent Recharts SSR crashes.
@@ -32,6 +32,14 @@ type Props = {
   onConfigure: () => void;
   /** The goal of a goal tracker, from the widget's settings. */
   goal?: number;
+  /** Set on a past day (spec 084) when there is no figure to draw. */
+  savedState?: Exclude<ReportSnapshotTileStatus, "ok">;
+};
+
+const SAVED_STATE_TEXT: Record<Exclude<ReportSnapshotTileStatus, "ok">, string> = {
+  hidden: "Hidden: this figure includes a project you do not have access to.",
+  not_saved: "Not saved: lists of single records, charts grouped by typed text and very large tables have no history.",
+  error: "This figure could not be calculated on this day.",
 };
 
 export function WidgetRenderer({
@@ -43,8 +51,21 @@ export function WidgetRenderer({
   isLoading,
   onConfigure,
   goal,
+  savedState,
 }: Props) {
   const isUnsaved = widgetId.startsWith("widget_");
+  if (savedState) {
+    const Icon = savedState === "hidden" ? EyeOff : savedState === "error" ? AlertTriangle : CircleSlash;
+    return (
+      <div className="h-full flex flex-col overflow-hidden">
+        <div className="px-3 pt-2 pb-1 text-xs font-medium text-text-muted truncate">{title}</div>
+        <div className="flex-1 flex flex-col items-center justify-center text-text-muted gap-2 p-4">
+          <Icon size={20} aria-hidden />
+          <p className="text-xs text-center max-w-[240px]">{SAVED_STATE_TEXT[savedState]}</p>
+        </div>
+      </div>
+    );
+  }
   if (!isConfigured) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-text-muted gap-2 p-4">

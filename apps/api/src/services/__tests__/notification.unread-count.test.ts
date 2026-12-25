@@ -6,7 +6,7 @@ describe("getNotifications unreadCount meta", () => {
     const prisma = {
       notification: {
         findMany: vi.fn().mockResolvedValue([
-          { id: "n1", userId: "u1", isRead: false },
+          { id: "n1", userId: "u1", isRead: false, data: null, workspaceId: null, projectId: null, taskId: null },
         ]),
         count: vi.fn().mockResolvedValue(4),
       },

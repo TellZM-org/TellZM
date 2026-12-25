@@ -15,6 +15,7 @@ describe("createWiki", () => {
     const ws = await prisma.workspace.create({
       data: { name: "WS", slug: `ws-${s}`, companyId: company.id, updatedAt: new Date() },
     });
+    await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: user.id, role: "OWNER" } });
     const page = await prisma.page.create({
       data: { workspaceId: ws.id, title: "Home", ownerId: user.id },
     });

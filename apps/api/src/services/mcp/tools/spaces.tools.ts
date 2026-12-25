@@ -30,6 +30,7 @@ import {
   assertContentTypeInWorkspace,
   assertPinInWorkspace,
 } from "./space-tenancy.js";
+import { assertProjectInWorkspace } from "./tenancy.js";
 import type { PrismaClient } from "@prisma/client";
 
 /** Live fields of a space's backing table, as BaseField. */
@@ -742,10 +743,11 @@ export function getSpacesTools(): ToolDefinition[] {
           projectId,
           ctx.connection.workspaceId,
           spaceId,
+          ctx.connection.userId,
         );
         if ("error" in result) throw new Error(result.message);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId, spaceId });
-        return result.data;
+        return { id: result.data.id, name: result.data.name, spaceId: result.data.spaceId };
       },
     },
 
@@ -762,21 +764,19 @@ export function getSpacesTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         const projectId = stringArg(args, "projectId");
         if (!projectId) throw new Error("projectId is required");
-        const linked = await ctx.prisma.project.findFirst({
-          where: { id: projectId, workspaceId: ctx.connection.workspaceId, deletedAt: null },
-          select: { spaceId: true },
-        });
-        if (!linked) throw new Error("Project not found");
-        if (linked.spaceId) await assertSpaceWrite(ctx, linked.spaceId, { kind: "structure" });
+        await assertProjectInWorkspace(ctx, projectId);
+        const linked = await ctx.prisma.project.findUnique({ where: { id: projectId }, select: { spaceId: true } });
+        if (linked?.spaceId) await assertSpaceWrite(ctx, linked.spaceId, { kind: "structure" });
         const result = await projectService.setProjectSpace(
           ctx.prisma,
           projectId,
           ctx.connection.workspaceId,
           null,
+          ctx.connection.userId,
         );
         if ("error" in result) throw new Error(result.message);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId });
-        return result.data;
+        return { id: result.data.id, name: result.data.name, spaceId: result.data.spaceId };
       },
     },
   ];

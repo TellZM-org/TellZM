@@ -1,9 +1,12 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { createTask } from "../task.service.js";
 import { patchRecord } from "../base/base-record.service.js";
-import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import type { FieldValue } from "@axon/shared-types";
 import { spaceRecordWriteRefusal } from "../space/space-permissions.service.js";
+import { openProject } from "../project-access/index.js";
+import { tableOpens } from "../base/table-access.js";
+import { checkPageAccess } from "./page-permission.service.js";
+import { createNotification } from "../notification.service.js";
 
 type ActionResult = {
   actionIndex: number;
@@ -64,14 +67,15 @@ export async function executeActions(
   // live inside the button's OWN workspace, and the acting user must be an
   // active member where a foreign workspace would otherwise be touched.
   //   - update_record: the record's table must be of this workspace + the
-  //     ACTING user an active member there;
+  //     open to the ACTING user (guests see no data tables);
   //   - create_task: the project (explicit config.projectId or the page's own)
-  //     and the config.sectionId must belong to this workspace;
+  //     must be of this workspace and open to the person who presses (spec 086),
+  //     and config.sectionId one of its sections;
   //   - create_task assigneeId / send_notification recipientIds: every user
   //     must hold a membership row in this workspace (any isActive — a
   //     deactivated colleague is not another tenant);
-  //   - open_page: the target page must exist, not be soft-deleted, and
-  //     belong to this workspace.
+  //   - open_page: the target page must exist, not be soft-deleted, belong to
+  //     this workspace and be open to the person who presses.
   // Anything else — including a demo-sandbox button aimed at another
   // workspace's rows — is refused whole, before any action executes.
   const workspaceId = block.page.workspaceId;
@@ -82,33 +86,25 @@ export async function executeActions(
       if (!recordId) continue; // malformed config → reported per-action below
       const target = await prisma.baseRecord.findUnique({
         where: { id: recordId },
-        select: { table: { select: { workspaceId: true } } },
+        select: { tableId: true, table: { select: { workspaceId: true } } },
       });
       if (!target || target.table.workspaceId !== workspaceId) {
         throw new RecordAccessDeniedError("Record not found");
       }
-      if (!(await isActiveWorkspaceMember(prisma, target.table.workspaceId, userId))) {
+      if (!(await tableOpens(prisma, userId, target.tableId))) {
         throw new RecordAccessDeniedError("Record not found");
       }
     } else if (action.type === "create_task") {
       const projectId = (config.projectId as string) ?? block.page.projectId;
       if (!projectId) continue; // reported per-action below ("No projectId specified")
-      const project = await prisma.project.findUnique({
-        where: { id: projectId },
-        select: { workspaceId: true },
-      });
-      if (!project || project.workspaceId !== workspaceId) {
+      // Only whether they may see it; a missing right to change it is reported per action by createTask.
+      const opened = await openProject(prisma, projectId, userId, "read");
+      if ("error" in opened || opened.project.workspaceId !== workspaceId) {
         throw new RecordAccessDeniedError("Project not found");
       }
       const sectionId = config.sectionId as string | undefined;
-      if (sectionId) {
-        const section = await prisma.section.findUnique({
-          where: { id: sectionId },
-          select: { project: { select: { workspaceId: true } } },
-        });
-        if (!section || section.project.workspaceId !== workspaceId) {
-          throw new RecordAccessDeniedError("Section not found");
-        }
+      if (sectionId && (await prisma.section.count({ where: { id: sectionId, projectId } })) === 0) {
+        throw new RecordAccessDeniedError("Section not found");
       }
       const assigneeId = config.assigneeId as string | undefined;
       if (assigneeId && !(await allHoldMembership(prisma, workspaceId, [assigneeId]))) {
@@ -127,7 +123,7 @@ export async function executeActions(
         where: { id: targetPageId, deletedAt: null },
         select: { workspaceId: true },
       });
-      if (!targetPage || targetPage.workspaceId !== workspaceId) {
+      if (!targetPage || targetPage.workspaceId !== workspaceId || !(await checkPageAccess(prisma, targetPageId, userId, "view"))) {
         throw new RecordAccessDeniedError("Page not found");
       }
     }
@@ -192,16 +188,15 @@ export async function executeActions(
             results.push({ actionIndex: i, type: action.type, status: "error", error: "No recipients" });
             break;
           }
-          await prisma.notification.createMany({
-            data: recipientIds.map(uid => ({
-              userId: uid,
-              type: "page_button",
-              title,
-              body,
-              data: { blockId, triggeredBy: userId } as Prisma.InputJsonValue,
-            })),
+          const told = await createNotification(prisma, {
+            userIds: recipientIds,
+            type: "page_button",
+            title,
+            body,
+            data: { blockId, triggeredBy: userId },
+            about: { pageId: block.pageId },
           });
-          results.push({ actionIndex: i, type: action.type, status: "ok", data: { notified: recipientIds.length } });
+          results.push({ actionIndex: i, type: action.type, status: "ok", data: { notified: told.size } });
           break;
         }
         case "open_page": {

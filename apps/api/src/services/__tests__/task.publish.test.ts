@@ -31,7 +31,7 @@ let world: TwoWorkspaceWorld;
 let workspaceId: string;
 let ownerId: string;
 let projectId: string;
-let emitToWorkspace: ReturnType<typeof vi.fn>;
+let emitToProject: ReturnType<typeof vi.fn>;
 
 beforeEach(async () => {
   world = await seedTwoWorkspaces();
@@ -42,8 +42,8 @@ beforeEach(async () => {
   });
   projectId = project.id;
 
-  emitToWorkspace = vi.fn();
-  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToWorkspace } as never);
+  emitToProject = vi.fn();
+  vi.mocked(getRealtimeSocketService).mockReturnValue({ emitToProject } as never);
   vi.mocked(emitEvent).mockClear();
   vi.mocked(publishWorkflowEvents).mockClear();
 });
@@ -68,9 +68,10 @@ describe("updateTask publishes each change once", () => {
     const result = await taskService.updateTask(prisma, task.id, ownerId, { status: "done" }, { senderSocketId: "sock-1" });
     expect("error" in result).toBe(false);
 
-    expect(emitToWorkspace).toHaveBeenCalledTimes(1);
-    expect(emitToWorkspace).toHaveBeenCalledWith(
+    expect(emitToProject).toHaveBeenCalledTimes(1);
+    expect(emitToProject).toHaveBeenCalledWith(
       workspaceId,
+      expect.objectContaining({ projectId }),
       "task:updated",
       { taskId: task.id, changes: { status: "done" } },
       "sock-1",
@@ -97,7 +98,7 @@ describe("updateTask publishes each change once", () => {
     await expect(taskService.updateTask(prisma, task.id, ownerId, { title: "Renamed" })).rejects.toThrow("write failed");
     spy.mockRestore();
 
-    expect(emitToWorkspace).not.toHaveBeenCalled();
+    expect(emitToProject).not.toHaveBeenCalled();
     expect(emitEvent).not.toHaveBeenCalled();
     expect(publishWorkflowEvents).not.toHaveBeenCalled();
   });
@@ -139,8 +140,9 @@ describe("moveTask", () => {
 
     await taskService.moveTask(prisma, task.id, ownerId, { sectionId: to.id, sortOrder: 1000 });
 
-    expect(emitToWorkspace).toHaveBeenCalledWith(
+    expect(emitToProject).toHaveBeenCalledWith(
       workspaceId,
+      expect.objectContaining({ projectId }),
       "task:moved",
       { taskId: task.id, fromSection: from.id, toSection: to.id, sortOrder: 1000 },
       undefined,
@@ -217,8 +219,9 @@ describe("deleteTask", () => {
 
     const row = await prisma.task.findUnique({ where: { id: task.id } });
     expect(row?.deletedAt).not.toBeNull();
-    expect(emitToWorkspace).toHaveBeenCalledWith(
+    expect(emitToProject).toHaveBeenCalledWith(
       workspaceId,
+      expect.objectContaining({ projectId }),
       "task:deleted",
       { taskId: task.id, projectId },
       "sock-9",
@@ -240,9 +243,9 @@ describe("reorderProjectTasks", () => {
     ]);
     expect("error" in result).toBe(false);
 
-    const moved = emitToWorkspace.mock.calls.filter((c) => c[1] === "task:moved");
+    const moved = emitToProject.mock.calls.filter((c) => c[2] === "task:moved");
     expect(moved).toHaveLength(1);
-    expect(moved[0]?.[2]).toMatchObject({ taskId: moves.id, fromSection: a.id, toSection: b.id });
+    expect(moved[0]?.[3]).toMatchObject({ taskId: moves.id, fromSection: a.id, toSection: b.id });
   });
 
   it("publishes nothing for a trashed task, even when its section is changed in the request (item 7)", async () => {
@@ -251,15 +254,15 @@ describe("reorderProjectTasks", () => {
     const live = await makeTask({ sectionId: a.id });
     const trashed = await makeTask({ sectionId: a.id });
     await taskService.deleteTask(prisma, trashed.id, ownerId);
-    emitToWorkspace.mockClear();
+    emitToProject.mockClear();
 
     await taskService.reorderProjectTasks(prisma, projectId, ownerId, [
       { id: live.id, parentTaskId: null, sectionId: b.id },
       { id: trashed.id, parentTaskId: null, sectionId: b.id },
     ]);
 
-    const moved = emitToWorkspace.mock.calls.filter((c) => c[1] === "task:moved");
-    expect(moved.map((c) => (c[2] as { taskId: string }).taskId)).toEqual([live.id]);
+    const moved = emitToProject.mock.calls.filter((c) => c[2] === "task:moved");
+    expect(moved.map((c) => (c[3] as { taskId: string }).taskId)).toEqual([live.id]);
   });
 });
 
@@ -268,7 +271,7 @@ describe("already-deleted tasks (review 105e32c1, item 1)", () => {
     const task = await makeTask();
     await taskService.deleteTask(prisma, task.id, ownerId);
     await flush();
-    emitToWorkspace.mockClear();
+    emitToProject.mockClear();
     vi.mocked(emitEvent).mockClear();
     vi.mocked(publishWorkflowEvents).mockClear();
 
@@ -276,7 +279,7 @@ describe("already-deleted tasks (review 105e32c1, item 1)", () => {
     await flush();
 
     expect("error" in again).toBe(false);
-    expect(emitToWorkspace).not.toHaveBeenCalled();
+    expect(emitToProject).not.toHaveBeenCalled();
     expect(emitEvent).not.toHaveBeenCalled();
     expect(publishWorkflowEvents).not.toHaveBeenCalled();
   });
@@ -287,14 +290,14 @@ describe("trashed tasks are refused by the single-task writers (item 8)", () => 
     const task = await makeTask();
     await taskService.deleteTask(prisma, task.id, ownerId);
     await flush();
-    emitToWorkspace.mockClear();
+    emitToProject.mockClear();
     vi.mocked(publishWorkflowEvents).mockClear();
 
     const result = await taskService.updateTask(prisma, task.id, ownerId, { title: "Revived" });
     await flush();
 
     expect(result).toMatchObject({ error: "NOT_FOUND" });
-    expect(emitToWorkspace).not.toHaveBeenCalled();
+    expect(emitToProject).not.toHaveBeenCalled();
     expect(publishWorkflowEvents).not.toHaveBeenCalled();
   });
 
@@ -302,12 +305,12 @@ describe("trashed tasks are refused by the single-task writers (item 8)", () => 
     const to = await prisma.section.create({ data: { projectId, name: "To", sortOrder: 2 } });
     const task = await makeTask();
     await taskService.deleteTask(prisma, task.id, ownerId);
-    emitToWorkspace.mockClear();
+    emitToProject.mockClear();
 
     const result = await taskService.moveTask(prisma, task.id, ownerId, { sectionId: to.id, sortOrder: 1000 });
 
     expect(result).toMatchObject({ error: "NOT_FOUND" });
-    expect(emitToWorkspace).not.toHaveBeenCalled();
+    expect(emitToProject).not.toHaveBeenCalled();
   });
 });
 
@@ -319,7 +322,7 @@ describe("the request path is not blocked by the sinks (review item 3)", () => {
     const result = await taskService.updateTask(prisma, task.id, ownerId, { priority: "HIGH" }, { senderSocketId: "sock-7" });
 
     expect("error" in result).toBe(false);
-    expect(emitToWorkspace).toHaveBeenCalledWith(workspaceId, "task:updated", expect.anything(), "sock-7");
+    expect(emitToProject).toHaveBeenCalledWith(workspaceId, expect.objectContaining({ projectId }), "task:updated", expect.anything(), "sock-7");
   });
 });
 

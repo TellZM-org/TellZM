@@ -55,6 +55,7 @@ import permissionPlugin from "../../plugins/permission.plugin.js";
 import projectsRoute from "../projects.route.js";
 import radarRoute from "../radar.route.js";
 import reportsRoute from "../reports.route.js";
+import reportSnapshotsRoute from "../report-snapshots.route.js";
 import rolesRoute from "../roles.route.js";
 import routinesRoute from "../routines.route.js";
 import tagsRoute from "../tags.route.js";
@@ -84,6 +85,7 @@ beforeAll(async () => {
     projectsRoute,
     radarRoute,
     reportsRoute,
+    reportSnapshotsRoute,
     rolesRoute,
     routinesRoute,
     tagsRoute,
@@ -147,6 +149,7 @@ type FamilyRowsA = {
   aTeamId: string;
   aReportId: string;
   aWidgetId: string;
+  aSnapshotDay: string;
   aReportTemplateId: string;
   aRoleId: string; // secret-named custom WorkspaceRole
   aTemplateId: string;
@@ -241,8 +244,8 @@ async function seedASide(world: TwoWorkspaceWorld): Promise<FamilyRowsA> {
     data: {
       reportId: aReport.id,
       title: `${secret}-WIDGET`,
-      widgetType: "metric",
-      config: await json({}),
+      widgetType: "NUMBER_TILE",
+      config: await json({ sourceKind: "projects", metric: "tasks_created", timeRange: { preset: "30d" } }),
     },
   });
   await prisma.reportSchedule.create({
@@ -256,8 +259,13 @@ async function seedASide(world: TwoWorkspaceWorld): Promise<FamilyRowsA> {
   await prisma.reportSnapshot.create({
     data: {
       reportId: aReport.id,
-      snapshotDate: new Date(Date.now() - 3 * 86_400_000),
-      widgetValues: await json({ [aWidget.id]: { status: "ok", data: { value: 42, label: secret } } }),
+      snapshotDate: new Date("2026-01-05"),
+      tiles: {
+        create: {
+          widgetId: aWidget.id, title: secret, widgetType: "NUMBER_TILE", config: { sourceKind: "routines", metric: "runs_completed" },
+          gridX: 0, gridY: 0, gridW: 3, gridH: 2, settingsKey: "k", status: "ok", value: 42, data: { value: 42, label: secret },
+        },
+      },
     },
   });
   const aReportTemplate = await prisma.reportTemplate.create({
@@ -300,6 +308,7 @@ async function seedASide(world: TwoWorkspaceWorld): Promise<FamilyRowsA> {
     aTeamId: aTeam.id,
     aReportId: aReport.id,
     aWidgetId: aWidget.id,
+    aSnapshotDay: "2026-01-05",
     aReportTemplateId: aReportTemplate.id,
     aRoleId: aRole.id,
     aTemplateId: aTemplate.id,
@@ -493,33 +502,38 @@ const ATTACKS: AttackCase[] = [
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "GET", pattern: "/reports/:reportId/snapshots", write: false,
+    file: "report-snapshots.route.ts", method: "GET", pattern: "/reports/:reportId/snapshots", write: false,
     url: (r) => `/reports/${r.aReportId}/snapshots`,
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", write: true,
+    file: "report-snapshots.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", write: true,
     url: (r) => `/reports/${r.aReportId}/snapshots`,
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "GET", pattern: "/reports/:reportId/snapshots/:widgetId/trend", write: false,
-    url: (r) => `/reports/${r.aReportId}/snapshots/${r.aWidgetId}/trend`,
+    file: "report-snapshots.route.ts", method: "GET", pattern: "/reports/:reportId/snapshots/:day", write: false,
+    url: (r) => `/reports/${r.aReportId}/snapshots/${r.aSnapshotDay}`,
+    unguardedToday: false,
+  },
+  {
+    file: "report-snapshots.route.ts", method: "GET", pattern: "/reports/:reportId/history/:widgetId", write: false,
+    url: (r) => `/reports/${r.aReportId}/history/${r.aWidgetId}`,
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", write: true,
+    file: "report-snapshots.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", write: true,
     url: (r) => `/reports/${r.aReportId}/schedule`,
-    body: () => ({ frequency: "weekly", enabled: false }),
+    body: () => ({ frequency: "weekly", timeZone: "UTC" }),
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "GET", pattern: "/reports/:reportId/schedule", write: false,
+    file: "report-snapshots.route.ts", method: "GET", pattern: "/reports/:reportId/schedule", write: false,
     url: (r) => `/reports/${r.aReportId}/schedule`,
     unguardedToday: true,
   },
   {
-    file: "reports.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", write: true,
+    file: "report-snapshots.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", write: true,
     url: (r) => `/reports/${r.aReportId}/schedule`,
     unguardedToday: true,
   },
@@ -557,7 +571,7 @@ const ATTACKS: AttackCase[] = [
   {
     file: "tags.route.ts", method: "POST", pattern: "/tasks/:taskId/tags/:tagId", write: true,
     url: (r) => `/tasks/${r.aTaskId}/tags/${r.aTagId}`,
-    unguardedToday: false, // verifyTaskAccess already 403s an outsider
+    unguardedToday: false, // openTask already refuses an outsider
   },
   // ── teams.route.ts — the pin route ──
   {
@@ -798,17 +812,17 @@ const RIGHTS_CASES: RightsCase[] = [
   { file: "radar.route.ts", method: "DELETE", pattern: "/workspaces/:workspaceId/radar/presets/:presetId", cap: "manage_routines", actor: "limited",
     url: (r) => `/workspaces/${r.aWorkspaceId}/radar/presets/${r.aPresetId}` },
   // Reports — write `manage_reports`.
-  { file: "reports.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", cap: "manage_reports", actor: "guest",
+  { file: "report-snapshots.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", cap: "manage_reports", actor: "guest",
     url: (r) => `/reports/${r.aReportId}/snapshots` },
-  { file: "reports.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", cap: "manage_reports", actor: "limited",
+  { file: "report-snapshots.route.ts", method: "POST", pattern: "/reports/:reportId/snapshots", cap: "manage_reports", actor: "limited",
     url: (r) => `/reports/${r.aReportId}/snapshots` },
-  { file: "reports.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "guest",
-    url: (r) => `/reports/${r.aReportId}/schedule`, body: () => ({ frequency: "weekly" }) },
-  { file: "reports.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "limited",
-    url: (r) => `/reports/${r.aReportId}/schedule`, body: () => ({ frequency: "weekly" }) },
-  { file: "reports.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "guest",
+  { file: "report-snapshots.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "guest",
+    url: (r) => `/reports/${r.aReportId}/schedule`, body: () => ({ frequency: "weekly", timeZone: "UTC" }) },
+  { file: "report-snapshots.route.ts", method: "PUT", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "limited",
+    url: (r) => `/reports/${r.aReportId}/schedule`, body: () => ({ frequency: "weekly", timeZone: "UTC" }) },
+  { file: "report-snapshots.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "guest",
     url: (r) => `/reports/${r.aReportId}/schedule` },
-  { file: "reports.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "limited",
+  { file: "report-snapshots.route.ts", method: "DELETE", pattern: "/reports/:reportId/schedule", cap: "manage_reports", actor: "limited",
     url: (r) => `/reports/${r.aReportId}/schedule` },
   { file: "reports.route.ts", method: "PUT", pattern: "/reports/:reportId/widgets/layout", cap: "manage_reports", actor: "guest",
     url: (r) => `/reports/${r.aReportId}/widgets/layout`,
@@ -848,6 +862,8 @@ describe("rights", () => {
     async (_label, c) => {
       const world = await seedTwoWorkspaces(c.cap ? { lacksCapability: c.cap } : {});
       const rows = await seedFamilyRows(world);
+      // A guest sees only projects they were added to; what is tested here is what they may do in one.
+      await prisma.projectMember.create({ data: { projectId: rows.aProjectId, userId: rows.aGuestId, role: "GUEST" } });
       setActingUser(c.actor === "guest" ? world.a.guest : world.a.limited);
       const payload = c.body?.(rows);
       const res = await app.inject({
@@ -957,10 +973,11 @@ describe("work family — controls (owner and plain member keep access)", () => 
   it("[projects.route.ts] DELETE /projects/:projectId/members/:memberId — owner + project admin keep access", async () => {
     await promoteMemberOnProject();
     // DELETE is destructive: each fire removes a membership row created just
-    // for it, so the second fire still meets an existing row.
+    // for it, so the second fire still meets an existing row. This person sees
+    // every project anyway, so nothing closes and no confirmation is asked.
     await runControls("remove project member", world, async () => {
       const pm = await prisma.projectMember.create({
-        data: { projectId: rows.aProjectId, userId: rows.aGuestId, role: "MEMBER" },
+        data: { projectId: rows.aProjectId, userId: world.a.limited.id, role: "MEMBER" },
       });
       return app.inject({ method: "DELETE", url: `/projects/${rows.aProjectId}/members/${pm.id}` });
     });
@@ -1031,59 +1048,23 @@ describe("work family — controls (owner and plain member keep access)", () => 
     expect(owner.body).toContain(rows.aReportTemplateId);
   });
 
-  it("[reports.route.ts] GET /reports/:reportId/snapshots — owner+member keep access", async () => {
-    const { owner } = await runControls("list report snapshots", world, () =>
-      app.inject({ method: "GET", url: `/reports/${rows.aReportId}/snapshots` }),
-    );
-    expect(owner.body).toContain(rows.aWidgetId);
-  });
-
-  it("[reports.route.ts] POST /reports/:reportId/snapshots — owner+member keep access", async () => {
-    await runControls("create report snapshot", world, () =>
-      app.inject({ method: "POST", url: `/reports/${rows.aReportId}/snapshots` }),
-    );
-  });
-
-  it("[reports.route.ts] GET /reports/:reportId/snapshots/:widgetId/trend — owner+member keep access", async () => {
-    const { owner } = await runControls("widget trend", world, () =>
-      app.inject({ method: "GET", url: `/reports/${rows.aReportId}/snapshots/${rows.aWidgetId}/trend` }),
-    );
-    expect(owner.body).toContain("Historical");
-  });
-
-  // R23 (spec 078 T112): the schedule routes answer 410 NOT_AVAILABLE until
-  // their worker is real, so "keep access" for entitled members is now the
-  // Gone answer rather than a 2xx (the guard still refuses outsiders 404 and
-  // capability-stripped members 403 — covered by the attack/rights cases).
-  it("[reports.route.ts] PUT /reports/:reportId/schedule — owner+member get 410 NOT_AVAILABLE", async () => {
-    for (const actor of [world.a.owner, world.a.member]) {
-      setActingUser(actor);
-      const res = await app.inject({
-        method: "PUT",
-        url: `/reports/${rows.aReportId}/schedule`,
-        payload: { frequency: "weekly", enabled: true },
-      });
-      expect(res.statusCode).toBe(410);
-      expect(res.json().error.code).toBe("NOT_AVAILABLE");
+  it("[report-snapshots.route.ts] reads — owner+member keep access", async () => {
+    for (const url of [
+      `/reports/${rows.aReportId}/schedule`,
+      `/reports/${rows.aReportId}/snapshots`,
+      `/reports/${rows.aReportId}/snapshots/${rows.aSnapshotDay}`,
+      `/reports/${rows.aReportId}/history/${rows.aWidgetId}`,
+    ]) {
+      await runControls(url, world, () => app.inject({ method: "GET", url }));
     }
   });
 
-  it("[reports.route.ts] GET /reports/:reportId/schedule — owner+member get 410 NOT_AVAILABLE", async () => {
-    for (const actor of [world.a.owner, world.a.member]) {
-      setActingUser(actor);
-      const res = await app.inject({ method: "GET", url: `/reports/${rows.aReportId}/schedule` });
-      expect(res.statusCode).toBe(410);
-      expect(res.json().error.code).toBe("NOT_AVAILABLE");
-    }
-  });
-
-  it("[reports.route.ts] DELETE /reports/:reportId/schedule — owner+member get 410 NOT_AVAILABLE", async () => {
-    for (const actor of [world.a.owner, world.a.member]) {
-      setActingUser(actor);
-      const res = await app.inject({ method: "DELETE", url: `/reports/${rows.aReportId}/schedule` });
-      expect(res.statusCode).toBe(410);
-      expect(res.json().error.code).toBe("NOT_AVAILABLE");
-    }
+  it("[report-snapshots.route.ts] writes — owner+member keep access", async () => {
+    await runControls("turn saving on", world, () =>
+      app.inject({ method: "PUT", url: `/reports/${rows.aReportId}/schedule`, payload: { frequency: "daily", timeZone: "UTC" } }),
+    );
+    await runControls("save now", world, () => app.inject({ method: "POST", url: `/reports/${rows.aReportId}/snapshots` }));
+    await runControls("turn saving off", world, () => app.inject({ method: "DELETE", url: `/reports/${rows.aReportId}/schedule` }));
   });
 
   it("[reports.route.ts] PUT /reports/:reportId/widgets/layout — owner+member keep access", async () => {

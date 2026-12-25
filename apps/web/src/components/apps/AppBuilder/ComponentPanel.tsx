@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Plus, Pencil, Trash2, ClipboardList, Folder, Workflow, Calendar, FileText, Zap } from "lucide-react";
 import type { AppComponent, AppComponentKind } from "@axon/shared-types";
 import { useDeleteComponent, useUpdateComponent } from "../../../hooks/useAppBuilder";
+import { componentText } from "../../../lib/closed-app-parts";
 import { ComponentPicker } from "./ComponentPicker";
 
 const KIND_ICON: Record<AppComponentKind, typeof Folder> = {
@@ -36,7 +37,7 @@ export function ComponentPanel({
 
   const startEdit = (c: AppComponent) => {
     setEditingId(c.id);
-    setEditLabel(c.label);
+    setEditLabel(c.label ?? "");
   };
 
   const saveEdit = async () => {
@@ -91,7 +92,7 @@ export function ComponentPanel({
                   className="flex-1 px-2 py-0.5 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded"
                 />
               ) : (
-                <span className="flex-1 truncate text-sm">{c.label}</span>
+                <span className={`flex-1 truncate text-sm ${c.closed ? "text-text-muted" : ""}`}>{componentText(c)}</span>
               )}
               <span className="text-[10px] uppercase text-[var(--color-text-muted)]">{c.kind.replace("_", " ")}</span>
               {isPrimary && (
@@ -99,18 +100,20 @@ export function ComponentPanel({
               )}
               {canEdit && !editing && (
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
-                  <button
-                    type="button"
-                    onClick={() => startEdit(c)}
-                    className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
-                    title="Rename"
-                  >
-                    <Pencil size={11} />
-                  </button>
+                  {!c.closed && (
+                    <button
+                      type="button"
+                      onClick={() => startEdit(c)}
+                      className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
+                      title="Rename"
+                    >
+                      <Pencil size={11} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      if (confirm(`Remove "${c.label}" from this app? The underlying ${c.kind} will not be deleted.`)) {
+                      if (confirm(`Remove ${c.label === null ? "this component" : `"${c.label}"`} from this app? The underlying ${c.kind} will not be deleted.`)) {
                         void deleteComponent.mutate(c.id);
                       }
                     }}

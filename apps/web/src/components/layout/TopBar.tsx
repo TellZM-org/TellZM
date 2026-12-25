@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useSignOut, useUser } from "@edition/auth";
 import { Share2, ChevronRight, Menu, Database, LayoutGrid, Plug, Settings, Shield, Tag, Play, Building2, Check, CloudDownload, Trash2 } from "lucide-react";
 import { useActiveCompany } from "../../hooks/useActiveCompany";
-import { useWorkspaces } from "../../hooks/useWorkspace";
+import { useIsGuest, useWorkspaces } from "../../hooks/useWorkspace";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { NotificationCenter } from "./NotificationCenter";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -27,11 +27,12 @@ const VIEW_TABS = [
   { label: "Calendar", slug: "calendar" },
 ];
 
-function extractProjectPath(pathname: string): { workspaceSlug: string; projectId: string; currentView: string } | null {
-  // Pattern: /[workspaceSlug]/projects/[projectId]/[view]
-  const match = pathname.match(/^\/([^/]+)\/projects\/([^/]+)\/([^/]+)/);
-  if (!match) return null;
-  return { workspaceSlug: match[1]!, projectId: match[2]!, currentView: match[3]! };
+/** The project in the address, with or without the company in front: where its views start, and the one that is open. */
+function openProjectView(pathname: string): { base: string; currentView: string } | null {
+  const { companyPrefix, workspaceSlug, rest } = parseRoute(pathname);
+  const [module, projectId, currentView] = rest;
+  if (module !== "projects" || !projectId || !currentView) return null;
+  return { base: `${companyPrefix ? `/${companyPrefix}` : ""}/${workspaceSlug}/projects/${projectId}`, currentView };
 }
 
 // Friendly labels for the second URL segment ("module" parent in the breadcrumb).
@@ -106,7 +107,7 @@ export function TopBar() {
       if (targetCompany && first) router.push(`/${targetCompany.slug}/${first.slug}`);
     }
   }
-  const projectContext = extractProjectPath(pathname);
+  const projectView = openProjectView(pathname);
 
   const { data: meData } = useQuery({
     queryKey: ["me-admin"],
@@ -167,6 +168,7 @@ export function TopBar() {
     staleTime: 5 * 60_000,
   });
   const workspaceIdForApps = workspacesList?.find((w) => w.slug === workspaceSlug)?.id ?? null;
+  const isGuest = useIsGuest(workspaceIdForApps ?? undefined);
 
   // "+ Start" palette — Cmd+Shift+P or click the header button.
   const [startOpen, setStartOpen] = useState(false);
@@ -429,9 +431,10 @@ export function TopBar() {
   }
 
   return (
-    <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4">
-      {/* Mobile hamburger + Breadcrumb */}
-      <div className="flex items-center gap-1 text-sm">
+    // The views of a project have a line of their own until the window is wide enough for one line.
+    <header className="min-h-12 shrink-0 border-b border-border bg-surface flex flex-wrap items-center gap-x-3 px-4 xl:flex-nowrap">
+      {/* Mobile hamburger + Breadcrumb; a long breadcrumb scrolls and does not push the actions out of the window. */}
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap text-sm [scrollbar-width:none]">
         <button
           type="button"
           className="md:hidden p-1.5 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors mr-1"
@@ -440,6 +443,7 @@ export function TopBar() {
             if (typeof toggle === "function") (toggle as () => void)();
           }}
           aria-label="Toggle menu"
+          data-guide="open-menu"
         >
           <Menu size={18} />
         </button>
@@ -453,7 +457,7 @@ export function TopBar() {
               <Building2 size={12} />
               <span className="max-w-[140px] truncate">{breadcrumbCompany.name}</span>
             </Link>
-            {workspaceSlug && <ChevronRight size={14} className="text-text-muted" />}
+            {workspaceSlug && <ChevronRight size={14} className="shrink-0 text-text-muted" />}
           </>
         )}
         {/* Company-prefixed like every other crumb. This one alone built
@@ -477,7 +481,7 @@ export function TopBar() {
           const className = `${isLast ? "text-text font-medium" : "text-text-muted hover:text-text"} ${c.truncate ? "truncate max-w-[240px]" : "capitalize"} transition-colors`;
           return (
             <span key={i} className="flex items-center gap-1">
-              <ChevronRight size={14} className="text-text-muted" />
+              <ChevronRight size={14} className="shrink-0 text-text-muted" />
               {c.href && !isLast ? (
                 <Link href={c.href} className={className} title={c.label}>
                   {c.label}
@@ -493,30 +497,32 @@ export function TopBar() {
       </div>
 
       {/* Center: View tabs (only show in project context) */}
-      {projectContext && (
-        <div className="flex items-center gap-1 bg-surface-2 rounded-lg p-0.5">
-          {VIEW_TABS.map((tab) => {
-            const isActive = projectContext.currentView === tab.slug;
-            const href = `/${projectContext.workspaceSlug}/projects/${projectContext.projectId}/${tab.slug}`;
-            return (
-              <Link
-                key={tab.slug}
-                href={href}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors no-underline ${
-                  isActive
-                    ? "bg-surface text-text shadow-sm"
-                    : "text-text-muted hover:text-text"
-                }`}
-              >
-                {tab.label}
-              </Link>
-            );
-          })}
-        </div>
+      {projectView && (
+        <nav aria-label="Views of the project" className="order-last w-full overflow-x-auto pb-2 [scrollbar-width:none] xl:order-none xl:w-auto xl:pb-0">
+          <div className="flex w-fit items-center gap-1 bg-surface-2 rounded-lg p-0.5" data-guide="project-views">
+            {VIEW_TABS.map((tab) => {
+              const isActive = projectView.currentView === tab.slug;
+              return (
+                <Link
+                  key={tab.slug}
+                  href={`${projectView.base}/${tab.slug}`}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition-colors no-underline ${
+                    isActive
+                      ? "bg-surface text-text shadow-sm"
+                      : "text-text-muted hover:text-text"
+                  }`}
+                >
+                  {tab.label}
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
       )}
 
       {/* Right: Actions */}
-      <div className="flex items-center gap-2">
+      <div className="flex h-12 shrink-0 items-center gap-2">
         {workspaceIdForApps && (
           <button
             type="button"
@@ -550,6 +556,8 @@ export function TopBar() {
             <button
               ref={accountMenuTriggerRef}
               type="button"
+              aria-label="Your account"
+              data-guide="account"
               className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white text-xs font-bold"
             >
               {user?.firstName?.charAt(0) ?? user?.email?.charAt(0)?.toUpperCase() ?? "U"}
@@ -637,13 +645,15 @@ export function TopBar() {
                 <span className="text-[10px] text-text-muted uppercase tracking-wider">Workspace</span>
               </div>
 
-              <DropdownMenu.Item
-                className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
-                onSelect={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/data`)}
-              >
-                <Database size={14} className="text-text-muted" />
-                Data Tables
-              </DropdownMenu.Item>
+              {!isGuest && (
+                <DropdownMenu.Item
+                  className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
+                  onSelect={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/data`)}
+                >
+                  <Database size={14} className="text-text-muted" />
+                  Data Tables
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item
                 className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
                 onSelect={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/integrations`)}

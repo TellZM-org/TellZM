@@ -169,25 +169,27 @@ export function useSocketEvent(
   }, [event, stableHandler, ready]);
 }
 
-export function usePresencePing(view: string, taskId?: string | null) {
+export function usePresencePing(view: string) {
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
 
     const ping = () => {
-      socket.emit("presence:ping", { view, taskId: taskId ?? null });
+      socket.emit("presence:ping", { view });
     };
 
     ping();
     const interval = setInterval(ping, 30000);
 
     return () => clearInterval(interval);
-  }, [view, taskId]);
+  }, [view]);
 }
 
 export function useSocketReconnect(onReconnect: () => void) {
   const handlerRef = useRef(onReconnect);
   handlerRef.current = onReconnect;
+  // As in useSocketEvent: the socket may come after this hook, and a new one after a switch of workspaces.
+  const ready = useSocketReady();
 
   useEffect(() => {
     const socket = getSocket();
@@ -213,5 +215,5 @@ export function useSocketReconnect(onReconnect: () => void) {
       socket.off("disconnect", onDisconnect);
       socket.off("connect", onConnect);
     };
-  }, []);
+  }, [ready]);
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { DocsTexts } from "../../edition-types/docs";
 
 /** Must match apps/api/src/cli/run.ts COMMANDS keys. */
-const CLI_COMMANDS = new Set(["migrate", "owner-recover", "setup-code", "version"]);
+const CLI_COMMANDS = new Set(["migrate", "owner-recover", "schedules", "setup-code", "version"]);
 
 const WEB_ROOT = path.resolve(__dirname, "../../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "../..");

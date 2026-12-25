@@ -6,7 +6,8 @@ import { useTaskList } from "../../../src/hooks/useDashboard";
 import { useWorkspaces } from "../../../src/hooks/useWorkspace";
 import { TaskRow } from "../../../src/components/dashboard/TaskRow";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "../../../src/lib/api-client";
+import { api, errorText } from "../../../src/lib/api-client";
+import { useToast } from "../../../src/components/ui/Toast";
 import { qk } from "../../../src/lib/queryKeys";
 import { Loader2, ListFilter } from "lucide-react";
 
@@ -37,6 +38,7 @@ export default function TasksPage() {
   const [page, setPage] = useState(1);
 
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const { data: workspaces } = useWorkspaces();
 
   const { data: tasks, isLoading } = useTaskList({
@@ -49,7 +51,11 @@ export default function TasksPage() {
   });
 
   const handleComplete = async (taskId: string) => {
-    await api.patch(`/tasks/${taskId}`, { status: "done" });
+    try {
+      await api.patch(`/tasks/${taskId}`, { status: "done" });
+    } catch (err) {
+      toast("error", errorText(err, "The task could not be completed."));
+    }
     void queryClient.invalidateQueries({ queryKey: qk.taskList() });
     void queryClient.invalidateQueries({ queryKey: qk.dashboard() });
   };

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api-client";
 import type { MyDashboardResponse } from "@axon/shared-types";
+import { taskPath } from "@axon/shared-types";
 import {
   CheckSquare,
   AlertTriangle,
@@ -173,7 +174,7 @@ export function MyWorkDashboard() {
                     {group.tasks.map((task) => (
                       <Link
                         key={task.id}
-                        href={`/${task.workspaceSlug}/projects/${task.projectSlug}/board`}
+                        href={taskPath(task.workspaceSlug, task.id)}
                         className="flex items-center justify-between px-3 py-2 rounded-md hover:bg-surface-2 transition-colors group no-underline"
                       >
                         <span className="text-sm text-text group-hover:text-accent transition-colors truncate">

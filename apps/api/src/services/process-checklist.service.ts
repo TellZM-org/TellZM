@@ -564,6 +564,7 @@ async function notifyReadyItems(prisma: PrismaClient, runId: string): Promise<nu
       typeKey: "checklist_item_ready",
       userId: ri.assigneeId!,
       workspaceId: ri.run.workspaceId,
+      about: { workspaceId: ri.run.workspaceId },
       title: `${ri.run.template.name} — ${ri.item.title}`,
       body: ri.item.description ?? "Ready to start",
       data: {

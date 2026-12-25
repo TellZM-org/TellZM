@@ -7,6 +7,7 @@ import { workspaceGuard, resolvePublicDomain } from "../lib/workspace-guard.js";
 import { clientAddress } from "../lib/client-address.js";
 import { publicReaderAddress } from "../services/page/page-publish.service.js";
 import * as publishService from "../services/page/page-publish.service.js";
+import { emitAboutPage } from "../services/page/page-live.js";
 import * as domainService from "../services/page/page-domain.service.js";
 import { emitEvent } from "../services/outbound-events/event-bus.js";
 
@@ -80,6 +81,7 @@ export default async function publishingRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { id: publishService.resolvePublishedPageOrPage, domainId: resolvePublicDomain },
+      opens: publishService.publicationInUrlOpens,
       rights: {
         "POST /workspaces/:workspaceId/publish": { capability: "access_settings" },
         "PATCH /published-pages/:id": { capability: "access_settings" },
@@ -121,7 +123,7 @@ export default async function publishingRoute(fastify: FastifyInstance) {
         input as Parameters<typeof publishService.publishPage>[4],
       );
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
-      fastify.socketService?.emitToWorkspace(request.params.workspaceId, "page:published", { publishedPage: result.data });
+      await emitAboutPage(fastify.prisma, pageId, "page:published");
       fireAndForget(emitEvent(fastify.prisma, request.params.workspaceId, "page.published", result.data), "publishing:page-published-event");
       return reply.status(201).send(success(result.data));
     },
@@ -223,7 +225,7 @@ export default async function publishingRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/published-pages",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await publishService.listPublishedPages(fastify.prisma, request.params.workspaceId);
+      const result = await publishService.listPublishedPages(fastify.prisma, request.params.workspaceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

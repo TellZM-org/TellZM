@@ -35,6 +35,7 @@ export async function resolveWhiteboardRoomAccess(
 export type WhiteboardRoomAccessCache = {
   /** The cached level while younger than the TTL, else a fresh one. `fresh` forces a new check. */
   get(whiteboardId: string, opts?: { fresh?: boolean }): Promise<WhiteboardAccessLevel>;
+  /** Also a lookup under way: it may have read the state before a change, so its answer is not kept. */
   forget(whiteboardId: string): void;
 };
 
@@ -84,11 +85,13 @@ export function createWhiteboardRoomAccessCache(
       if (failed !== undefined && now() - failed < failureTtlMs) {
         return Promise.reject(new Error("whiteboard access lookup failed recently"));
       }
-      const lookup = withTimeout(resolve(whiteboardId))
+      const lookup: Promise<WhiteboardAccessLevel> = withTimeout(resolve(whiteboardId))
         .then(
           (level) => {
-            failedAt.delete(whiteboardId);
-            entries.set(whiteboardId, { level, checkedAt: now() });
+            if (inflight.get(whiteboardId) === lookup) {
+              failedAt.delete(whiteboardId);
+              entries.set(whiteboardId, { level, checkedAt: now() });
+            }
             return level;
           },
           (err: unknown) => {
@@ -96,12 +99,15 @@ export function createWhiteboardRoomAccessCache(
             throw err;
           },
         )
-        .finally(() => inflight.delete(whiteboardId));
+        .finally(() => {
+          if (inflight.get(whiteboardId) === lookup) inflight.delete(whiteboardId);
+        });
       inflight.set(whiteboardId, lookup);
       return lookup;
     },
     forget(whiteboardId) {
       entries.delete(whiteboardId);
+      inflight.delete(whiteboardId);
       failedAt.delete(whiteboardId);
     },
   };

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { usePermissionAudit } from "../../hooks/usePermissions";
 import { Loader2, FileText, ArrowRight } from "lucide-react";
+import { closedEntryText, isClosedEntry } from "../../lib/closed-entry";
 
 const RESOURCE_TYPE_OPTIONS = [
   "All",
@@ -110,7 +111,7 @@ export default function PermissionAuditLog({
                   <span className="font-medium">{entry.subjectName}</span>
                   <span className="text-text-muted"> on </span>
                   <span className="text-accent">
-                    {entry.resourceType}
+                    {isClosedEntry(entry) ? closedEntryText(entry.resourceType) : entry.resourceType}
                   </span>
                 </div>
 

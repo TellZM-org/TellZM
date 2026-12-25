@@ -43,6 +43,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
         if (!scope.parentId) return true;
         return scheduleService.scheduleTemplateBelongsToWorkspace(prisma, scope.parentId, scope.workspaceId);
       },
+      opens: scheduleService.scheduleInUrlOpens,
       except: ["DELETE /page-schedules/:scheduleId"],
     }),
   );
@@ -66,7 +67,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/page-schedules",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await scheduleService.listSchedules(fastify.prisma, request.params.workspaceId);
+      const result = await scheduleService.listSchedules(fastify.prisma, request.params.workspaceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -86,10 +87,11 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     "/page-schedules/:scheduleId",
     {
       // Route-level guard (the plugin guard's except skips this route):
-      // membership + the §2a write right only — no belongs, so a schedule
+      // membership, an open destination and the §2a write right — no belongs, so a schedule
       // whose template is missing or foreign stays deletable by its members.
       preHandler: workspaceGuard({
         resolvers: { scheduleId: resolvePageSchedule },
+        opens: scheduleService.scheduleInUrlOpens,
         rights: { "DELETE /page-schedules/:scheduleId": { minRole: "MEMBER" } },
       }),
     },

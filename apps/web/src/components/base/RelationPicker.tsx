@@ -7,11 +7,20 @@ import type { BaseField, FieldValue, FieldTypeConfig, PublicFormField } from "@a
 import { useBaseTable, useBaseRecords } from "../../hooks/useBaseTables";
 import { api } from "../../lib/api-client";
 import { API_URL } from "../../lib/api-url";
+import { isClosedAnswer } from "../../lib/closed-answer";
+import { closedEntryText, isClosedEntry, type ClosedEntry } from "../../lib/closed-entry";
 
 type LinkEntry = { id: string; sourceRecordId: string; targetRecordId: string; fieldId: string };
 type LinksResponse = { outgoing: Array<LinkEntry & { targetRecord: { id: string; values: Record<string, unknown> } }>; incoming: Array<LinkEntry & { sourceRecord: { id: string; values: Record<string, unknown> } }> };
 
 
+
+/** `entity` is closed when the person cannot open it, and null when it is gone. */
+type CrossLink = {
+  link: { id: string; entityId: string | null; entityType?: string };
+  entity: { id: string; name: string; type: string } | ClosedEntry | null;
+};
+const isClosedLink = (entry: CrossLink): boolean => isClosedEntry(entry) || isClosedEntry(entry.entity);
 
 type Props = {
   field: BaseField | PublicFormField;
@@ -39,7 +48,7 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
   const isCrossEntity = !!targetType && ["project", "task", "section"].includes(targetType);
   const isPublicForm = !!publicFormToken;
 
-  const { data: targetTable } = useBaseTable(isCrossEntity || isPublicForm ? undefined : targetTableId);
+  const { data: targetTable, error: targetError } = useBaseTable(isCrossEntity || isPublicForm ? undefined : targetTableId);
   const { data: recordsPage } = useBaseRecords(isCrossEntity || isPublicForm ? undefined : targetTableId);
 
   const qc = useQueryClient();
@@ -47,7 +56,7 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
   // Cross-entity links
   const { data: crossLinks } = useQuery({
     queryKey: ["crossEntityLinks", "record", recordId, field.id],
-    queryFn: () => api.get<Array<{ link: { id: string; entityId: string }; entity: { id: string; name: string; type: string } }>>(`/cross-entity-links?recordId=${recordId}&fieldId=${field.id}`),
+    queryFn: () => api.get<CrossLink[]>(`/cross-entity-links?recordId=${recordId}&fieldId=${field.id}`),
     enabled: !!isCrossEntity && !!recordId,
   });
 
@@ -164,9 +173,14 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
   const crossLinkedIds = useMemo<Map<string, string>>(() => {
     if (!isCrossEntity || !crossLinks) return new Map();
     const map = new Map<string, string>();
-    for (const cl of crossLinks) map.set(cl.link.entityId, cl.link.id);
+    for (const cl of crossLinks) {
+      if (!isClosedLink(cl) && cl.link.entityId !== null) map.set(cl.link.entityId, cl.link.id);
+    }
     return map;
   }, [isCrossEntity, crossLinks]);
+
+  // Shown without a name, and nobody takes away what they cannot see.
+  const closedLinks = isCrossEntity ? (crossLinks ?? []).filter(isClosedLink) : [];
 
   const m2mLinkedIds = useMemo<Map<string, string>>(() => {
     if (isCrossEntity) return crossLinkedIds;
@@ -193,7 +207,7 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
   const displayFor = (id: string): string => {
     if (isCrossEntity) {
       const cl = crossLinks?.find((c) => c.link.entityId === id);
-      if (cl) return cl.entity.name;
+      if (cl?.entity && !isClosedEntry(cl.entity)) return cl.entity.name;
       const eo = entityOptions?.find((e) => e.id === id);
       if (eo) return eo.name;
       return id.slice(0, 8);
@@ -279,6 +293,9 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
     }
   };
 
+  // The entry is of a space, the other end in a data table that is closed to this person.
+  if (isClosedAnswer(targetError)) return <span className="px-2 py-1 text-sm text-text-muted">Not available to you</span>;
+
   return (
     <div className="relative" ref={containerRef}>
       <button
@@ -286,7 +303,15 @@ export function RelationPicker({ field, value, recordId, workspaceId, publicForm
         onClick={() => setOpen((o) => !o)}
         className="w-full text-left px-2 py-1 hover:bg-surface-2 flex flex-wrap gap-1 min-h-[28px]"
       >
-        {selectedIds.length === 0 ? (
+        {closedLinks.map((cl) => (
+          <span
+            key={cl.link.id}
+            className="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded border border-border text-text-muted italic"
+          >
+            {closedEntryText(cl.link.entityType ?? targetType)}
+          </span>
+        ))}
+        {selectedIds.length === 0 && closedLinks.length === 0 ? (
           <span className="text-text-muted text-xs italic">— pick a record —</span>
         ) : (
           selectedIds.map((id) => {

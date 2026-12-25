@@ -15,11 +15,7 @@ import type {
 import type { ServiceResult } from "../../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import { hasCapability } from "../permission-resolver.service.js";
-import {
-  addRepeatableSync,
-  removeRepeatableSync,
-  enqueueImmediateSync,
-} from "./queue.js";
+import { bringScheduleInLine, enqueueImmediateSync } from "./queue.js";
 
 type MappingRow = {
   id: string;
@@ -172,7 +168,7 @@ export async function createPullMapping(
     },
   });
 
-  await addRepeatableSync(row.id, input.config.intervalMinutes);
+  await bringScheduleInLine(prisma, row.id);
   await enqueueImmediateSync(row.id);
 
   return {
@@ -227,10 +223,8 @@ export async function updateMapping(
     data: { config: newConfig as unknown as object },
   });
 
-  if (patch.intervalMinutes && patch.intervalMinutes !== config.intervalMinutes) {
-    await removeRepeatableSync(mappingId, config.intervalMinutes);
-    await addRepeatableSync(mappingId, newConfig.intervalMinutes);
-  }
+  // A paused sync has no schedule; resuming it takes the new interval from the configuration.
+  await bringScheduleInLine(prisma, mappingId);
 
   return {
     data: toMapping(updated as unknown as MappingRow, existing.integration.createdById),
@@ -246,12 +240,11 @@ export async function pauseMapping(
     include: { integration: true },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Mapping not found" };
-  const config = existing.config as unknown as GoogleSheetsMappingConfig;
-  await removeRepeatableSync(mappingId, config.intervalMinutes);
   const updated = await prisma.integrationMapping.update({
     where: { id: mappingId },
     data: { status: "paused" },
   });
+  await bringScheduleInLine(prisma, mappingId);
   return {
     data: toMapping(updated as unknown as MappingRow, existing.integration.createdById),
   };
@@ -266,12 +259,11 @@ export async function resumeMapping(
     include: { integration: true },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Mapping not found" };
-  const config = existing.config as unknown as GoogleSheetsMappingConfig;
-  await addRepeatableSync(mappingId, config.intervalMinutes);
   const updated = await prisma.integrationMapping.update({
     where: { id: mappingId },
     data: { status: "active" },
   });
+  await bringScheduleInLine(prisma, mappingId);
   return {
     data: toMapping(updated as unknown as MappingRow, existing.integration.createdById),
   };
@@ -285,11 +277,8 @@ export async function deleteMapping(
     where: { id: mappingId },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Mapping not found" };
-  const config = existing.config as unknown as GoogleSheetsMappingConfig;
-  if (config?.intervalMinutes) {
-    await removeRepeatableSync(mappingId, config.intervalMinutes);
-  }
   await prisma.integrationMapping.delete({ where: { id: mappingId } });
+  await bringScheduleInLine(prisma, mappingId);
   return { data: { mappingId, integrationId: existing.integrationId } };
 }
 

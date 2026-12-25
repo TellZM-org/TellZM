@@ -3,7 +3,6 @@ import { create } from "zustand";
 type PresenceState = {
   userId: string;
   view: string | null;
-  taskId: string | null;
   lastSeen: number;
 };
 
@@ -14,7 +13,7 @@ type WorkspaceStore = {
 
   setWorkspace: (workspace: Record<string, unknown>) => void;
   setMembers: (members: Record<string, unknown>[]) => void;
-  setPresence: (userId: string, data: { view: string | null; taskId?: string | null }) => void;
+  setPresence: (userId: string, data: { view: string | null }) => void;
   clearPresence: (userId: string) => void;
   cleanStalePresence: (maxAgeMs: number) => void;
 };
@@ -34,7 +33,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set) => ({
         [userId]: {
           userId,
           view: data.view,
-          taskId: data.taskId ?? null,
           lastSeen: Date.now(),
         },
       },

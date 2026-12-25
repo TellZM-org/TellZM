@@ -155,6 +155,19 @@ describe("PATCH /data-table-apis/:id", () => {
     await app.close();
   });
 
+  it("answers 404 to the owner once they have left the workspace or are a guest, for whom the table is closed", async () => {
+    const { id } = await createEndpoint({});
+    actingUserId = owner;
+    const app = await buildManageApp();
+    const rename = async () => (await app.inject({ method: "PATCH", url: `/data-table-apis/${id}`, payload: { name: "New" } })).statusCode;
+    const membership = { where: { workspaceId_userId: { workspaceId: wsId, userId: owner } } };
+    await prisma.workspaceMember.update({ ...membership, data: { isActive: false } });
+    expect(await rename()).toBe(404);
+    await prisma.workspaceMember.update({ ...membership, data: { role: "GUEST", isActive: true } });
+    expect(await rename()).toBe(404);
+    await app.close();
+  });
+
   it("refuses a non-owner non-admin table-accessor — 403 (VR-6)", async () => {
     const { id } = await createEndpoint({});
     actingUserId = member;

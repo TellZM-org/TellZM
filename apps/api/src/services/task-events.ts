@@ -5,12 +5,14 @@ import { getRealtimeSocketService } from "../lib/realtime-slot.js";
 import { reportError } from "../lib/instrument.js";
 import { emitEvent } from "./outbound-events/event-bus.js";
 import { publishWorkflowEvents, type EventOrigin, type PublishResult } from "./workflow/events.js";
+import { linksOf } from "./task-link.service.js";
+import { emitAboutTask, openTasksToAssignees, withTasksAbove } from "./task-live.js";
 import { cancelWaitingRuns } from "./workflow/waiting-runs.js";
 import { ITEM_DELETED } from "./workflow/run-reasons.js";
 
 // Task change publisher (spec 080, T022, R5). Every task change makes three
 // publications, all from here, so the routes and services do not repeat them:
-//   1. the live socket event to `workspace:<id>` (sender excluded when known)
+//   1. the live socket event to the people who can open the task (sender excluded when known)
 //   2. the outbound event (`emitEvent`), under the names that already exist
 //   3. the workflow events (contracts/events.md), with before, after and changed
 // Each one is guarded: a failing sink is reported and the other two still run.
@@ -199,58 +201,71 @@ export function deriveTaskWorkflowEvents(
   }
 }
 
-/** The socket event, as the task routes sent it before (plus the real `fromSection`). */
-function sendSocket(change: TaskChange, senderSocketId: string | undefined): void {
+/** The live event, to the people who can open the task (spec 086). A task that went to another project leaves the old one. */
+async function sendSocket(prisma: PrismaClient, change: TaskChange, senderSocketId: string | undefined): Promise<void> {
   const socket = getRealtimeSocketService();
   if (!socket) return;
   const task = change.task;
+  const about = { projectId: task.projectId, taskIds: await withTasksAbove(prisma, task) };
+  const send = (event: string, payload: unknown): void =>
+    socket.emitToProject(task.workspaceId, about, event, payload, senderSocketId);
+  if ("before" in change && change.before.parentTaskId !== task.parentTaskId) {
+    // Somebody who has the task it was under loses it from there.
+    const above = (await withTasksAbove(prisma, change.before)).filter((id) => id !== task.id);
+    about.taskIds = [...new Set([...about.taskIds, ...above])];
+  }
   switch (change.kind) {
     case "created":
-      socket.emitToWorkspace(task.workspaceId, "task:created", { task }, senderSocketId);
+      send("task:created", { task });
       return;
     case "updated":
-      socket.emitToWorkspace(
-        task.workspaceId,
-        "task:updated",
-        { taskId: task.id, changes: change.changes },
-        senderSocketId,
-      );
+      send("task:updated", { taskId: task.id, changes: change.changes });
       return;
-    case "moved":
-      socket.emitToWorkspace(
-        task.workspaceId,
-        "task:moved",
-        {
-          taskId: task.id,
-          fromSection: change.before.sectionId,
-          toSection: task.sectionId,
-          sortOrder: change.sortOrder,
-        },
-        senderSocketId,
-      );
+    case "moved": {
+      const { projectId } = change.before;
+      if (projectId !== task.projectId) {
+        socket.emitToProject(task.workspaceId, { projectId }, "task:left", { taskId: task.id, projectId }, senderSocketId);
+      }
+      send("task:moved", {
+        taskId: task.id,
+        // A section of another project can be closed to the people of this one.
+        fromSection: projectId === task.projectId ? change.before.sectionId : null,
+        toSection: task.sectionId,
+        sortOrder: change.sortOrder,
+      });
       return;
+    }
     case "deleted":
-      socket.emitToWorkspace(
-        task.workspaceId,
-        "task:deleted",
-        { taskId: task.id, projectId: task.projectId },
-        senderSocketId,
-      );
+      send("task:deleted", { taskId: task.id, projectId: task.projectId });
       return;
   }
 }
 
+/** Assignees as the live rooms need them. A deleted task needs none: nothing more is sent about it. */
+const assignments = (changes: readonly TaskChange[]) =>
+  changes.flatMap((change) =>
+    change.kind === "deleted" ? [] : [{ task: change.task, ...("before" in change ? { before: change.before } : {}) }],
+  );
+
 /** The outbound events, under the names that already exist. A move has none today. */
 async function sendOutbound(prisma: PrismaClient, change: TaskChange): Promise<void> {
   const task = change.task;
+  // Which tasks a link leads to is for the person who made the subscription, so it is asked for each.
+  const hasLinks = [Reflect.get(task, "links"), Reflect.get(task, "linkedFrom")].some((ends) => Array.isArray(ends) && ends.length > 0);
+  const linksFor = hasLinks
+    ? async (creatorId: string) => {
+        const { outgoing, incoming } = await linksOf(prisma, task, creatorId);
+        return { links: outgoing, linkedFrom: incoming };
+      }
+    : undefined;
   switch (change.kind) {
     case "created":
-      await emitEvent(prisma, task.workspaceId, "task.created", task);
+      await emitEvent(prisma, task.workspaceId, "task.created", task, linksFor);
       return;
     case "updated":
-      await emitEvent(prisma, task.workspaceId, "task.updated", task);
+      await emitEvent(prisma, task.workspaceId, "task.updated", task, linksFor);
       if (change.changed.includes("status") && DONE_STATUS.test(task.status)) {
-        await emitEvent(prisma, task.workspaceId, "task.completed", task);
+        await emitEvent(prisma, task.workspaceId, "task.completed", task, linksFor);
       }
       return;
     case "moved":
@@ -275,11 +290,8 @@ export async function publishTaskChange<T extends TaskSnapshot>(
 ): Promise<TaskPublishResult> {
   const context = contextOf(change);
 
-  try {
-    sendSocket(change, opts.senderSocketId);
-  } catch (err) {
-    reportError(err, { tags: { ...context, sink: "socket" } });
-  }
+  await openTasksToAssignees(assignments([change]));
+  await socketSink(prisma, change, opts.senderSocketId);
 
   if (opts.deferSinks) {
     // Background: nothing awaits these, so a sink that never returns cannot hold the request.
@@ -299,6 +311,15 @@ export async function publishTaskChange<T extends TaskSnapshot>(
 /** The tags every report from one change carries. */
 function contextOf(change: TaskChange): { area: string; kind: string; taskId: string; workspaceId: string } {
   return { area: "task-publish", kind: change.kind, taskId: change.task.id, workspaceId: change.task.workspaceId };
+}
+
+/** The live event of one change. Never throws. */
+async function socketSink(prisma: PrismaClient, change: TaskChange, senderSocketId: string | undefined): Promise<void> {
+  try {
+    await sendSocket(prisma, change, senderSocketId);
+  } catch (err) {
+    reportError(err, { tags: { ...contextOf(change), sink: "socket" } });
+  }
 }
 
 /** The outbound sink for one change. Never throws. */
@@ -341,13 +362,8 @@ export async function publishTaskChanges<T extends TaskSnapshot>(
   changes: TaskChange<T>[],
   opts: PublishTaskChangeOptions = {},
 ): Promise<TaskPublishResult> {
-  for (const change of changes) {
-    try {
-      sendSocket(change, opts.senderSocketId);
-    } catch (err) {
-      reportError(err, { tags: { ...contextOf(change), sink: "socket" } });
-    }
-  }
+  await openTasksToAssignees(assignments(changes));
+  for (const change of changes) await socketSink(prisma, change, opts.senderSocketId);
 
   const events = changes.flatMap((change) => deriveTaskWorkflowEvents(change));
   const tags = { area: "task-publish", sink: "workflow", batch: String(changes.length) };
@@ -364,22 +380,15 @@ export async function publishTaskChanges<T extends TaskSnapshot>(
 }
 
 /** Live comment change (ids only — no comment text on the wire). */
-export function publishTaskCommentEvent(
-  task: { taskId: string; workspaceId: string },
+export async function publishTaskCommentEvent(
+  prisma: PrismaClient,
+  taskId: string,
   payload: { commentId: string; action: "added" | "updated" | "deleted" },
   senderSocketId?: string,
-): void {
+): Promise<void> {
   try {
-    getRealtimeSocketService()?.emitToWorkspace(
-      task.workspaceId,
-      "task:updated",
-      {
-        taskId: task.taskId,
-        changes: { commentEvent: payload },
-      },
-      senderSocketId,
-    );
+    await emitAboutTask(prisma, taskId, "task:updated", { taskId, changes: { commentEvent: payload } }, senderSocketId);
   } catch (err) {
-    reportError(err, { tags: { area: "task-comment", sink: "socket", taskId: task.taskId } });
+    reportError(err, { tags: { area: "task-comment", sink: "socket", taskId } });
   }
 }

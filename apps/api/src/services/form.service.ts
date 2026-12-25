@@ -28,6 +28,7 @@ import { publishWorkflowEvents } from "./workflow/events.js";
 import { cancelWaitingRuns } from "./workflow/waiting-runs.js";
 import { ITEM_DELETED } from "./workflow/run-reasons.js";
 import { resolveOptions } from "./option-source.service.js";
+import { PROJECT_KINDS, followsProject, namesOfOpen } from "./linked-entity.service.js";
 import type { QuotaLogger, QuotaRedis } from "./data-table-api/daily-write-quota.js";
 import {
   consumeFormDailySubmissionQuota,
@@ -45,6 +46,7 @@ import {
   tryAcquireIdentifierLock,
   type FormLockRedis,
 } from "./base/public-form-hardening.js";
+import { createNotification } from "./notification.service.js";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -239,6 +241,7 @@ export async function listForms(
 export async function getForm(
   prisma: PrismaClient,
   formId: string,
+  viewerId: string,
 ): Promise<ServiceResult<unknown>> {
   const form = await prisma.form.findUnique({
     where: { id: formId },
@@ -250,7 +253,7 @@ export async function getForm(
   });
   if (!form || form.deletedAt) return { error: "NOT_FOUND", message: "Form not found" };
 
-  return { data: serializeForm(form) };
+  return { data: serializeForm(form, await linksFor(prisma, viewerId, form.workspaceId, form.links)) };
 }
 
 // ─── Get Form by Slug ────────────────────────────────────────
@@ -259,6 +262,7 @@ export async function getFormBySlug(
   prisma: PrismaClient,
   workspaceId: string,
   slug: string,
+  viewerId: string,
 ): Promise<ServiceResult<unknown>> {
   const form = await prisma.form.findFirst({
     where: { workspaceId, slug, deletedAt: null },
@@ -270,10 +274,29 @@ export async function getFormBySlug(
   });
   if (!form) return { error: "NOT_FOUND", message: "Form not found" };
 
-  return { data: serializeForm(form) };
+  return { data: serializeForm(form, await linksFor(prisma, viewerId, form.workspaceId, form.links)) };
 }
 
-function serializeForm(form: any) {
+type FormLinkDTO = { id: string; entityType: string; entityId: string | null; closed?: true; createdAt: string };
+
+/** What a form is linked to. A closed project or page stays in the list without its id (spec 086). */
+export async function linksFor(
+  prisma: PrismaClient,
+  viewerId: string,
+  workspaceId: string,
+  links: { id: string; entityType: string; entityId: string; createdAt: Date }[],
+): Promise<FormLinkDTO[]> {
+  const nameOf = await namesOfOpen(prisma, viewerId, workspaceId, links.map((l) => ({ type: l.entityType, id: l.entityId })));
+  return links.map((l) => {
+    const closed = followsProject(l.entityType) && nameOf({ type: l.entityType, id: l.entityId }) === null;
+    const createdAt = l.createdAt.toISOString();
+    return closed
+      ? { id: l.id, entityType: l.entityType, entityId: null, closed: true, createdAt }
+      : { id: l.id, entityType: l.entityType, entityId: l.entityId, createdAt };
+  });
+}
+
+function serializeForm(form: any, links: FormLinkDTO[]) {
   return {
     id: form.id,
     workspaceId: form.workspaceId,
@@ -289,12 +312,7 @@ function serializeForm(form: any) {
     fieldMappings: form.fieldMappings,
     layout: form.layout,
     settings: form.settings,
-    links: (form.links ?? []).map((l: any) => ({
-      id: l.id,
-      entityType: l.entityType,
-      entityId: l.entityId,
-      createdAt: l.createdAt.toISOString(),
-    })),
+    links,
     submissionCount: form._count?.submissions ?? 0,
     publishedAt: form.publishedAt?.toISOString() ?? null,
     // The maker: screens hide changes a role with "own" scope may not make.
@@ -865,9 +883,16 @@ export const submissionBelongsToForm: BelongsFn = async (
 
 // ─── Link / Unlink Form ──────────────────────────────────────
 
+/** Whether the person can open what a form is linked to or was opened from. Other kinds than those of projects are not asked. */
+async function entityOpens(prisma: PrismaClient, userId: string, workspaceId: string, type: string, id: string): Promise<boolean> {
+  if (!followsProject(type)) return true;
+  return (await namesOfOpen(prisma, userId, workspaceId, [{ type, id }]))({ type, id }) !== null;
+}
+
 export async function linkForm(
   prisma: PrismaClient,
   formId: string,
+  userId: string,
   entityType: string,
   entityId: string,
 ): Promise<ServiceResult<{ linkId: string }>> {
@@ -885,6 +910,9 @@ export async function linkForm(
     select: { id: true },
   });
   if (crossWorkspace) return { error: "NOT_FOUND", message: "Entity not found" };
+  if (!(await entityOpens(prisma, userId, form.workspaceId, entityType, entityId))) {
+    return { error: "NOT_FOUND", message: "Entity not found" };
+  }
 
   const link = await prisma.formLink.upsert({
     where: { formId_entityType_entityId: { formId, entityType, entityId } },
@@ -897,9 +925,14 @@ export async function linkForm(
 export async function unlinkForm(
   prisma: PrismaClient,
   formId: string,
+  userId: string,
   entityType: string,
   entityId: string,
 ): Promise<ServiceResult<{ deleted: boolean }>> {
+  const form = await prisma.form.findUnique({ where: { id: formId }, select: { workspaceId: true } });
+  if (!form || !(await entityOpens(prisma, userId, form.workspaceId, entityType, entityId))) {
+    return { error: "NOT_FOUND", message: "Link not found" };
+  }
   // The entity id arrives in the BODY, so the URL guard cannot see it (§2
   // item 5): a member of the form's workspace unlinking an id that is not
   // linked to THIS form gets the same 404 as a missing id, so the body cannot
@@ -916,11 +949,14 @@ export async function submitForm(
   formId: string,
   userId: string,
   values: Record<string, unknown>,
-  source?: { type: string; entityId: string; entityName: string },
+  openedFrom?: { type: string; entityId: string; entityName: string },
   language?: string,
 ): Promise<ServiceResult<{ submissionId: string; recordId: string }>> {
   const form = await prisma.form.findUnique({ where: { id: formId } });
   if (!form || form.deletedAt) return { error: "NOT_FOUND", message: "Form not found" };
+  // A project or page the person cannot open is not noted as the place they came from.
+  const source =
+    openedFrom && (await entityOpens(prisma, userId, form.workspaceId, openedFrom.type, openedFrom.entityId)) ? openedFrom : undefined;
 
   const fields = form.fields as FormFieldDef[];
   const mappings = form.fieldMappings as FieldMapping[];
@@ -983,17 +1019,15 @@ export async function submitForm(
   if (settings.notifyRecipients) {
     for (const rid of settings.notifyRecipients) recipientIds.add(rid);
   }
-  for (const rid of recipientIds) {
-    await prisma.notification.create({
-      data: {
-        userId: rid,
-        type: "form_submission",
-        title: `New submission on "${form.name}"`,
-        body: source ? `Submitted from ${source.type}: ${source.entityName}` : "A new form response was submitted",
-        data: { formId, submissionId: submission.id },
-      },
-    }).catch(() => {});
-  }
+  await createNotification(prisma, {
+    userIds: [...recipientIds],
+    type: "form_submission",
+    title: `New submission on "${form.name}"`,
+    // The name of a project, a task or a page can be closed to whoever gets this.
+    body: source && !followsProject(source.type) ? `Submitted from ${source.type}: ${source.entityName}` : "A new form response was submitted",
+    data: { formId, submissionId: submission.id },
+    about: { workspaceId: form.workspaceId },
+  }).catch(() => {});
 
   publishFormSubmitted(prisma, {
     workspaceId: form.workspaceId,
@@ -1047,9 +1081,37 @@ function publishFormSubmitted(
 
 // ─── List Submissions (with filters) ────────────────────────
 
+type Source = { sourceType: string | null; sourceEntityId: string | null; sourceEntityName: string | null };
+
+const OTHER_SOURCES: ReadonlySet<string> = new Set(["direct", "public_form", "routine", "process", "space"]);
+
+/**
+ * Submissions as the viewer may see them: where the form was opened from is hidden when that is a closed project or
+ * page (spec 086). The action "set submission status" writes the status over the kind, so an unknown kind is asked as
+ * each of the kinds that belong to projects.
+ */
+export async function hideClosedSources<T extends Source>(
+  prisma: PrismaClient,
+  viewerId: string,
+  workspaceId: string,
+  rows: readonly T[],
+): Promise<(T & { sourceClosed?: true })[]> {
+  const refsOf = ({ sourceType, sourceEntityId: id }: Source): { type: string; id: string }[] => {
+    if (id === null || sourceType === null || OTHER_SOURCES.has(sourceType)) return [];
+    return (followsProject(sourceType) ? [sourceType] : [...PROJECT_KINDS]).map((type) => ({ type, id }));
+  };
+  const nameOf = await namesOfOpen(prisma, viewerId, workspaceId, rows.flatMap(refsOf));
+  return rows.map((row) => {
+    const refs = refsOf(row);
+    if (refs.length === 0 || refs.some((ref) => nameOf(ref) !== null)) return row;
+    return { ...row, sourceEntityId: null, sourceEntityName: null, sourceClosed: true };
+  });
+}
+
 export async function listSubmissions(
   prisma: PrismaClient,
   formId: string,
+  viewerId: string,
   filters?: {
     limit?: number;
     cursor?: string;
@@ -1059,6 +1121,8 @@ export async function listSubmissions(
     dateTo?: string;
   },
 ): Promise<ServiceResult<{ items: unknown[]; nextCursor: string | null; total: number }>> {
+  const form = await prisma.form.findUnique({ where: { id: formId }, select: { workspaceId: true } });
+  if (!form) return { error: "NOT_FOUND", message: "Form not found" };
   const limit = filters?.limit ?? 50;
   const where: Prisma.FormSubmissionWhereInput = { formId };
   if (filters?.status) where.status = filters.status;
@@ -1081,7 +1145,7 @@ export async function listSubmissions(
   ]);
 
   const hasMore = submissions.length > limit;
-  const items = hasMore ? submissions.slice(0, limit) : submissions;
+  const items = await hideClosedSources(prisma, viewerId, form.workspaceId, hasMore ? submissions.slice(0, limit) : submissions);
   return {
     data: {
       items: items.map(s => ({
@@ -1097,6 +1161,7 @@ export async function listSubmissions(
         sourceType: s.sourceType,
         sourceEntityId: s.sourceEntityId,
         sourceEntityName: s.sourceEntityName,
+        ...(s.sourceClosed ? { sourceClosed: true } : {}),
         resultRecordId: s.resultRecordId,
         createdAt: s.createdAt.toISOString(),
         updatedAt: s.updatedAt.toISOString(),
@@ -1261,6 +1326,7 @@ export async function deleteSubmission(
 export async function exportSubmissionsCsv(
   prisma: PrismaClient,
   formId: string,
+  viewerId: string,
   filters?: { status?: SubmissionStatus; dateFrom?: string; dateTo?: string },
   language: "en" | "ar" | "both" = "en",
 ): Promise<ServiceResult<{ csv: string; count: number }>> {
@@ -1276,11 +1342,12 @@ export async function exportSubmissionsCsv(
     if (filters.dateTo) where.createdAt.lte = new Date(filters.dateTo);
   }
 
-  const submissions = await prisma.formSubmission.findMany({
+  const stored = await prisma.formSubmission.findMany({
     where,
     orderBy: { createdAt: "desc" },
     include: { submitter: { select: { name: true, email: true } } },
   });
+  const submissions = await hideClosedSources(prisma, viewerId, form.workspaceId, stored);
 
   // Build CSV header
   const headers: string[] = ["Submission ID", "Submitter", "Email", "Status", "Source", "Source Entity", "Submitted At"];
@@ -1418,10 +1485,12 @@ export async function getLinkedForms(
   // and a member lacking the right gets 403.
   if (links.length === 0) return { data: [] };
 
+  // A closed project or page answers like one without forms (spec 086).
   const readable = new Set<string>();
   let forbidden = false;
   for (const workspaceId of new Set(links.map((l) => l.form.workspaceId))) {
     if (await isActiveWorkspaceMember(prisma, workspaceId, userId)) {
+      if (!(await entityOpens(prisma, userId, workspaceId, entityType, entityId))) return { data: [] };
       if (await hasCapability(prisma, userId, workspaceId, "view_forms")) {
         readable.add(workspaceId);
       } else {
@@ -1598,7 +1667,7 @@ export async function loadPublicFormByToken(
     const { optionSourceId, ...rest } = f;
     let options = rest.options;
     if (optionSourceId) {
-      const resolved = await resolveOptions(prisma, optionSourceId, form.workspaceId);
+      const resolved = await resolveOptions(prisma, optionSourceId, form.workspaceId, null);
       if (!("error" in resolved)) options = resolved.data.map((i) => i.value);
     }
     projected.push({ ...rest, ...(options ? { options } : {}) });
@@ -1809,19 +1878,14 @@ export async function submitPublicForm(
     const recipientIds = new Set<string>();
     if (settings.notifyOwner) recipientIds.add(form.createdById);
     if (settings.notifyRecipients) for (const rid of settings.notifyRecipients) recipientIds.add(rid);
-    for (const rid of recipientIds) {
-      await prisma.notification
-        .create({
-          data: {
-            userId: rid,
-            type: "form_submission",
-            title: `New submission on "${form.name}"`,
-            body: "A new public form response was submitted",
-            data: { formId: form.id, submissionId: submission.id },
-          },
-        })
-        .catch(() => {});
-    }
+    await createNotification(prisma, {
+      userIds: [...recipientIds],
+      type: "form_submission",
+      title: `New submission on "${form.name}"`,
+      body: "A new public form response was submitted",
+      data: { formId: form.id, submissionId: submission.id },
+      about: { workspaceId: form.workspaceId },
+    }).catch(() => {});
 
     // `form.submitted` (FR-021). Anonymous: there is no actor.
     publishFormSubmitted(prisma, {

@@ -29,10 +29,11 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
   // plugin-level workspaceGuard resolves the link's record-side workspace and
   // requires an active membership, then the §2a write right ("member other than
   // guest") as minRole MEMBER. POST/GET carry every id in the body or query,
-  // which the guard cannot see — they are in `except` here and their ends are
-  // membership-checked by the assert* functions in cross-entity.service.ts,
-  // which the handlers call before touching the service. Every refusal before
-  // the right check is the same 404 body as a missing id.
+  // which the guard cannot see — they are in `except` here. The record side is
+  // membership-checked by the assert* functions in cross-entity.service.ts, the
+  // entity side by the service functions themselves (it must be open to the
+  // person). Every refusal before the right check is the same 404 body as a
+  // missing id.
   fastify.addHook(
     "preHandler",
     workspaceGuard({
@@ -49,13 +50,11 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
     const access = await crossEntityService.assertCreateLinkAccess(fastify.prisma, request.user.id, {
       recordId: data.recordId,
       fieldId: data.fieldId,
-      entityType: data.entityType,
-      entityId: data.entityId,
     });
     if (access) return reply.status(statusFor(access.error)).send(error(access.error, access.message));
     const refusal = await spaceRecordWriteRefusal(fastify.prisma, data.recordId, request.user.id, "contribute");
     if (refusal) return reply.status(403).send(error("FORBIDDEN", refusal));
-    const result = await crossEntityService.createCrossEntityLink(fastify.prisma, {
+    const result = await crossEntityService.createCrossEntityLink(fastify.prisma, request.user.id, {
       recordId: data.recordId,
       fieldId: data.fieldId,
       entityType: data.entityType,
@@ -88,23 +87,16 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
         fieldId,
       );
       if (access) return reply.status(statusFor(access.error)).send(error(access.error, access.message));
-      const result = await crossEntityService.listLinksByRecord(fastify.prisma, recordId, fieldId);
+      const result = await crossEntityService.listLinksByRecord(fastify.prisma, request.user.id, recordId, fieldId);
       if (isServiceError(result))
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     }
 
     if (entityType && entityId && workspaceId) {
-      const access = await crossEntityService.assertListLinksByEntityAccess(
-        fastify.prisma,
-        request.user.id,
-        entityType,
-        entityId,
-        workspaceId,
-      );
-      if (access) return reply.status(statusFor(access.error)).send(error(access.error, access.message));
       const result = await crossEntityService.listLinksByEntity(
         fastify.prisma,
+        request.user.id,
         entityType,
         entityId,
         workspaceId,

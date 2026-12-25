@@ -1,15 +1,13 @@
 import { prisma } from "@axon/db";
 import type { PrismaClient } from "@prisma/client";
 import type { PageSchedule } from "@prisma/client";
-import { pageScheduleQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { triggerSchedule } from "../services/page/page-schedule.service.js";
 import { isServiceError, isPlanError } from "../lib/service-result.js";
 import { checkCapabilityRunPause, notifyAutomationPausedOnce } from "../edition/entitlements.js";
 import { notifyLimitRefusalFromError } from "../services/automation-limit-notice.service.js";
 import { resolveRefusalRecipients } from "../services/notification-recipients.service.js";
-
-const CHECK_INTERVAL_MS = 60 * 1000;
+import { createNotification } from "../services/notification.service.js";
 
 /**
  * The tick pages through ALL due schedules in batches of this size (finding
@@ -142,14 +140,13 @@ async function handleFailure(client: PrismaClient, scheduleId: string, failures:
     });
     const schedule = await client.pageSchedule.findUnique({ where: { id: scheduleId } });
     if (schedule) {
-      await client.notification.create({
-        data: {
-          userId: schedule.createdById,
-          type: "schedule_error",
-          title: `Schedule "${schedule.name}" paused`,
-          body: `Paused after ${failures} consecutive failures`,
-          data: { scheduleId },
-        },
+      await createNotification(client, {
+        userIds: [schedule.createdById],
+        type: "schedule_error",
+        title: `Schedule "${schedule.name}" paused`,
+        body: `Paused after ${failures} consecutive failures`,
+        data: { scheduleId },
+        about: { workspaceId: schedule.workspaceId },
       });
     }
   } else {
@@ -160,8 +157,7 @@ async function handleFailure(client: PrismaClient, scheduleId: string, failures:
   }
 }
 
-pageScheduleQueue.add("check-schedules", {}, { repeat: { every: CHECK_INTERVAL_MS } });
-
+// The schedule stands in lib/schedules.ts.
 // Worker-level error reporting lives in the worker factory (T101).
 
 export default worker;

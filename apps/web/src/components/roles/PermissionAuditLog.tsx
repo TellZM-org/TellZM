@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History, Filter, ChevronLeft, ChevronRight } from "lucide-react";
+import { CAPABILITY_SCOPES } from "@axon/shared-types";
 import { api, ApiError } from "../../lib/api-client";
+import { closedEntryText, isClosedEntry } from "../../lib/closed-entry";
+import { PROJECT_SCOPE_WORDS } from "../../lib/project-scope-words";
 
 type AuditEntry = {
   id: string;
@@ -19,8 +22,8 @@ type AuditEntry = {
   resourceId: string | null;
   targetType: string | null;
   targetId: string | null;
-  before: Record<string, boolean> | null;
-  after: Record<string, boolean> | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
   createdAt: string;
 };
 
@@ -33,6 +36,12 @@ const ACTION_OPTIONS = [
   { value: "role_deleted", label: "Role deleted" },
   { value: "role_assigned_to_member", label: "Role assigned to member" },
   { value: "role_assigned_to_team", label: "Role assigned to team" },
+  { value: "role_person_added", label: "Person added to role" },
+  { value: "role_person_removed", label: "Person removed from role" },
+  { value: "team_member_removed", label: "Person removed from team" },
+  { value: "team_deleted", label: "Team deleted" },
+  { value: "project_member_added", label: "Person added to project" },
+  { value: "project_member_removed", label: "Person removed from project" },
 ];
 
 function formatAction(roleAction: string | null): string {
@@ -54,12 +63,22 @@ function formatDate(dateStr: string): string {
   });
 }
 
+/** "View Projects" in the words of the role editor; the other rights as they are stored. */
+function capabilityName(key: string): string {
+  return key === "view_projects" ? "View Projects" : key;
+}
+
+function valueText(key: string, value: unknown): string {
+  const scope = key === "view_projects" ? CAPABILITY_SCOPES.find((name) => name === value) : undefined;
+  return scope ? PROJECT_SCOPE_WORDS[scope] : String(value);
+}
+
 function CapabilityDiff({
   before,
   after,
 }: {
-  before: Record<string, boolean> | null;
-  after: Record<string, boolean> | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
 }) {
   if (!before && !after) return <span className="text-text-muted">-</span>;
 
@@ -68,7 +87,7 @@ function CapabilityDiff({
     ...Object.keys(after ?? {}),
   ]);
 
-  const changes: { key: string; from: boolean | undefined; to: boolean | undefined }[] = [];
+  const changes: { key: string; from: unknown; to: unknown }[] = [];
   for (const key of allKeys) {
     const fromVal = before?.[key];
     const toVal = after?.[key];
@@ -85,12 +104,12 @@ function CapabilityDiff({
     <div className="space-y-0.5 max-w-xs">
       {changes.slice(0, 5).map((c) => (
         <div key={c.key} className="text-xs flex items-center gap-1.5">
-          <span className="text-text-muted font-mono">{c.key}</span>
+          <span className="text-text-muted font-mono">{capabilityName(c.key)}</span>
           {c.from !== undefined && (
-            <span className="text-danger line-through">{String(c.from)}</span>
+            <span className="text-danger line-through">{valueText(c.key, c.from)}</span>
           )}
           {c.to !== undefined && (
-            <span className="text-success">{String(c.to)}</span>
+            <span className="text-success">{valueText(c.key, c.to)}</span>
           )}
         </div>
       ))}
@@ -263,7 +282,9 @@ export default function PermissionAuditLog({
                     </span>
                   </td>
                   <td className="px-4 py-3 text-text-muted text-xs">
-                    {entry.targetType && entry.targetId ? (
+                    {isClosedEntry(entry) ? (
+                      closedEntryText(entry.targetType ?? entry.resourceType)
+                    ) : entry.targetType && entry.targetId ? (
                       <span>
                         {entry.targetType}: {entry.targetId.slice(0, 8)}...
                       </span>

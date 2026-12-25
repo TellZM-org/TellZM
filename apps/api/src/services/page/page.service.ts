@@ -5,8 +5,11 @@ import { assertCanCreate } from "../../edition/entitlements.js";
 import type { PageDTO, CreatePageInput, UpdatePageInput, MovePageInput } from "@axon/shared-types";
 import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
+import { getPageAccess, getProjectAccess, pageWhere, projectWhere, type PageAccess } from "../project-access/index.js";
 import { checkPageAccess } from "./page-permission.service.js";
-import { notifyPageAccessChanged, notifyPagesAccessChanged } from "./live/access-notify.js";
+import { belowPage, hideClosedPlaces, isOpenProject, mayChangePagesOf, openPlace } from "./page-place.js";
+import { notifyPagesAccessChanged } from "./live/access-notify.js";
 import { createBlocksRaw, updateBlockRaw } from "./page-block.service.js";
 import { copiedRows } from "./document-rows.js";
 import type { Redis } from "ioredis";
@@ -55,6 +58,12 @@ function pageToDTO(row: PageRow, blocks?: unknown[]): PageDTO {
   };
 }
 
+async function pageFor(prisma: PrismaClient, userId: string, page: PageDTO): Promise<PageDTO> {
+  if (page.projectId === null && page.parentPageId === null) return page;
+  const [shown] = await hideClosedPlaces(prisma, await getPageAccess(prisma, userId, page.workspaceId), [page]);
+  return shown!;
+}
+
 // ─── Create ─────────────────────────────────────────────────
 
 export async function createPage(
@@ -70,19 +79,15 @@ export async function createPage(
     },
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
+  if (member.role === "GUEST") return GUEST_REFUSED;
 
   const gate = await assertCanCreate(prisma, { workspaceId: input.workspaceId }, "page", {
     actorUserId: input.ownerId,
   });
   if (!gate.ok) return gate.error;
 
-  // Validate parent page if provided
-  if (input.parentPageId) {
-    const parent = await prisma.page.findFirst({
-      where: { id: input.parentPageId, workspaceId: input.workspaceId, deletedAt: null },
-    });
-    if (!parent) return { error: "NOT_FOUND", message: "Parent page not found" };
-  }
+  const place = await openPlace(prisma, { ...input, userId: input.ownerId });
+  if ("error" in place) return place;
 
   // Calculate sortOrder if not provided
   let sortOrder = input.sortOrder ?? 0;
@@ -99,7 +104,7 @@ export async function createPage(
     data: {
       workspaceId: input.workspaceId,
       parentPageId: input.parentPageId ?? null,
-      projectId: input.projectId ?? null,
+      projectId: place.projectId,
       spaceId: input.spaceId ?? null,
       title: input.title ?? "",
       icon: input.icon ?? null,
@@ -118,8 +123,8 @@ export async function createPage(
 // ─── Get ────────────────────────────────────────────────────
 
 /**
- * One page with its blocks. With `viewerId`, the answer carries `canEdit`: the
- * answer of `checkPageAccess(edit)` for that person (spec 079 T029).
+ * One page with its blocks, for somebody who may read it (asked by the caller).
+ * `canEdit` is the answer of `checkPageAccess(edit)` for that person (spec 079 T029).
  *
  * A read writes nothing: a page with a live document is read as its rows are
  * (fix round 2 of phase 7, I-B). A tab handing its live changes over to REST
@@ -128,7 +133,7 @@ export async function createPage(
 export async function getPage(
   prisma: PrismaClient,
   pageId: string,
-  opts?: { viewerId?: string },
+  viewerId: string,
 ): Promise<ServiceResult<PageDTO>> {
   const page = await prisma.page.findFirst({
     where: { id: pageId, deletedAt: null },
@@ -136,9 +141,8 @@ export async function getPage(
   });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
 
-  const dto = pageToDTO(page, page.blocks);
-  if (opts?.viewerId === undefined) return { data: dto };
-  return { data: { ...dto, canEdit: await checkPageAccess(prisma, pageId, opts.viewerId, "edit") } };
+  const dto = await pageFor(prisma, viewerId, pageToDTO(page, page.blocks));
+  return { data: { ...dto, canEdit: await checkPageAccess(prisma, pageId, viewerId, "edit") } };
 }
 
 // ─── List ───────────────────────────────────────────────────
@@ -167,27 +171,18 @@ export async function listPages(
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
 
-  const limit = Math.min(opts?.limit ?? 50, 200);
-  const where: Prisma.PageWhereInput = {
-    workspaceId,
-    deletedAt: null,
-  };
-  if (opts?.status) {
-    where.status = opts.status;
-  } else {
-    where.status = { not: "archived" };
-  }
+  const access = await getPageAccess(prisma, userId, workspaceId);
+  if (opts?.projectId && !isOpenProject(access, opts.projectId)) return { data: { items: [], nextCursor: null } };
 
-  // Filter by parentPageId — if explicitly null, show root pages
-  if (opts?.parentPageId !== undefined) {
-    where.parentPageId = opts.parentPageId;
-  }
+  const limit = Math.min(opts?.limit ?? 50, 200);
+  const live: Prisma.PageWhereInput = { deletedAt: null, status: opts?.status ? opts.status : { not: "archived" } };
+  const where: Prisma.PageWhereInput = {};
   if (opts?.projectId) where.projectId = opts.projectId;
   if (opts?.spaceId) where.spaceId = opts.spaceId;
   if (opts?.cursor) where.id = { gt: opts.cursor };
 
   const pages = await prisma.page.findMany({
-    where,
+    where: pageWhere(access, live, where, opts?.parentPageId === undefined ? {} : belowPage(access, opts.parentPageId)),
     include: PAGE_INCLUDE,
     orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
     take: limit + 1,
@@ -197,23 +192,19 @@ export async function listPages(
   const items = hasMore ? pages.slice(0, limit) : pages;
   const nextCursor = hasMore ? items[items.length - 1]!.id : null;
 
-  if (!opts?.includeChildren) {
-    return { data: { items: items.map((p) => pageToDTO(p)), nextCursor } };
-  }
+  const roots = await hideClosedPlaces(prisma, access, items.map((p) => pageToDTO(p)));
+  if (!opts?.includeChildren) return { data: { items: roots, nextCursor } };
 
   // Build a children-of map across the whole workspace in a single query, then
   // walk the tree from each returned root page. Cheap for typical workspaces;
   // bounded by total non-deleted pages.
-  const treeWhere: Prisma.PageWhereInput = { workspaceId, deletedAt: null };
-  if (opts?.status) treeWhere.status = opts.status;
-  else treeWhere.status = { not: "archived" };
   const allPages = await prisma.page.findMany({
-    where: treeWhere,
+    where: pageWhere(access, live),
     include: PAGE_INCLUDE,
     orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
   });
-  const childrenByParent = new Map<string, PageRow[]>();
-  for (const p of allPages) {
+  const childrenByParent = new Map<string, PageDTO[]>();
+  for (const p of await hideClosedPlaces(prisma, access, allPages.map((row) => pageToDTO(row)))) {
     if (!p.parentPageId) continue;
     const arr = childrenByParent.get(p.parentPageId) ?? [];
     arr.push(p);
@@ -221,17 +212,13 @@ export async function listPages(
   }
 
   const SAFE_DEPTH = 20; // guard against any cycles
-  function withChildren(row: PageRow, depth: number): PageDTO {
-    const dto = pageToDTO(row);
-    if (depth >= SAFE_DEPTH) return dto;
-    const kids = childrenByParent.get(row.id);
-    if (kids && kids.length > 0) {
-      dto.childPages = kids.map((k) => withChildren(k, depth + 1));
-    }
-    return dto;
+  function withChildren(page: PageDTO, depth: number): PageDTO {
+    const kids = childrenByParent.get(page.id);
+    if (depth >= SAFE_DEPTH || !kids) return page;
+    return { ...page, childPages: kids.map((k) => withChildren(k, depth + 1)) };
   }
 
-  return { data: { items: items.map((p) => withChildren(p, 0)), nextCursor } };
+  return { data: { items: roots.map((p) => withChildren(p, 0)), nextCursor } };
 }
 
 // ─── Update ─────────────────────────────────────────────────
@@ -250,7 +237,7 @@ export async function updatePage(
     assignedToCompanyId: string | null;
   }>,
   /** The debounce handle of page.updated and the person who made the write (spec 080, T116). */
-  write: { redis?: Redis; actorId?: string | null } = {},
+  write: { redis?: Redis; actorId: string },
 ): Promise<ServiceResult<PageDTO>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
@@ -289,17 +276,17 @@ export async function updatePage(
   });
 
   // page.updated, debounced to once per 5 minutes per page (spec 080, T116). The write is committed.
-  await publishPageUpdated(prisma, write.redis, { pageId, workspaceId: page.workspaceId }, write.actorId ?? null);
+  await publishPageUpdated(prisma, write.redis, { pageId, workspaceId: page.workspaceId }, write.actorId);
 
   // Fire-and-forget debounced snapshot.
   fireAndForget(recordSnapshot(prisma, {
     entityType: "PAGE",
     entityId: pageId,
     source: "USER",
-    authorId: write.actorId ?? null,
+    authorId: write.actorId,
   }), "page:snapshot");
 
-  return { data: pageToDTO(updated) };
+  return { data: await pageFor(prisma, write.actorId, pageToDTO(updated)) };
 }
 
 // ─── Move ───────────────────────────────────────────────────
@@ -308,27 +295,21 @@ export async function movePage(
   prisma: PrismaClient,
   pageId: string,
   input: MovePageInput,
-  actorUserId?: string,
+  actorUserId: string,
 ): Promise<ServiceResult<PageDTO>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
 
-  // Destination gate (spec 078): when the acting user is known, a non-null
-  // destination must be a live page of the SAME workspace that the user can
-  // see. Otherwise the moved page would be planted inside another workspace's
-  // tree (or a foreign id would be dereferenced). Answered like a missing
-  // page. Internal callers (assistant tools, workers) omit actorUserId —
-  // they have already scoped the caller.
-  if (actorUserId && input.parentPageId) {
-    const dest = await prisma.page.findFirst({
-      where: { id: input.parentPageId, deletedAt: null },
-      select: { workspaceId: true },
-    });
-    if (!dest || dest.workspaceId !== page.workspaceId) {
-      return { error: "NOT_FOUND", message: "Page not found" };
-    }
-    const canReach = await checkPageAccess(prisma, input.parentPageId, actorUserId, "view");
-    if (!canReach) return { error: "NOT_FOUND", message: "Page not found" };
+  // The destination must be a page of the same workspace that the person can read, or a project that is open to them.
+  // Without either the page stays in its project.
+  const stays = !input.parentPageId && input.projectId === undefined;
+  const place = stays
+    ? { projectId: page.projectId }
+    : await openPlace(prisma, { ...input, workspaceId: page.workspaceId, userId: actorUserId });
+  if ("error" in place) return place;
+  // Taking a page out of its project opens it to other people: a share of the page is not enough for that.
+  if (place.projectId !== page.projectId && !(await mayChangePagesOf(prisma, page.projectId, actorUserId))) {
+    return { error: "FORBIDDEN", message: "Insufficient permissions" };
   }
 
   // Prevent circular parent references
@@ -355,29 +336,40 @@ export async function movePage(
     sortOrder = (last?.sortOrder ?? 0) + 1;
   }
 
-  const updated = await prisma.page.update({
-    where: { id: pageId },
-    data: {
-      parentPageId: input.parentPageId,
-      projectId: input.projectId !== undefined ? input.projectId : page.projectId,
-      spaceId: input.spaceId !== undefined ? input.spaceId : page.spaceId,
-      sortOrder,
-    },
-    include: PAGE_INCLUDE,
+  const otherProject = place.projectId === page.projectId ? null : await getProjectAccess(prisma, actorUserId, page.workspaceId);
+  const { updated, movedIds } = await prisma.$transaction(async (tx) => {
+    const updated = await tx.page.update({
+      where: { id: pageId },
+      data: {
+        parentPageId: input.parentPageId,
+        projectId: place.projectId,
+        spaceId: input.spaceId !== undefined ? input.spaceId : page.spaceId,
+        sortOrder,
+      },
+      include: PAGE_INCLUDE,
+    });
+    if (otherProject === null) return { updated, movedIds: [pageId] };
+    // Everything below goes along, deleted pages too. A page of a project closed to this person stays in that project.
+    const { ids: below } = await pagesBelow(tx, pageId, { deleted: true });
+    await tx.page.updateMany({
+      where: { id: { in: below }, OR: [{ projectId: null }, { projectId: page.projectId }, { project: projectWhere(otherProject) }] },
+      data: { projectId: place.projectId },
+    });
+    return { updated, movedIds: [pageId, ...below] };
   });
 
-  // A new parent can change who inherits access to the page.
-  notifyPageAccessChanged(pageId);
+  // Another project means other readers.
+  notifyPagesAccessChanged(movedIds);
 
   // Fire-and-forget debounced snapshot.
   fireAndForget(recordSnapshot(prisma, {
     entityType: "PAGE",
     entityId: pageId,
     source: "USER",
-    authorId: actorUserId ?? null,
+    authorId: actorUserId,
   }), "page:snapshot");
 
-  return { data: pageToDTO(updated) };
+  return { data: await pageFor(prisma, actorUserId, pageToDTO(updated)) };
 }
 
 // ─── Duplicate ──────────────────────────────────────────────
@@ -392,6 +384,9 @@ export async function duplicatePage(
     include: { blocks: { orderBy: BLOCK_LOAD_ORDER } },
   });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
+  // The copy stands beside the original. Outside a closed project it would open the content to everybody.
+  if (!(await mayChangePagesOf(prisma, page.projectId, userId))) return { error: "FORBIDDEN", message: "Insufficient permissions" };
+  if (!(await mayChangeWorkspace(prisma, page.workspaceId, userId))) return GUEST_REFUSED;
 
   const gate = await assertCanCreate(prisma, { workspaceId: page.workspaceId }, "page", {
     actorUserId: userId,
@@ -457,7 +452,7 @@ export async function duplicatePage(
     return newPage;
   });
 
-  return { data: pageToDTO(result) };
+  return { data: await pageFor(prisma, userId, pageToDTO(result)) };
 }
 
 // ─── Delete (soft) ──────────────────────────────────────────
@@ -471,16 +466,17 @@ export async function deletePage(
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
 
   const now = new Date();
+  const access = await getPageAccess(prisma, userId, page.workspaceId);
 
   const deletedIds = await prisma.$transaction(async (tx) => {
-    // Collect all descendant page IDs
-    const descendantIds = await collectDescendantPageIds(tx, pageId);
-    const allIds = [pageId, ...descendantIds];
+    const { ids, left } = await pagesBelow(tx, pageId, { openTo: access });
+    const allIds = [pageId, ...ids];
 
     await tx.page.updateMany({
       where: { id: { in: allIds } },
       data: { deletedAt: now, deletedById: userId },
     });
+    if (left.length > 0) await tx.page.updateMany({ where: { id: { in: left } }, data: { parentPageId: null } });
     return allIds;
   });
 
@@ -503,6 +499,7 @@ export async function deletePage(
 export async function restorePage(
   prisma: PrismaClient,
   pageId: string,
+  userId: string,
 ): Promise<ServiceResult<PageDTO>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: { not: null } } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found or not deleted" };
@@ -513,9 +510,11 @@ export async function restorePage(
     lte: new Date(page.deletedAt!.getTime() + 1000),
   };
 
+  const access = await getPageAccess(prisma, userId, page.workspaceId);
   const restoredIds = await prisma.$transaction(async (tx) => {
-    const descendantIds = await collectDescendantPageIds(tx, pageId, true);
-    const allIds = [pageId, ...descendantIds];
+    // A page of a project closed to this person stays in the bin, below its parent, for somebody who can open it.
+    const { ids } = await pagesBelow(tx, pageId, { deleted: true, openTo: access });
+    const allIds = [pageId, ...ids];
 
     await tx.page.updateMany({
       where: { id: { in: allIds }, deletedAt: matchWindow },
@@ -531,25 +530,35 @@ export async function restorePage(
   });
   if (!restored) return { error: "NOT_FOUND", message: "Page not found" };
 
-  return { data: pageToDTO(restored) };
+  return { data: await pageFor(prisma, userId, pageToDTO(restored)) };
 }
 
 // ─── Helpers ────────────────────────────────────────────────
 
-async function collectDescendantPageIds(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  prisma: any,
+/**
+ * Every page below a page. With `openTo`, pages of a project closed to that person stay behind with everything below
+ * them: `left` has the uppermost of them.
+ */
+async function pagesBelow(
+  db: Prisma.TransactionClient,
   parentId: string,
-  includeDeleted = false,
-): Promise<string[]> {
-  const where: Prisma.PageWhereInput = { parentPageId: parentId };
-  if (!includeDeleted) where.deletedAt = null;
-
-  const children = await prisma.page.findMany({ where, select: { id: true } });
-  const ids = children.map((c: { id: string }) => c.id);
-  for (const child of children) {
-    const grandchildren = await collectDescendantPageIds(prisma, child.id, includeDeleted);
-    ids.push(...grandchildren);
+  options: { deleted?: true; openTo?: PageAccess },
+): Promise<{ ids: string[]; left: string[] }> {
+  const { deleted, openTo } = options;
+  const children = await db.page.findMany({
+    where: { parentPageId: parentId, ...(deleted ? {} : { deletedAt: null }) },
+    select: { id: true, projectId: true },
+  });
+  const ids: string[] = [];
+  const left: string[] = [];
+  for (const { id, projectId } of children) {
+    if (openTo && projectId !== null && !isOpenProject(openTo, projectId)) {
+      left.push(id);
+      continue;
+    }
+    const below = await pagesBelow(db, id, options);
+    ids.push(id, ...below.ids);
+    left.push(...below.left);
   }
-  return ids;
+  return { ids, left };
 }

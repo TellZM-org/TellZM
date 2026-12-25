@@ -14,7 +14,7 @@ import type { Job } from "bullmq";
 import type { PrismaClient } from "@prisma/client";
 import type { DuplicateRequest, JobState, IdRegistry, ClonerModule, DuplicationReport } from "./types.js";
 import { PLAN_LIMIT_EXCEEDED } from "@axon/shared-types";
-import { authorizeDuplication } from "./access.js";
+import { authorizeDuplication, PROJECTS_CLOSED_MESSAGE } from "./access.js";
 import { assertDuplicationPreflight } from "./preflight.js";
 import { scheduleSeatSync } from "../../edition/entitlements.js";
 
@@ -52,7 +52,10 @@ export async function runDuplication(
       error:
         authz === "not_found"
           ? { code: "NOT_FOUND", message: "Source workspace or target company not found" }
-          : { code: "FORBIDDEN", message: "The actor no longer has access to duplicate this workspace" },
+          : {
+              code: "FORBIDDEN",
+              message: authz === "projects_closed" ? PROJECTS_CLOSED_MESSAGE : "The actor no longer has access to duplicate this workspace",
+            },
     };
   }
 

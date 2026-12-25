@@ -24,6 +24,8 @@ import { MarkAsProcessWizard } from "../../../../../src/components/process/MarkA
 import { BucketPicker } from "../../../../../src/components/buckets/BucketPicker";
 import { Markdown } from "../../../../../src/components/ui/Markdown";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { useViewOnly } from "../../../../../src/components/access/ViewOnly";
 
 type Project = {
   id: string;
@@ -70,6 +72,9 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
   const { data: tasks = [] } = useProjectTasks(params.projectId, { includeSubtasks: true });
   const { data: sections = [] } = useSections(params.projectId);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const isViewOnly = useViewOnly();
+  const { hasCapability } = useMyCapabilities(project?.workspaceId);
+  const settingsHref = `${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`;
 
   const stats = computeStats(tasks as unknown as Task[]);
 
@@ -84,7 +89,7 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
   if (isError || !project) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-2 text-sm text-text-muted">
-        <p className="text-danger">Project not found or you don&apos;t have access.</p>
+        <p className="text-danger">The project could not be loaded. Try again in a moment.</p>
         <Link
           href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects`}
           className="text-accent hover:text-accent-hover no-underline"
@@ -112,16 +117,12 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                   const deadlineMs = project.endDate ? new Date(project.endDate).getTime() : null;
                   const forecastMs = project.forecastDueDate ? new Date(project.forecastDueDate).getTime() : null;
                   const overrun = deadlineMs && forecastMs && forecastMs > deadlineMs;
-                  return (
-                    <Link
-                      href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs border no-underline transition-colors ${
-                        overrun
-                          ? "border-danger/40 bg-danger/10 text-danger hover:bg-danger/15"
-                          : "border-border bg-surface-2 text-text-muted hover:text-text"
-                      }`}
-                      title={overrun ? "Forecast is past the project deadline" : "Project deadline / forecast"}
-                    >
+                  const look = `inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs border no-underline transition-colors ${
+                    overrun ? "border-danger/40 bg-danger/10 text-danger" : "border-border bg-surface-2 text-text-muted"
+                  }`;
+                  const title = overrun ? "Forecast is past the project deadline" : "Project deadline / forecast";
+                  const dates = (
+                    <>
                       <CalendarIcon size={11} />
                       {project.endDate && (
                         <span>
@@ -133,6 +134,13 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                           {project.endDate ? "· " : ""}Forecast {new Date(project.forecastDueDate).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
                         </span>
                       )}
+                    </>
+                  );
+                  return isViewOnly ? (
+                    <span className={look} title={title}>{dates}</span>
+                  ) : (
+                    <Link href={settingsHref} className={`${look} ${overrun ? "hover:bg-danger/15" : "hover:text-text"}`} title={title}>
+                      {dates}
                     </Link>
                   );
                 })()}
@@ -154,7 +162,7 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                 <Workflow size={14} />
                 View process
               </Link>
-            ) : (
+            ) : !isViewOnly && hasCapability("manage_processes") && (
               <button
                 onClick={() => setWizardOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-text-muted hover:text-text border border-border rounded-lg hover:bg-surface-2 transition-colors"
@@ -163,13 +171,15 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                 Mark as process
               </button>
             )}
-            <Link
-              href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-text-muted hover:text-text border border-border rounded-lg hover:bg-surface-2 transition-colors"
-            >
-              <Settings size={14} />
-              Settings
-            </Link>
+            {!isViewOnly && (
+              <Link
+                href={settingsHref}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-text-muted hover:text-text border border-border rounded-lg hover:bg-surface-2 transition-colors"
+              >
+                <Settings size={14} />
+                Settings
+              </Link>
+            )}
           </div>
         </div>
 

@@ -15,6 +15,7 @@ import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDeta
 import { flattenTaskTree } from "../../../../../../src/lib/task-hierarchy";
 import { PRIORITY_FILL_TEXT } from "../../../../../../src/lib/priority-colors";
 import { api } from "../../../../../../src/lib/api-client";
+import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
 
 
 type Task = {
@@ -107,6 +108,7 @@ function assignLanes(tasks: Task[]): Task[][] {
 
 export default function TimelinePage(props: { params: Promise<{ projectId: string }> }) {
   const params = use(props.params);
+  const isViewOnly = useViewOnly();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [links, setLinks] = useState<TaskLink[]>([]);
@@ -651,24 +653,28 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
                             width,
                             height: LANE_HEIGHT - 8,
                             backgroundColor: color,
-                            cursor: isDragging ? "grabbing" : "grab",
+                            cursor: isViewOnly ? "default" : isDragging ? "grabbing" : "grab",
                           }}
                           title={`${task.title}${task.startDate ? ` | ${format(new Date(task.startDate), "MMM d")}` : ""}${task.dueDate ? ` → ${format(new Date(task.dueDate), "MMM d")}` : ""}`}
-                          onMouseDown={(e) => onMouseDownBar(e, task, "move")}
+                          onMouseDown={isViewOnly ? undefined : (e) => onMouseDownBar(e, task, "move")}
                         >
                           {/* Left resize handle */}
-                          <div
-                            className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-l-md"
-                            onMouseDown={(e) => onMouseDownBar(e, task, "resize-start")}
-                          />
+                          {!isViewOnly && (
+                            <div
+                              className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-l-md"
+                              onMouseDown={(e) => onMouseDownBar(e, task, "resize-start")}
+                            />
+                          )}
                           <div className="flex-1 px-2 truncate pointer-events-none">
                             {width > 60 ? task.title : ""}
                           </div>
                           {/* Right resize handle */}
-                          <div
-                            className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-r-md"
-                            onMouseDown={(e) => onMouseDownBar(e, task, "resize-end")}
-                          />
+                          {!isViewOnly && (
+                            <div
+                              className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-r-md"
+                              onMouseDown={(e) => onMouseDownBar(e, task, "resize-end")}
+                            />
+                          )}
                         </div>
                       );
                     }),

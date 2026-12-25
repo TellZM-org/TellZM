@@ -11,11 +11,7 @@ export default function SystemTasksPage(props: { params: Promise<{ workspaceSlug
       systemKey="tasks"
       title="Tasks (system)"
       description="Every task across every project you can access. Edit via the canonical Projects UI."
-      canonicalPath={(record) => {
-        const projectId = record.values["projectId"];
-        if (typeof projectId !== "string" || !projectId) return null;
-        return `/projects/${projectId}?taskId=${record.id}`;
-      }}
+      canonicalPath={(record) => `/tasks/${record.id}`}
     />
   );
 }

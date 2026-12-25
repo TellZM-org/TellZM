@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render as renderBare, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const { get } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -13,6 +14,11 @@ vi.mock("../../../lib/api-client", () => ({
 }));
 
 import { CommandPalette } from "../CommandPalette";
+
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderBare(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 describe("CommandPalette workspace search", () => {
   beforeEach(() => {

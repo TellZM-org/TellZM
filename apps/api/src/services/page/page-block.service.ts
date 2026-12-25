@@ -27,6 +27,7 @@ import {
 import { PendingWriteError, currentLiveDeps, liveDocOf, projectNow, type LivePlanner } from "./live/registry.js";
 import { routeBlockWrite, type OpaqueRowsWrite } from "./live/server-ops.js";
 import { newServerBlockId } from "./live/projection.js";
+import { buttonProjectRefusal } from "./page-place.js";
 import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
 import {
@@ -883,6 +884,8 @@ export async function insertBlock(
   if (!(await parentBlockIsOnPage(prisma, input.pageId, [input.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
+  const closed = await buttonProjectRefusal(prisma, input.pageId, input.createdById, [input]);
+  if (closed) return closed;
 
   const direction = input.keepDirection ? input.direction : insertDirection(input.direction);
   const source = { type: input.type, content: input.content, props: input.props, direction };
@@ -978,6 +981,8 @@ export async function insertBlocks(
   if (!(await parentBlockIsOnPage(prisma, input.pageId, [input.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
+  const closed = await buttonProjectRefusal(prisma, input.pageId, input.createdById, input.blocks);
+  if (closed) return closed;
 
   const ids = input.blocks.map(() => newServerBlockId());
   // Each block read once, before anything else, on one budget of filler cells (T076 C1).
@@ -1142,6 +1147,8 @@ export async function updateBlock(
   if (!(await parentBlockIsOnPage(prisma, block.pageId, [patch.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
+  const closed = await buttonProjectRefusal(prisma, block.pageId, patch.updatedById, [patch]);
+  if (closed) return closed;
   const contentPatch: BlockPatch = { type: patch.type, content: patch.content, props: patch.props, direction: patch.direction };
   let prebuilt: PrebuiltPatchRow | undefined;
   try {
@@ -1572,6 +1579,8 @@ export async function updateBlockAt(
 ): Promise<ServiceResult<PageBlockDTO>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
+  const closed = await buttonProjectRefusal(prisma, pageId, patch.updatedById, [patch]);
+  if (closed) return closed;
   const contentPatch: BlockPatch = { type: patch.type, content: patch.content, props: patch.props };
   let targetId: string | null = null;
   /** Whether `targetId` came from the live attempt (the fallback then never looks the index up again). */
@@ -1668,6 +1677,8 @@ export async function batchMutate(
   if (!(await parentBlockIsOnPage(prisma, pageId, parentIds))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
+  const closed = await buttonProjectRefusal(prisma, pageId, userId, operations.flatMap((op) => (op.op === "delete" ? [] : [op.data])));
+  if (closed) return closed;
 
   // Every block the batch brings is checked before anything is written or touches the live document.
   // Each block read once (T076 C1): the live document takes the inserted blocks, a direct write the rows.

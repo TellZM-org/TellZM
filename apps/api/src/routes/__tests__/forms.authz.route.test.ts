@@ -170,7 +170,10 @@ async function seedFamilyRows(
       createdById: maker.id,
     },
   });
-  const entityLinkId = `ent-${s}-${side}`;
+  // A real project: a link to one that is not there, or closed, is not shown (spec 086).
+  const { id: entityLinkId } = await prisma.project.create({
+    data: { workspaceId: ws.id, name: `Linked project ${side}`, slug: `linked-${s}` },
+  });
   const link = await prisma.formLink.create({
     data: { formId: form.id, entityType: "project", entityId: entityLinkId },
   });
@@ -1166,7 +1169,7 @@ describe("forms family — controls (owner and plain member keep access)", () =>
   });
   it("[forms.route.ts] POST /forms/:formId/links — owner+member keep access", async () => {
     await bothControls("link form", (r) => ({
-      method: "POST", url: `/forms/${r.formId}/links`, payload: { entityType: "project", entityId: `ctl-${sfx()}` },
+      method: "POST", url: `/forms/${r.formId}/links`, payload: { entityType: r.entityLinkType, entityId: r.entityLinkId },
     }));
   });
   it("[forms.route.ts] DELETE /forms/:formId/links — owner+member keep access", async () => {

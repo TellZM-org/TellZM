@@ -1,7 +1,6 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { CreateCustomFieldInput, UpdateCustomFieldInput } from "@axon/shared-types";
-import { verifyProjectMembership } from "./task-access.js";
-import { verifyTaskAccess } from "./task-access.js";
+import { asMissing, openProject, openTask } from "./project-access/index.js";
 import { publishTaskChange, taskState } from "./task-events.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import type { ActionSource } from "../lib/workflow/actions/registry.js";
@@ -32,8 +31,8 @@ const TASK_SNAPSHOT_SELECT = {
 } satisfies Prisma.TaskSelect;
 
 export async function getFieldsForProject(prisma: PrismaClient, projectId: string, userId: string) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, projectId, userId, "read");
+  if ("error" in access) return access;
 
   const fields = await prisma.customField.findMany({
     where: { projectId },
@@ -43,8 +42,8 @@ export async function getFieldsForProject(prisma: PrismaClient, projectId: strin
 }
 
 export async function createField(prisma: PrismaClient, projectId: string, userId: string, data: CreateCustomFieldInput) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   const field = await prisma.customField.create({
     data: {
@@ -63,8 +62,8 @@ export async function updateField(prisma: PrismaClient, fieldId: string, userId:
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await verifyProjectMembership(prisma, field.projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, field.projectId, userId, "change");
+  if ("error" in access) return asMissing(access, "Field not found");
 
   const updated = await prisma.customField.update({
     where: { id: fieldId },
@@ -82,8 +81,8 @@ export async function deleteField(prisma: PrismaClient, fieldId: string, userId:
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await verifyProjectMembership(prisma, field.projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, field.projectId, userId, "change");
+  if ("error" in access) return asMissing(access, "Field not found");
 
   await prisma.$transaction([
     prisma.customFieldValue.deleteMany({ where: { customFieldId: fieldId } }),
@@ -93,8 +92,8 @@ export async function deleteField(prisma: PrismaClient, fieldId: string, userId:
 }
 
 export async function reorderFields(prisma: PrismaClient, projectId: string, userId: string, fields: { id: string; sortOrder: number }[]) {
-  const access = await verifyProjectMembership(prisma, projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, projectId, userId, "change");
+  if ("error" in access) return access;
 
   // Spec 078: every field id in the body must belong to the URL's project —
   // membership of the project says nothing about the fields being touched.
@@ -121,8 +120,8 @@ export async function setValue(
   value: unknown,
   opts: CustomFieldWriteOptions = {},
 ) {
-  const access = await verifyTaskAccess(prisma, taskId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openTask(prisma, taskId, userId, "change");
+  if ("error" in access) return access;
 
   // Spec 078: the field and the task must belong to the same project — a value
   // row may never hang off another project's field. Foreign or missing field
@@ -219,8 +218,8 @@ export async function bulkSetValues(
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await verifyProjectMembership(prisma, field.projectId, userId);
-  if (!access) return { error: "FORBIDDEN" as const, message: "Not authorized" };
+  const access = await openProject(prisma, field.projectId, userId, "change");
+  if ("error" in access) return asMissing(access, "Field not found");
 
   // Spec 078: every task id in the body must belong to the field's project —
   // membership of the field's project says nothing about the tasks being

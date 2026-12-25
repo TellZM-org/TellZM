@@ -16,12 +16,8 @@ vi.mock("../../lib/safe-fetch.js", () => ({
   safeRequest: (...args: unknown[]) => safeRequestMock(...args),
 }));
 
-import {
-  sendHeartbeat,
-  runHeartbeatJob,
-  processHeartbeatJob,
-  HEARTBEAT_INTERVAL_MS,
-} from "../heartbeat.worker.js";
+import { CORE_SCHEDULES } from "../../lib/schedules.js";
+import { sendHeartbeat, runHeartbeatJob, processHeartbeatJob } from "../heartbeat.worker.js";
 
 const URL = "https://hc-ping.example/heartbeat";
 
@@ -60,7 +56,8 @@ describe("heartbeat worker (T113)", () => {
   // The beat interval is part of the FR-016 contract: the monitor alerts
   // when two beats are missed, which only works at five minutes.
   it("runs on a five-minute repeat", () => {
-    expect(HEARTBEAT_INTERVAL_MS).toBe(5 * 60 * 1000);
+    const heartbeat = CORE_SCHEDULES.find((schedule) => schedule.queue === "heartbeat");
+    expect(heartbeat?.timing).toEqual({ every: 5 * 60 * 1000 });
   });
 
   it("treats a 2xx as a delivered beat", async () => {

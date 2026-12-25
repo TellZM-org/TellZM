@@ -14,6 +14,7 @@ vi.mock("../../../services/workflow/events.js", () => ({
 
 import { prisma } from "../../../__tests__/setup.js";
 import { publishWorkflowEvents } from "../../../services/workflow/events.js";
+import { getProjectAccess } from "../../../services/project-access/index.js";
 import { applyMapping } from "../field-mapper.js";
 
 const json = (value: unknown): Prisma.InputJsonValue => value as Prisma.InputJsonValue;
@@ -22,6 +23,8 @@ const rand = () => Math.random().toString(36).slice(2, 9);
 type World = { userId: string; workspaceId: string; tableId: string; nameId: string; codeId: string };
 
 let w: World;
+
+const by = async () => ({ userId: w.userId, access: await getProjectAccess(prisma, w.userId, w.workspaceId) });
 
 beforeEach(async () => {
   vi.mocked(publishWorkflowEvents).mockClear();
@@ -68,7 +71,7 @@ describe("import writes publish in batches (T077)", () => {
   it("a bulk caller gets every write's events in its list, and nothing is published per write", async () => {
     const collect: WorkflowEvent[] = [];
     for (const [i, name] of ["one", "two", "three"].entries()) {
-      await applyMapping(record(`ext-${i}`, name), mappingFor("insert"), prisma, w.workspaceId, w.userId, collect);
+      await applyMapping(record(`ext-${i}`, name), mappingFor("insert"), prisma, w.workspaceId, await by(), collect);
     }
 
     expect(publishWorkflowEvents).not.toHaveBeenCalled();
@@ -82,8 +85,8 @@ describe("import writes publish in batches (T077)", () => {
   });
 
   it("without a collector, each write publishes its own events", async () => {
-    await applyMapping(record("ext-a", "solo"), mappingFor("insert"), prisma, w.workspaceId, w.userId);
-    await applyMapping(record("ext-b", "solo too"), mappingFor("insert"), prisma, w.workspaceId, w.userId);
+    await applyMapping(record("ext-a", "solo"), mappingFor("insert"), prisma, w.workspaceId, await by());
+    await applyMapping(record("ext-b", "solo too"), mappingFor("insert"), prisma, w.workspaceId, await by());
 
     expect(publishWorkflowEvents).toHaveBeenCalledTimes(2);
     expect(eventsOf("record.field_changed")).toHaveLength(2);
@@ -99,7 +102,7 @@ describe("import writes publish in batches (T077)", () => {
       mappingFor("upsert", w.codeId),
       prisma,
       w.workspaceId,
-      w.userId,
+      await by(),
       collect,
     );
     expect(result).toMatchObject({ action: "updated", recordId: existing.id });

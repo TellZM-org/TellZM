@@ -920,12 +920,16 @@ describe("base-schema family — id-mixing (caller is B's member, parent is B's 
 
 describe("rights", () => {
   it.each(WRITE_CASES.map((c) => [titleOf(c), c] as const))(
-    "%s — guest refused (403)",
+    "%s — guest refused",
     async (_title, c) => {
       const ctx = await seedCase();
       setActingUser(ctx.world.a.guest);
+      const snap = c.snapshot ? await snapshotRows(c.snapshot(ctx.rows, ctx.world)) : null;
       const res = await fireCase(c, ctx);
-      expectForbidden(res);
+      // Tables are closed to guests (table-access.ts), so one in the address answers like a missing one.
+      if (c.pattern.startsWith("/workspaces/")) expectForbidden(res);
+      else expectRefused(res);
+      if (snap) await expectUnchanged(snap);
       expectNoLeak(res, ctx.world.secret, c.victims(ctx.rows, ctx.world));
     },
   );
@@ -953,15 +957,26 @@ describe("rights", () => {
     ).not.toBeNull();
   });
 
-  // Reads stay open to every active member (including the guest) — no case.
-  it.each(READ_CASES.map((c) => [titleOf(c), c] as const))(
-    "%s — guest keeps read access (control that the rights rule does not over-reject)",
+  it.each(READ_CASES.filter((c) => !c.pattern.startsWith("/workspaces/")).map((c) => [titleOf(c), c] as const))(
+    "%s — closed to a guest",
+    async (_title, c) => {
+      const ctx = await seedCase();
+      setActingUser(ctx.world.a.guest);
+      const res = await fireCase(c, ctx);
+      expectRefused(res);
+      expectNoLeak(res, ctx.world.secret, c.victims(ctx.rows, ctx.world));
+    },
+  );
+
+  it.each(READ_CASES.filter((c) => c.pattern.startsWith("/workspaces/")).map((c) => [titleOf(c), c] as const))(
+    "%s — answers a guest, the lists without closed tables",
     async (_title, c) => {
       const ctx = await seedCase();
       setActingUser(ctx.world.a.guest);
       const res = await fireCase(c, ctx);
       expect(res.statusCode, `guest read for ${titleOf(c)} must stay 2xx`).toBeGreaterThanOrEqual(200);
       expect(res.statusCode).toBeLessThan(300);
+      for (const id of [ctx.rows.tableId, ctx.rows.viewId]) expect(res.body).not.toContain(id);
     },
   );
 });

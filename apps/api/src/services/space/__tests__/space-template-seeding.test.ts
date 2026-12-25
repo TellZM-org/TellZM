@@ -42,6 +42,7 @@ describe("template view config is applied at seed time", () => {
     });
     workspaceId = ws.id;
     userId = user.id;
+    await prisma.workspaceMember.create({ data: { workspaceId, userId, role: "MEMBER" } });
   });
 
   async function templateNamed(name: string): Promise<string> {

@@ -3,12 +3,13 @@ import { dispatchNotification } from "../../../services/notification-dispatcher.
 import { LongTemplateSchema, RecipientsSchema, SETTINGS_INVALID, TemplateTextSchema, readConfig } from "./config-schemas.js";
 import { failed } from "./task-common.js";
 import { priorEffect, recipientStep, recordEffectAfter } from "../step-effects.js";
-import { membersOf, recipientIds } from "./recipients.js";
+import { aboutItem } from "../../../services/workflow/item-access.js";
+import { leftOutReason, nobodyReason, recipientIds, toldOf } from "./recipients.js";
 import type { ActionModule, ActionRunContext, StepOutcome } from "./registry.js";
 
 // notification.send (catalogue "Other actions"): through dispatchNotification with the type
-// `workflow.message`, so the workspace's notification rules apply. Recipients are members only; a
-// person who is not one is left out and named in the details.
+// `workflow.message`, so the workspace's notification rules apply. Recipients are members who can open
+// the item of the run; anyone else is left out and named in the details.
 //
 // Once per recipient per run step (spec 080, R8, fix round 26a): a WorkflowStepEffect row, keyed
 // `<stepId>#<userId>`, is written after each dispatch. A resumed step skips the recipients already
@@ -27,23 +28,22 @@ async function notify(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome>
   if (config === null) return failed(SETTINGS_INVALID);
 
   const named = recipientIds(ctx, config.recipients);
-  const { members, skipped: notMembers } = await membersOf(ctx.prisma, ctx.workspaceId, named.ids);
-  const skipped = [...named.skipped, ...notMembers];
-  if (members.length === 0) {
-    return { status: "skipped", plainReason: "No recipient is a member of this workspace", details: { skipped } };
-  }
-  if (dry) return { status: "succeeded", details: { dryRun: true, recipients: members, skipped } };
+  const { told, skipped: leftOut } = await toldOf(ctx, named.ids);
+  const skipped = [...named.skipped, ...leftOut];
+  if (told.length === 0) return { status: "skipped", plainReason: nobodyReason(leftOut), details: { skipped } };
+  if (dry) return { status: "succeeded", details: { dryRun: true, recipients: told, skipped } };
 
   // One effect per recipient (`<stepId>#<userId>`): a retry after a temporary error notifies only the
   // recipients not yet recorded.
   const notified: string[] = [];
-  for (const userId of members) {
+  for (const userId of told) {
     const key = recipientStep(ctx.stepId, userId);
     if ((await priorEffect(ctx.prisma, ctx.source.runId, key)) !== null) continue;
     await dispatchNotification(ctx.prisma, {
       typeKey: "workflow.message",
       userId,
       workspaceId: ctx.workspaceId,
+      about: aboutItem(ctx.event),
       title: config.title,
       ...(config.body === undefined ? {} : { body: config.body }),
       data: {
@@ -58,7 +58,7 @@ async function notify(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome>
   if (notified.length === 0) {
     return { status: "succeeded", details: { notified, skipped, alreadyNotified: true } };
   }
-  return { status: "succeeded", details: { notified, skipped } };
+  return { status: "succeeded", ...leftOutReason(leftOut), details: { notified, skipped } };
 }
 
 export const notificationSend: ActionModule = {

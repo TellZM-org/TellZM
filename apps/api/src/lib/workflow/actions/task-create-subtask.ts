@@ -12,7 +12,6 @@ import {
   NO_TASK,
   createOnce,
   failed,
-  ownerCanCreateInProject,
   ownerHolds,
   resolveAssignee,
 } from "./task-common.js";
@@ -20,8 +19,8 @@ import { parseDueDate } from "./task-set-due-date.js";
 import type { ActionModule, ActionRunContext, StepOutcome } from "./registry.js";
 
 // task.create_subtask (catalogue "Task actions"): the subtask's parent is the item task, and it lives
-// in the same project. The scope is the PROJECT: the owner must be able to create tasks there, not
-// merely be the creator of the item task (point 5). Created once per run step.
+// in the same project. The owner must hold create_tasks, not merely be the creator of the item task (point 5), and be
+// able to open that task. Created once per run step.
 
 const Config = z.object({
   title: TemplateTextSchema,
@@ -35,7 +34,10 @@ async function createSubtask(ctx: ActionRunContext, dry: boolean): Promise<StepO
 
   const parent = ctx.context.task;
   if (parent === undefined) return failed(NO_TASK);
-  if (!(await ownerCanCreateInProject(ctx, parent.projectId, ctx.approvedAuthority))) return failed(CANNOT_CREATE_HERE);
+  // Checked at run time too: the owner's rights may have changed since the authority check. createOnce asks for the parent.
+  if (ctx.approvedAuthority === undefined && !(await ownerHolds(ctx, "create_tasks", CANNOT_CREATE)).allowed) {
+    return failed(CANNOT_CREATE_HERE);
+  }
 
   let dueDate: string | undefined;
   if (config.dueDate !== undefined) {

@@ -25,6 +25,7 @@ vi.mock("../../../hooks/useActiveCompany", () => ({
 }));
 
 vi.mock("../../../hooks/useWorkspace", () => ({
+  useIsGuest: () => false,
   useWorkspaces: () => ({ data: [{ id: "ws-1", slug: "ws", name: "Ops", companyId: "c-1" }] }),
 }));
 

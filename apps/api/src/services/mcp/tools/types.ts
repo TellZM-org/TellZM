@@ -6,7 +6,7 @@
  * (scope guard → service call → audit) on each.
  */
 import type { PrismaClient } from "@prisma/client";
-import type { SocketService } from "../../../lib/socket-service.js";
+import type { SocketService, WorkspaceEvent } from "../../../lib/socket-service.js";
 import type { ResolvedConnection } from "../../oauth.service.js";
 
 export type ToolContext = {
@@ -32,6 +32,8 @@ export type ToolContext = {
    * should check this first.
    */
   canReturnImages?: boolean;
+  /** Whether the running tool reads or changes, by its scope. The shared checks in tenancy.ts refuse guests a change. */
+  purpose?: "read" | "change";
 };
 
 /**
@@ -42,7 +44,7 @@ export type ToolContext = {
  */
 export function emitFromTool(
   ctx: ToolContext,
-  event: string,
+  event: WorkspaceEvent,
   payload: Record<string, unknown> & { workspaceId?: string },
 ): void {
   const ws = payload.workspaceId ?? ctx.connection.workspaceId;

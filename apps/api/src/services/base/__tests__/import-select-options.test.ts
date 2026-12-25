@@ -15,6 +15,7 @@ describe("a table of a person", () => {
     const user = await prisma.user.create({ data: { clerkId: `imp_${key()}`, email: `${key()}@example.test`, name: "Ada" } });
     const company = await prisma.company.create({ data: { name: "Imp", slug: `imp-${key()}` } });
     const workspace = await prisma.workspace.create({ data: { companyId: company.id, name: "Imp", slug: `imp-${key()}` } });
+    await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: user.id, role: "OWNER" } });
     const table = await prisma.baseTable.create({ data: { workspaceId: workspace.id, name: "Stock", createdById: user.id } });
     [userId, workspaceId, tableId] = [user.id, workspace.id, table.id];
   });

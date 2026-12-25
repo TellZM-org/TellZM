@@ -26,6 +26,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { useViewOnly } from "../access/ViewOnly";
 import { api } from "../../lib/api-client";
 import {
   useToggleChecklistItem,
@@ -50,6 +51,7 @@ type ChecklistSectionProps = {
 };
 
 export function ChecklistSection({ taskId, items, onRefresh }: ChecklistSectionProps) {
+  const isViewOnly = useViewOnly();
   const [newTitle, setNewTitle] = useState("");
   const [isAdding, setIsAdding] = useState(false);
   const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
@@ -113,7 +115,7 @@ export function ChecklistSection({ taskId, items, onRefresh }: ChecklistSectionP
   return (
     <div className="px-4 py-3 border-b border-border">
       {/* Header + progress */}
-      <button onClick={completeAll} className="flex items-center gap-2 mb-2 group">
+      <button onClick={completeAll} disabled={isViewOnly} className="flex items-center gap-2 mb-2 group">
         <CheckSquare size={16} className="text-text-muted" />
         <span className="text-sm font-medium text-text">Checklist</span>
         <span className="text-xs text-text-muted">{completed}/{total}</span>
@@ -159,7 +161,7 @@ export function ChecklistSection({ taskId, items, onRefresh }: ChecklistSectionP
       </DndContext>
 
       {/* Add item */}
-      {isAdding ? (
+      {isViewOnly ? null : isAdding ? (
         <div className="mt-2">
           <input
             value={newTitle}
@@ -199,8 +201,10 @@ function SortableChecklistRow({
   onFlag: () => void;
   onDelete: () => void;
 }) {
+  const isViewOnly = useViewOnly();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
+    disabled: isViewOnly,
   });
   const blocking = item.mandatory && !item.isCompleted;
   const flagged = (item.flagCount ?? 0) > 0;
@@ -215,18 +219,22 @@ function SortableChecklistRow({
       }}
       className={`flex items-center gap-2 group py-0.5 px-1 -mx-1 rounded ${blocking ? "bg-warning/5" : ""}`}
     >
-      <button
-        {...attributes}
-        {...listeners}
-        className="opacity-0 group-hover:opacity-100 text-text-muted cursor-grab active:cursor-grabbing"
-        title="Drag to reorder"
-      >
-        <GripVertical size={12} />
-      </button>
+      {!isViewOnly && (
+        <button
+          {...attributes}
+          {...listeners}
+          className="opacity-0 group-hover:opacity-100 text-text-muted cursor-grab active:cursor-grabbing"
+          title="Drag to reorder"
+        >
+          <GripVertical size={12} />
+        </button>
+      )}
       <input
         type="checkbox"
         checked={item.isCompleted}
         onChange={onToggle}
+        disabled={isViewOnly}
+        aria-label={item.title}
         className="rounded border-border accent-accent"
       />
       <span
@@ -239,36 +247,40 @@ function SortableChecklistRow({
           <RotateCcw size={12} className="text-text-muted" />
         </span>
       )}
-      <button
-        onClick={onFlag}
-        className={`opacity-0 group-hover:opacity-100 transition-opacity ${
-          flagged ? "opacity-100 text-warning" : "text-text-muted hover:text-warning"
-        }`}
-        title={
-          flagged
-            ? `Flagged as confusing (${item.flagCount} ${item.flagCount === 1 ? "person" : "people"})`
-            : "Flag as confusing"
-        }
-      >
-        <Flag size={12} />
-      </button>
-      <button
-        onClick={onToggleMandatory}
-        className={`opacity-0 group-hover:opacity-100 transition-opacity ${
-          item.mandatory ? "opacity-100 text-warning" : "text-text-muted hover:text-warning"
-        }`}
-        title={
-          item.mandatory ? "Mandatory — task cannot complete until checked" : "Mark as mandatory"
-        }
-      >
-        {item.mandatory ? <Lock size={12} /> : <LockOpen size={12} />}
-      </button>
-      <button
-        onClick={onDelete}
-        className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
-      >
-        <X size={14} />
-      </button>
+      {!isViewOnly && (
+        <>
+          <button
+            onClick={onFlag}
+            className={`opacity-0 group-hover:opacity-100 transition-opacity ${
+              flagged ? "opacity-100 text-warning" : "text-text-muted hover:text-warning"
+            }`}
+            title={
+              flagged
+                ? `Flagged as confusing (${item.flagCount} ${item.flagCount === 1 ? "person" : "people"})`
+                : "Flag as confusing"
+            }
+          >
+            <Flag size={12} />
+          </button>
+          <button
+            onClick={onToggleMandatory}
+            className={`opacity-0 group-hover:opacity-100 transition-opacity ${
+              item.mandatory ? "opacity-100 text-warning" : "text-text-muted hover:text-warning"
+            }`}
+            title={
+              item.mandatory ? "Mandatory — task cannot complete until checked" : "Mark as mandatory"
+            }
+          >
+            {item.mandatory ? <Lock size={12} /> : <LockOpen size={12} />}
+          </button>
+          <button
+            onClick={onDelete}
+            className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger"
+          >
+            <X size={14} />
+          </button>
+        </>
+      )}
     </div>
   );
 }

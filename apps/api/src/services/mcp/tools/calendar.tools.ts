@@ -484,8 +484,9 @@ export function getCalendarTools(): ToolDefinition[] {
         if (!entityType || !VALID_ENTITY_TYPES.includes(entityType)) throw new Error("entityType must be one of: " + VALID_ENTITY_TYPES.join(", "));
         if (!entityId) throw new Error("entityId is required");
         await assertCalendarEntityInWorkspace(ctx, entityType, entityId);
-        const data = await membershipService.listMembershipsForEntity(ctx.prisma, entityType, entityId);
-        return { memberships: data, total: data.length };
+        const result = await membershipService.listMembershipsForEntity(ctx.prisma, entityType, entityId, ctx.connection.userId);
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
+        return { memberships: result.data, total: result.data.length };
       },
     },
 
@@ -511,15 +512,7 @@ export function getCalendarTools(): ToolDefinition[] {
         if (!entityType || !VALID_ENTITY_TYPES.includes(entityType)) throw new Error("entityType must be one of: " + VALID_ENTITY_TYPES.join(", "));
         if (!entityId) throw new Error("entityId is required");
         await assertCalendarEntityInWorkspace(ctx, entityType, entityId);
-        const caller = await resolveCallerRole(ctx);
-        const result = await membershipService.setMembershipsForEntity(
-          ctx.prisma,
-          ctx.connection.workspaceId,
-          entityType,
-          entityId,
-          ids,
-          caller,
-        );
+        const result = await membershipService.setMembershipsForEntity(ctx.prisma, entityType, entityId, ids, ctx.connection.userId);
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
         return { memberships: result.data, total: result.data.length };
       },

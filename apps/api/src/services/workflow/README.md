@@ -13,7 +13,12 @@ Every action step runs with the rights of a person, and there are two of them:
   again before every step at run time and in a dry run.
 - **Borrowed authority (the saver).** When someone other than the owner saves a definition, each action step is
   checked against the saver as well as the owner. The saver's refusals count in the same way: a boundary refusal
-  from either person refuses the save, and a capability refusal from either makes the step elevated.
+  from either person refuses the save, and a capability refusal from either makes the step elevated. A rule that
+  the saver left as it was is asked for the owner only (`keptRules`): somebody who cannot open a project that one
+  rule names can still change the other rules.
+
+  A saver who sees fewer projects than the owner needs an approval for every step of a workflow that is not tied to a
+  project they can open: its values could come from a project closed to them.
 
 A refusal is one of two kinds, and only the first can be lifted:
 
@@ -23,6 +28,15 @@ A refusal is one of two kinds, and only the first can be lifted:
 - **Boundary refusal** (`kind: "boundary"`): no approval can cover it. The target is outside the workspace, the
   step's settings do not parse, or the owner cannot see the project. The save is refused with a problem that
   names the rule and step. A boundary problem is never stored as an approval.
+
+**Closed projects (spec 086).** A definition may name only what the owner and the saver can open, and the reader sees
+a closed project in it as an id without a name. At run time only the owner counts:
+
+- A run whose item the owner cannot open ends as `SKIPPED` with a reason. It uses no plan allowance, does not count
+  as a failure and asks for no approval.
+- A step that names or finds a closed project at run time (a template value, a changed role) fails with a boundary
+  refusal.
+- An app wire does the same with the access of the app's creator.
 
 Actions reach the database only through services that apply this authority. A new action module must declare its
 `authority` check in its catalogue entry (`lib/workflow/actions/`), and the registry must have it loaded (see §4).
@@ -47,8 +61,8 @@ has elevated steps, one PENDING request is raised, admins are told, and nothing 
 recorded as APPROVED with no elevated steps. A version analysed this way that has an "admin pair" step is recorded
 with **no** elevated steps, so that step stays refused until a real approval lists it.
 
-**The run-time check.** `checkStep` lifts a refusal only for a step that the approval in force lists
-(`approvedStepFor`). Every other step is checked against the owner, and a refused step stops its path with the
+**The run-time check.** `checkStep` lifts a capability refusal only for a step that the approval in force lists
+(`approvedStepFor`). It never lifts a boundary refusal. Every other step is checked against the owner, and a refused step stops its path with the
 owner's reason. Nothing is run from a stored copy that the approval does not cover.
 
 **Owner change.** Changing a workflow's owner (`updateWorkflow` with `ownerId`) changes the hash, because the hash
@@ -116,6 +130,8 @@ Every workflow mutation publishes `workflow:updated { workflowId }` once, after 
 
 - `__tests__/approval.service.test.ts`, `authority.service.test.ts`, `save-authority.test.ts`: the approval states,
   first sight, the owner's and the saver's refusals.
+- `__tests__/definition.closed-projects.test.ts`, `run.closed-projects.test.ts`,
+  `lib/workflow/__tests__/runner.closed-projects.test.ts`: closed projects in a definition, a run and the history.
 - `__tests__/usage.service.test.ts`: the allowances, the downgrade pause, the run count.
 - `__tests__/owner-left.service.test.ts`: the hand-over and the pauses.
 - `__tests__/workflow-updated.event.test.ts`: each mutation publishes `workflow:updated` once, sender excluded.

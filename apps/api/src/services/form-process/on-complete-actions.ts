@@ -13,6 +13,8 @@ import type { PrismaClient } from "@prisma/client";
 import { assertCanCreate } from "../../edition/entitlements.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
+import { createProjectWithOwner } from "../project-create.js";
+import { publishProjectsCreated } from "../project-events.js";
 
 export type OnCompleteAction = { type: string; config: Record<string, unknown> };
 
@@ -262,29 +264,30 @@ async function cloneProjectProcess(
     throw new Error(gate.error.message);
   }
 
+  // The project belongs to whoever started the run, also when somebody else's step makes it (spec 086).
+  const run = await prisma.formProcessInstance.findUnique({ where: { id: ctx.instanceId }, select: { triggeredById: true } });
+
   // Tasks created in the transaction are published after it commits (a rollback publishes nothing).
   const taskChanges: TaskChange[] = [];
   const result = await prisma.$transaction(async (tx) => {
-    const newProject = await tx.project.create({
-      data: {
-        workspaceId: template.workspaceId,
-        name: cloneName,
-        slug: cloneSlug,
-        description: (projectOverrides["description"] as string | undefined) ?? sourceProject.description,
-        color: (projectOverrides["color"] as string | undefined) ?? sourceProject.color,
-        icon: (projectOverrides["icon"] as string | undefined) ?? sourceProject.icon,
-        defaultView: sourceProject.defaultView,
-        processTemplateId: template.id,
-        sourceFormProcessInstanceId: ctx.instanceId,
-        // Carry the source project's PMO document over so every spawned
-        // instance starts with the same authored doc structure (charter,
-        // scope, deliverables, etc.) — admins author the doc once on the
-        // template project and every run-time spawn inherits it.
-        documentSections: (sourceProject.documentSections ?? Prisma.JsonNull) as Prisma.InputJsonValue,
-        metadata: Object.keys(metadataOverrides).length > 0
-          ? (metadataOverrides as Prisma.InputJsonValue)
-          : (sourceProject.metadata ?? Prisma.JsonNull),
-      },
+    const newProject = await createProjectWithOwner(tx, run?.triggeredById ?? ctx.userId, {
+      workspaceId: template.workspaceId,
+      name: cloneName,
+      slug: cloneSlug,
+      description: (projectOverrides["description"] as string | undefined) ?? sourceProject.description,
+      color: (projectOverrides["color"] as string | undefined) ?? sourceProject.color,
+      icon: (projectOverrides["icon"] as string | undefined) ?? sourceProject.icon,
+      defaultView: sourceProject.defaultView,
+      processTemplateId: template.id,
+      sourceFormProcessInstanceId: ctx.instanceId,
+      // Carry the source project's PMO document over so every spawned
+      // instance starts with the same authored doc structure (charter,
+      // scope, deliverables, etc.) — admins author the doc once on the
+      // template project and every run-time spawn inherits it.
+      documentSections: (sourceProject.documentSections ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+      metadata: Object.keys(metadataOverrides).length > 0
+        ? (metadataOverrides as Prisma.InputJsonValue)
+        : (sourceProject.metadata ?? Prisma.JsonNull),
     });
 
     // Clone sections (preserves the workflow structure).
@@ -334,6 +337,7 @@ async function cloneProjectProcess(
     return newProject;
   });
 
+  await publishProjectsCreated(prisma, result.workspaceId, [result.id]);
   await publishTaskChanges(prisma, taskChanges);
 
   return {

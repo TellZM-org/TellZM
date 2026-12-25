@@ -3,6 +3,7 @@ import { BLOCK_LOAD_ORDER } from "./block-order.js";
 import { blockMentions, fillerBudget, sharingFillers } from "@axon/page-doc";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PageBacklinkDTO } from "@axon/shared-types";
+import { getPageAccess, pageWhere } from "../project-access/index.js";
 
 // ─── Recompute Backlinks ────────────────────────────────────
 
@@ -82,14 +83,15 @@ export async function recomputeBacklinks(
 export async function listBacklinks(
   prisma: PrismaClient,
   pageId: string,
+  viewerId: string,
 ): Promise<ServiceResult<PageBacklinkDTO[]>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
 
-  // Only sources in the target's workspace that are not deleted: rows stored before the workspace
-  // check existed (or for a page deleted since) are left in place but never listed.
+  // Only sources of the target's workspace that are not deleted and that the reader may open. Other rows stay unlisted.
+  const access = await getPageAccess(prisma, viewerId, page.workspaceId);
   const backlinks = await prisma.pageBacklink.findMany({
-    where: { targetPageId: pageId, sourcePage: { workspaceId: page.workspaceId, deletedAt: null } },
+    where: { targetPageId: pageId, sourcePage: pageWhere(access, { deletedAt: null }) },
     include: {
       sourcePage: { select: { title: true } },
       sourceBlock: { select: { content: true } },

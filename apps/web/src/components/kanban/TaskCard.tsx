@@ -3,6 +3,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Calendar, CheckSquare, Check } from "lucide-react";
+import { useViewOnly } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -59,6 +60,7 @@ export function TaskCard({
   selected = false,
   onToggleSelect,
 }: TaskCardProps) {
+  const isFixed = useViewOnly() || selectMode;
   const {
     attributes,
     listeners,
@@ -69,7 +71,7 @@ export function TaskCard({
   } = useSortable({
     id: task["id"] as string,
     data: { type: "TASK", task },
-    disabled: selectMode,
+    disabled: isFixed,
   });
 
   const style = {
@@ -101,13 +103,13 @@ export function TaskCard({
     <div
       ref={setNodeRef}
       style={style}
-      {...(selectMode ? {} : attributes)}
-      {...(selectMode ? {} : listeners)}
+      {...(isFixed ? {} : attributes)}
+      {...(isFixed ? {} : listeners)}
       tabIndex={0}
       role="button"
       onClick={handleClick}
       className={`relative bg-surface-2 border rounded-lg p-3 transition-shadow hover:shadow-md ${
-        selectMode ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+        isFixed ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       } ${
         selected
           ? "border-accent ring-2 ring-accent/40"

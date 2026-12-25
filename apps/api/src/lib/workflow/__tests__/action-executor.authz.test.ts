@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import type { WorkflowContext } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
-import { executeAction } from "../action-executor.js";
+import { executeAction, type ExecutorContext } from "../action-executor.js";
 import { seedTwoWorkspaces } from "../../../routes/__tests__/authz-harness.js";
+import { accessWorld } from "../../../services/project-access/__tests__/world.js";
 import type { TwoWorkspaceWorld } from "../../../routes/__tests__/authz-harness.js";
 
 /**
@@ -91,10 +91,11 @@ const queues = {
 } as never;
 
 /** B's context: the rule lives in B, B's owner is the actor, the task is B's. */
-async function bContext(fx: Fx): Promise<WorkflowContext> {
+async function bContext(fx: Fx): Promise<ExecutorContext> {
   const task = await prisma.task.findUniqueOrThrow({ where: { id: fx.bTaskId } });
   return {
     task: task as unknown as Record<string, unknown>,
+    about: { workspaceId: task.workspaceId, projectId: task.projectId, taskId: task.id },
     workspace: { id: fx.world.b.workspace.id, name: "B" },
     trigger: { type: "task.created", payload: {} },
     actor: { id: fx.world.b.owner.id, name: "B owner", email: "b@local" },
@@ -263,7 +264,7 @@ describe("workflow action executor — ids in the action config stay inside the 
         },
       });
       const ctx = await bContext(fx);
-      const foreign: WorkflowContext = { ...ctx, task: aTask as unknown as Record<string, unknown> };
+      const foreign: ExecutorContext = { ...ctx, task: aTask as unknown as Record<string, unknown> };
       const r = await executeAction(
         prisma,
         { type: "task.set_status", config: { status: "done" } } as never,
@@ -426,5 +427,40 @@ describe("workflow action executor — ids in the action config stay inside the 
       expect(r.status).toBe("error");
       expect((r.details as Record<string, unknown>)["code"]).toBeUndefined();
     });
+  });
+});
+
+describe("the action runs with the actor's access to projects (spec 086)", () => {
+  it("a closed task and a closed target are refused like foreign ones; an assigned task is changed but not moved", async () => {
+    const w = await accessWorld();
+    const lena = await w.person("Lena", { view: "own" });
+    const open = await w.project([lena]);
+    const closed = await w.project();
+    const act = async (taskId: string, type: string, config: Record<string, unknown>) =>
+      executeAction(
+        prisma,
+        { type, config } as never,
+        {
+          task: (await prisma.task.findUniqueOrThrow({ where: { id: taskId } })) as unknown as Record<string, unknown>,
+          about: { workspaceId: w.workspaceId, taskId },
+          workspace: { id: w.workspaceId, name: "W" },
+          trigger: { type: "task.created", payload: {} },
+          actor: { id: lena, name: "Lena", email: "lena@test.local" },
+          depth: 0,
+        },
+        false,
+        queues,
+      );
+    const closedTask = await w.task(closed);
+    const assigned = await w.task(closed, { assigneeId: lena });
+    const openTask = await w.task(open);
+
+    expect(await act(closedTask, "task.set_status", { status: "done" })).toMatchObject({ details: { error: "The task is not in this workspace" } });
+    expect(await act(assigned, "task.move_project", { projectId: open })).toMatchObject({ details: { error: "The task is not in this workspace" } });
+    expect(await act(openTask, "task.move_project", { projectId: closed })).toMatchObject({ details: { error: "The project is not in this workspace" } });
+    expect(await act(openTask, "page.create", { projectId: closed, title: "Copy" })).toMatchObject({ details: { error: "The project is not in this workspace" } });
+    expect(await act(assigned, "task.set_status", { status: "done" })).toMatchObject({ status: "executed" });
+    expect(await act(openTask, "task.set_status", { status: "done" })).toMatchObject({ status: "executed" });
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: closedTask } })).status).toBe("todo");
   });
 });

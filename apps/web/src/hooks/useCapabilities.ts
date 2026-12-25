@@ -10,6 +10,8 @@ type CapabilitiesResponse = {
   capabilities: Record<string, CapabilityValue>;
   personalRole: { id: string; name: string } | null;
   teamRoles: Array<{ teamId: string; teamName: string; roleId: string; roleName: string }>;
+  /** Is there a project the person can open (spec 086)? */
+  hasOpenProjects: boolean;
 };
 
 export const capabilityKeys = {
@@ -59,7 +61,10 @@ export function useMyCapabilities(workspaceId: string | undefined) {
       return !!myId && makerId === myId;
     };
 
-    return { hasCapability, getScope, hasScope, mayChange };
+    /** Creating needs a role that shows projects too: with "None", the new project would be closed to its maker (spec 086). */
+    const mayCreateProjects = hasCapability("create_projects") && getScope("view_projects") !== "none";
+
+    return { hasCapability, getScope, hasScope, mayChange, mayCreateProjects };
   }, [capabilities]);
 
   return {
@@ -67,6 +72,8 @@ export function useMyCapabilities(workspaceId: string | undefined) {
     capabilities,
     personalRole: query.data?.personalRole ?? null,
     teamRoles: query.data?.teamRoles ?? [],
+    /** Undefined until the answer is there. */
+    hasOpenProjects: query.data?.hasOpenProjects,
     ...helpers,
   };
 }

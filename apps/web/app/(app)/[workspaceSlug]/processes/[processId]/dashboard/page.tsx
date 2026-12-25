@@ -9,14 +9,19 @@ import {
   useProcessQueue,
 } from "../../../../../../src/hooks/useProcessTemplates";
 import { ImprovementDashboard } from "../../../../../../src/components/process/ImprovementDashboard";
+import { isClosedAnswer } from "../../../../../../src/lib/closed-answer";
 import { ProcessQueueBoard } from "../../../../../../src/components/process/ProcessQueueBoard";
 
 export default function ProcessDashboardPage() {
   const params = useParams<{ workspaceSlug: string; processId: string }>();
 
-  const { data: template } = useProcessTemplate(params?.processId);
+  const { data: template, error } = useProcessTemplate(params?.processId);
   const { data: dashboard, isLoading } = useProcessDashboard(params?.processId, 30);
   const { data: queue } = useProcessQueue(params?.processId, "active");
+
+  if (isClosedAnswer(error)) {
+    return <div className="p-6 text-sm text-danger">Process not found.</div>;
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto">

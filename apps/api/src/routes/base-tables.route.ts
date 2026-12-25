@@ -9,6 +9,7 @@ import {
   resolveBaseTableAnyState,
 } from "../lib/workspace-guard.js";
 import { spaceStructureGuard } from "../lib/space-structure-guard.js";
+import { openTableIds, tableInUrlOpens } from "../services/base/table-access.js";
 import * as tableService from "../services/base/base-table.service.js";
 
 const CreateTableSchema = z.object({
@@ -56,6 +57,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
     "preHandler",
     workspaceGuard({
       resolvers: { tableId: resolveBaseTable },
+      opens: tableInUrlOpens,
       rights: {
         "POST /workspaces/:workspaceId/base-tables": { minRole: "MEMBER" },
         "PATCH /base-tables/:tableId": { minRole: "MEMBER" },
@@ -70,7 +72,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/base-tables",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await tableService.listTables(fastify.prisma, request.params.workspaceId);
+      const result = await tableService.listTables(fastify.prisma, request.user.id, request.params.workspaceId);
       if (isServiceError(result)) return reply.status(400).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -101,7 +103,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
       fastify.socketService?.emitToWorkspace(
         request.params.workspaceId,
         "base:table_updated",
-        { workspaceId: request.params.workspaceId, table: result.data },
+        { workspaceId: request.params.workspaceId, tableId: result.data.id },
       );
       return reply.status(201).send(success(result.data));
     },
@@ -121,7 +123,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
     fastify.socketService?.emitToWorkspace(
       result.data.workspaceId,
       "base:table_updated",
-      { workspaceId: result.data.workspaceId, table: result.data },
+      { workspaceId: result.data.workspaceId, tableId: result.data.id },
     );
     return reply.send(success(result.data));
   });
@@ -146,6 +148,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
       // `except` note. Restore is workspace admin/owner (§2a).
       preHandler: workspaceGuard({
         resolvers: { tableId: resolveBaseTableAnyState },
+        opens: tableInUrlOpens,
         rights: { "POST /base-tables/:tableId/restore": { minRole: "ADMIN" } },
       }),
     },
@@ -157,7 +160,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
       fastify.socketService?.emitToWorkspace(
         result.data.workspaceId,
         "base:table_updated",
-        { workspaceId: result.data.workspaceId, table: result.data },
+        { workspaceId: result.data.workspaceId, tableId: result.data.id },
       );
       return reply.send(success(result.data));
     },
@@ -179,7 +182,10 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
         where: { tableId: systemTable.id, deletedAt: null, type: "relation" },
         orderBy: { position: "asc" },
       });
-      return reply.send(success(fields));
+      // A task has a relation to a table: the field is not shown to somebody for whom that table is closed.
+      const targetOf = (field: (typeof fields)[number]) => (field.config as { targetTableId?: string } | null)?.targetTableId;
+      const open = await openTableIds(fastify.prisma, request.user.id, fields.flatMap((field) => targetOf(field) ?? []));
+      return reply.send(success(fields.filter((field) => open.has(targetOf(field) ?? ""))));
     },
   );
 }

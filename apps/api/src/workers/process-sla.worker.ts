@@ -16,9 +16,7 @@
  * `trigger: "sla_milestone"` entry into the instance's transitionLog.
  */
 import { PrismaClient } from "@prisma/client";
-import { processSlaQueue } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
-import { fireAndForget } from "../lib/fire-and-forget.js";
 import {
   notifySlaApproaching,
   notifySlaEscalation,
@@ -302,13 +300,7 @@ async function markThresholdProcessed(
   existingLog.push(updatedLog[updatedLog.length - 1]!);
 }
 
-// Schedule the repeatable check every 30 minutes. BullMQ deduplicates by jobId.
-fireAndForget(processSlaQueue.add("check-sla", {}, {
-  jobId: "process-sla-recurring",
-  repeat: { every: 30 * 60 * 1000 },
-  removeOnComplete: 10,
-  removeOnFail: 10,
-}), "process-sla:boot-schedule");
+// The schedule stands in lib/schedules.ts.
 
 export default worker;
 

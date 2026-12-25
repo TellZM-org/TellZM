@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { confirmAccessLoss, withConfirmation } from "../lib/access-loss";
 import type { CreateRoleInput, UpdateRoleInput, RoleDTO } from "@axon/shared-types";
 
 export const roleKeys = {
@@ -51,7 +52,9 @@ export function useUpdateRole(workspaceId: string) {
       roleId: string;
       patch: UpdateRoleInput;
     }) =>
-      api.patch(`/workspaces/${workspaceId}/roles/${data.roleId}`, data.patch),
+      confirmAccessLoss((confirmation) =>
+        api.patch(`/workspaces/${workspaceId}/roles/${data.roleId}`, { ...data.patch, ...confirmation }),
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: roleKeys.roles(workspaceId) });
     },
@@ -62,9 +65,41 @@ export function useDeleteRole(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (roleId: string) =>
-      api.delete(`/workspaces/${workspaceId}/roles/${roleId}`),
+      confirmAccessLoss((confirmation) =>
+        api.delete(withConfirmation(`/workspaces/${workspaceId}/roles/${roleId}`, confirmation)),
+      ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: roleKeys.roles(workspaceId) });
+    },
+  });
+}
+
+export function useAssignMemberRole(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ memberId, roleId, confirmSeatCharge }: { memberId: string; roleId: string | null; confirmSeatCharge?: true }) =>
+      confirmAccessLoss((confirmation) =>
+        api.patch(`/workspaces/${workspaceId}/members/${memberId}/role`, {
+          roleId,
+          ...(confirmSeatCharge ? { confirmSeatCharge } : {}),
+          ...confirmation,
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["members", workspaceId] });
+    },
+  });
+}
+
+export function useAssignTeamRole(workspaceId: string, teamId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (roleId: string | null) =>
+      confirmAccessLoss((confirmation) =>
+        api.patch(`/workspaces/${workspaceId}/teams/${teamId}/role`, { roleId, ...confirmation }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["team", teamId] });
     },
   });
 }

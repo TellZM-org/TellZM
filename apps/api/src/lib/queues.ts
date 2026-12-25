@@ -1,11 +1,7 @@
 import { Queue } from "bullmq";
+import { parseRedisUrl } from "./redis-connection.js";
 
 const redisUrl = process.env["REDIS_URL"] ?? "redis://localhost:6379";
-
-function parseRedisUrl(url: string): { host: string; port: number; username?: string; password?: string } {
-  const parsed = new URL(url);
-  return { host: parsed.hostname, port: Number(parsed.port) || 6379, username: parsed.username || undefined, password: parsed.password || undefined };
-}
 
 const connection = parseRedisUrl(redisUrl);
 
@@ -47,6 +43,7 @@ export const authCleanupQueue = new Queue("auth-cleanup", { connection });
 // Spec 080 T058 — the workflow schedule tick (every 60 s): scheduled rules, due-soon and
 // overdue scans, and the sweep of stale runs.
 export const workflowScheduleQueue = new Queue("workflow-schedule", { connection });
+export const reportSnapshotsQueue = new Queue("report-snapshots", { connection });
 export { connection as redisConnection };
 
 /**
@@ -79,6 +76,7 @@ const ALL_QUEUES = [
   inviteExpiryQueue,
   authCleanupQueue,
   workflowScheduleQueue,
+  reportSnapshotsQueue,
 ];
 
 export async function closeAllQueues(): Promise<void> {

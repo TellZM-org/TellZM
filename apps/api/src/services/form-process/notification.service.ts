@@ -14,8 +14,9 @@
  *   4. instance_complete — triggering user
  *   5. instance_blocked — template responsible user
  */
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { queueEmailJob } from "../mail/queue.js";
+import { createNotification } from "../notification.service.js";
 import { isDemoUser } from "../../edition/demo.js";
 import { appUrl } from "../../lib/public-urls.js";
 
@@ -32,7 +33,7 @@ type ProcessNotifyPayload = {
   instanceName: string;
   currentStage?: string;
   statusPageUrl: string;
-  data?: Record<string, unknown>;
+  data?: Prisma.InputJsonObject;
 };
 
 export function buildStatusPageUrl(workspaceSlug: string, instanceId: string): string {
@@ -83,14 +84,14 @@ export async function sendProcessNotification(
 
   // In-app notification
   if (channel !== "email_only") {
-    await prisma.notification.create({
-      data: {
-        userId: payload.userId,
-        type: payload.type,
-        title: language === "ar" && payload.titleAr ? payload.titleAr : payload.title,
-        body: language === "ar" && payload.bodyAr ? payload.bodyAr : payload.body,
-        data: { instanceId: payload.instanceId, ...payload.data },
-      },
+    await createNotification(prisma, {
+      userIds: [payload.userId],
+      type: payload.type,
+      title: language === "ar" && payload.titleAr ? payload.titleAr : payload.title,
+      body: language === "ar" && payload.bodyAr ? payload.bodyAr : payload.body,
+      data: { instanceId: payload.instanceId, ...payload.data },
+      // The messages name the process, never the run: a run's name can contain a project's.
+      about: null,
     }).catch(() => {});
   }
 

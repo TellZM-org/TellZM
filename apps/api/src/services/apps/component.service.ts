@@ -18,6 +18,7 @@ import type {
 import { canEditApp, canViewApp } from "./permissions.js";
 import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
+import { appReader, CLOSED_REFUSED, mayAddPart, openParts, partsOfComponent, seenComponent, type AppReader, type SeenComponent } from "./parts.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -106,16 +107,16 @@ async function verifyPrimitiveInWorkspace(
   kind: AppComponentKind,
   primitiveId: string,
   workspaceId: string,
+  userId: string,
 ): Promise<boolean> {
   switch (kind) {
     case "FORM": {
       const r = await prisma.form.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, deletedAt: true } });
       return !!r && !r.deletedAt && r.workspaceId === workspaceId;
     }
-    case "PROJECT": {
-      const r = await prisma.project.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      return !!r && !r.deletedAt && r.workspaceId === workspaceId;
-    }
+    case "PROJECT":
+    case "PAGE":
+      return mayAddPart(prisma, userId, workspaceId, { kind, id: primitiveId });
     case "PROCESS": {
       const r = await prisma.formProcessTemplate.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, status: true } });
       return !!r && r.workspaceId === workspaceId;
@@ -128,10 +129,6 @@ async function verifyPrimitiveInWorkspace(
       const r = await prisma.workflow.findUnique({ where: { id: primitiveId }, select: { workspaceId: true } });
       return !!r && r.workspaceId === workspaceId;
     }
-    case "PAGE": {
-      const r = await prisma.page.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      return !!r && !r.deletedAt && r.workspaceId === workspaceId;
-    }
   }
 }
 
@@ -142,12 +139,15 @@ async function verifyPrimitiveInWorkspace(
 export async function listComponents(
   prisma: PrismaClient,
   appId: string,
-): Promise<AppComponent[]> {
+  reader: AppReader,
+): Promise<SeenComponent[]> {
   const rows = await prisma.appComponent.findMany({
     where: { appId },
     orderBy: { sortOrder: "asc" },
   });
-  return rows.map(rowToWire);
+  const components = rows.map(rowToWire);
+  const isOpen = await openParts(prisma, reader, components.flatMap(partsOfComponent));
+  return components.map((component) => seenComponent(component, isOpen));
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +173,7 @@ export async function addComponent(
     return { ok: false, error: { code: "VALIDATION_ERROR", message: "primitiveId required" } };
   }
 
-  const exists = await verifyPrimitiveInWorkspace(prisma, input.kind, input.primitiveId, workspaceId);
+  const exists = await verifyPrimitiveInWorkspace(prisma, input.kind, input.primitiveId, workspaceId, caller.userId);
   if (!exists) {
     return {
       ok: false,
@@ -211,7 +211,7 @@ export async function addComponent(
     });
 
     const wire = rowToWire(row);
-    emitAppEvent(socketService, "app_component:created", { workspaceId, appId, component: wire });
+    emitAppEvent(socketService, "app_component:created", { workspaceId, appId, component: { id: wire.id } });
     return { ok: true, data: wire };
   } catch (err) {
     // P2002 unique constraint — primitive already added as this kind to this app
@@ -239,13 +239,17 @@ export async function updateComponent(
   componentId: string,
   input: UpdateAppComponentInput,
   caller: CallerCtx,
-): Promise<ComponentResult<AppComponent>> {
+): Promise<ComponentResult<SeenComponent>> {
   const guard = await loadAppForEdit(prisma, appId, caller);
   if (!guard.ok) return guard;
   const { workspaceId } = guard.data;
 
   const existing = await prisma.appComponent.findFirst({ where: { id: componentId, appId } });
   if (!existing) return { ok: false, error: { code: "NOT_FOUND", message: "Component not found" } };
+  const isOpen = await openParts(prisma, await appReader(prisma, caller.userId, workspaceId), partsOfComponent(existing));
+  const seen = seenComponent(rowToWire(existing), isOpen);
+  // Label and settings are hidden then: a new value would replace something the person cannot see.
+  if (seen.label === null && (input.label !== undefined || input.config !== undefined)) return { ok: false, error: CLOSED_REFUSED };
 
   const data: Record<string, unknown> = {};
   const changedFields: string[] = [];
@@ -268,7 +272,7 @@ export async function updateComponent(
   }
 
   if (changedFields.length === 0) {
-    return { ok: true, data: rowToWire(existing) };
+    return { ok: true, data: seen };
   }
 
   const updated = await prisma.appComponent.update({ where: { id: componentId }, data });
@@ -280,8 +284,8 @@ export async function updateComponent(
   }
 
   const wire = rowToWire(updated);
-  emitAppEvent(socketService, "app_component:updated", { workspaceId, appId, component: wire, changedFields });
-  return { ok: true, data: wire };
+  emitAppEvent(socketService, "app_component:updated", { workspaceId, appId, component: { id: wire.id }, changedFields });
+  return { ok: true, data: seenComponent(wire, isOpen) };
 }
 
 // ---------------------------------------------------------------------------

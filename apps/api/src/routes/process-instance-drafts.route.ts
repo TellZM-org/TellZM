@@ -92,6 +92,11 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
         "POST /workspaces/:workspaceId/templates/:templateId/draft/new": { capability: "trigger_processes" },
         "PATCH /drafts/:draftId/fields": { capability: "trigger_processes" },
         "POST /drafts/:draftId/submit": { capability: "trigger_processes" },
+        "DELETE /drafts/:draftId": { minRole: "MEMBER" },
+        "POST /drafts/:draftId/transfer-to/:targetTemplateId": { minRole: "MEMBER" },
+        "POST /workspaces/:workspaceId/templates/:templateId/draft/save-as-template": { minRole: "MEMBER" },
+        "POST /workspaces/:workspaceId/templates/:templateId/draft-templates/:dtId/instantiate": { minRole: "MEMBER" },
+        "DELETE /workspaces/:workspaceId/draft-templates/:dtId": { minRole: "MEMBER" },
       },
     }),
   );

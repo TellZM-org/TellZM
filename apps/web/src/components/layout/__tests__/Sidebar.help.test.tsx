@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { HAS_CLOUD_TREE } from "../../../__tests__/edition-presence";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import { cleanup, render as renderBare, screen, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/acme/work",
@@ -17,6 +18,7 @@ vi.mock("../../../hooks/useCompanies", () => ({
 }));
 
 vi.mock("../../../hooks/useWorkspace", () => ({
+  useIsGuest: () => false,
   useWorkspaces: () => ({ data: [{ id: "ws-1", slug: "acme" }, { id: "ws-2", slug: "beta" }] }),
 }));
 
@@ -35,6 +37,11 @@ vi.mock("../../../lib/api-client", () => ({
 }));
 
 import { Sidebar } from "../Sidebar";
+
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderBare(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 const EXPECTED_HELP_HREFS = [
   "/docs/help/getting-started",

@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Prisma } from "@prisma/client";
-import type { WorkflowContext } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
-import { executeAction } from "../action-executor.js";
+import { executeAction, type ExecutorContext } from "../action-executor.js";
 
 /**
  * The config value is always a plain string; the runner shapes it for the
@@ -74,14 +73,15 @@ async function seed(): Promise<Fx> {
   };
 }
 
-function ctx(fx: Fx): WorkflowContext {
+function ctx(fx: Fx): ExecutorContext {
   return {
+    about: { workspaceId: fx.workspaceId },
     task: {},
     workspace: { id: fx.workspaceId, name: "WS" },
     trigger: { type: "space_entry.status_changed", payload: { entryId: fx.entryId, spaceId: "s" } },
     actor: { id: fx.userId, name: "S", email: "s@local" },
     depth: 0,
-  } as unknown as WorkflowContext;
+  } as unknown as ExecutorContext;
 }
 
 const run = (fx: Fx, config: Record<string, unknown>) =>
@@ -150,7 +150,7 @@ describe("space_entry.set_field coercion", () => {
   });
 
   it("skips when the trigger carries no entry", async () => {
-    const noEntry = { ...ctx(fx), trigger: { type: "task.created", payload: {} } } as WorkflowContext;
+    const noEntry = { ...ctx(fx), trigger: { type: "task.created", payload: {} } } as ExecutorContext;
     const r = await executeAction(prisma, { type: "space_entry.set_field", config: { fieldId: fx.statusId, value: "shipped" } } as never, noEntry, false, stubQueues);
     expect(r.status).toBe("skipped");
   });

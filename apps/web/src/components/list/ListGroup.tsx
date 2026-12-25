@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TaskRow, type CustomFieldDef } from './TaskRow';
+import { useViewOnly } from "../access/ViewOnly";
 
 type Member = {
   userId: string;
@@ -58,6 +59,7 @@ export function ListGroup({
   onSectionClick,
   onAddTask,
 }: ListGroupProps) {
+  const isViewOnly = useViewOnly();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const groupColor = color ?? 'var(--color-text-muted)';
 
@@ -79,12 +81,14 @@ export function ListGroup({
           )}
         </button>
 
-        <input
-          type="checkbox"
-          checked={allSelected}
-          onChange={() => onToggleAll(groupKey, taskIds)}
-          className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-        />
+        {!isViewOnly && (
+          <input
+            type="checkbox"
+            checked={allSelected}
+            onChange={() => onToggleAll(groupKey, taskIds)}
+            className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
+          />
+        )}
 
         <span
           className="h-2.5 w-2.5 rounded-full shrink-0"

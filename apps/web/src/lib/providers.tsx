@@ -1,14 +1,16 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useAuth } from "@edition/auth";
 import { ToastProvider } from "../components/ui/Toast";
-import { setTokenGetter, clearDemoToken, getStoredDemoToken, retryUnlessRefused } from "./api-client";
+import { setTokenGetter, clearDemoToken, getStoredDemoToken } from "./api-client";
+import { createQueryClient } from "./query-client";
 import { setSessionOwner } from "./session-owner";
 import { ThemeProvider } from "../components/theme/ThemeProvider";
 import { LimitDialog } from "@edition/limit-dialog";
 import { QuestionHost } from "../components/ui/QuestionDialog";
+import { AccessLossDialog } from "../components/access/AccessLossDialog";
 
 /**
  * Whether this tab has had a signed-in person (Phase 14 fix round 1, I1). Such
@@ -70,17 +72,7 @@ export function SessionTokenBridge() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: 30_000,
-            retry: retryUnlessRefused,
-          },
-        },
-      }),
-  );
+  const [queryClient] = useState(createQueryClient);
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -90,6 +82,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           {children}
           <LimitDialog />
           <QuestionHost />
+          <AccessLossDialog />
         </ThemeProvider>
       </ToastProvider>
     </QueryClientProvider>

@@ -3,6 +3,8 @@
 // calendar filter and the per-entity "Calendars" picker.
 //
 // Permission model:
+//   - Reading asks whether the entity is open to the caller; a closed project
+//     is as missing as an invented one (spec 086).
 //   - To set memberships: caller needs edit permission on the entity
 //     (project / process instance / GTD record) AND view permission on each
 //     sub-calendar being added. Removing a membership only requires entity
@@ -21,6 +23,7 @@ import type {
 } from "@axon/shared-types";
 import { canViewSubCalendar } from "./permissions.js";
 import { aggregateCallerGrant } from "./permissions.js";
+import { openProject } from "../project-access/index.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -31,7 +34,58 @@ export type MembershipError =
 
 export type MembershipResult<T> = { ok: true; data: T } | { ok: false; error: MembershipError };
 
-const VALID_TYPES: ReadonlyArray<SubCalendarEntityType> = ["PROJECT", "PROCESS_INSTANCE", "GTD_ITEM", "ROUTINE"];
+const NOT_FOUND = { ok: false, error: { code: "NOT_FOUND", message: "Not found" } } as const;
+
+type OpenEntity = { workspaceId: string; caller: CallerCtx; canEdit: boolean };
+
+/** The entity, when the person can open it. Null for a closed, deleted and invented one alike. */
+async function openEntity(
+  prisma: PrismaClient,
+  entityType: SubCalendarEntityType,
+  entityId: string,
+  userId: string,
+): Promise<OpenEntity | null> {
+  if (entityType === "PROJECT") {
+    const opened = await openProject(prisma, entityId, userId, "read");
+    if ("error" in opened) return null;
+    return { workspaceId: opened.project.workspaceId, caller: { userId, role: opened.member.role }, canEdit: true };
+  }
+  const found = await workspaceOfEntity(prisma, entityType, entityId);
+  if (found === null) return null;
+  const member = await prisma.workspaceMember.findUnique({
+    where: {
+      workspaceId_userId: { workspaceId: found.workspaceId, userId },
+      isActive: true,
+      workspace: { deletedAt: null },
+      user: { deletedAt: null },
+    },
+    select: { role: true },
+  });
+  if (member === null) return null;
+  // Somebody else's GTD item is read-only; the other kinds belong to the workspace.
+  const canEdit = found.onlyFor === null || found.onlyFor === userId;
+  return { workspaceId: found.workspaceId, caller: { userId, role: member.role }, canEdit };
+}
+
+async function workspaceOfEntity(
+  prisma: PrismaClient,
+  entityType: Exclude<SubCalendarEntityType, "PROJECT">,
+  entityId: string,
+): Promise<{ workspaceId: string; onlyFor: string | null } | null> {
+  if (entityType === "PROCESS_INSTANCE") {
+    const row = await prisma.formProcessInstance.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
+    return row && { workspaceId: row.workspaceId, onlyFor: null };
+  }
+  if (entityType === "ROUTINE") {
+    const row = await prisma.routine.findUnique({ where: { id: entityId, deletedAt: null }, select: { workspaceId: true } });
+    return row && { workspaceId: row.workspaceId, onlyFor: null };
+  }
+  const row = await prisma.baseRecord.findUnique({
+    where: { id: entityId },
+    select: { createdById: true, table: { select: { workspaceId: true, isSystemGtd: true } } },
+  });
+  return row?.table.isSystemGtd === true ? { workspaceId: row.table.workspaceId, onlyFor: row.createdById } : null;
+}
 
 // ---------------------------------------------------------------------------
 // Read
@@ -41,13 +95,15 @@ export async function listMembershipsForEntity(
   prisma: PrismaClient,
   entityType: SubCalendarEntityType,
   entityId: string,
-): Promise<SubCalendarMembershipWithCalendar[]> {
+  userId: string,
+): Promise<MembershipResult<SubCalendarMembershipWithCalendar[]>> {
+  if ((await openEntity(prisma, entityType, entityId, userId)) === null) return NOT_FOUND;
   const rows = await prisma.subCalendarMembership.findMany({
     where: { entityType, entityId },
     include: { subCalendar: { select: { id: true, name: true, color: true } } },
     orderBy: { createdAt: "asc" },
   });
-  return rows.map((r) => ({
+  const data = rows.map((r) => ({
     id: r.id,
     subCalendarId: r.subCalendarId,
     entityType: r.entityType as SubCalendarEntityType,
@@ -57,30 +113,7 @@ export async function listMembershipsForEntity(
     subCalendarName: r.subCalendar.name,
     subCalendarColor: r.subCalendar.color,
   }));
-}
-
-/**
- * Bulk lookup: for a given entityType + list of ids, returns a map of
- * entityId → array of subCalendarId. Used by master-calendar to filter
- * tasks/projects/process instances by the caller's selected sub-calendars.
- */
-export async function membershipsByEntityIds(
-  prisma: PrismaClient,
-  entityType: SubCalendarEntityType,
-  entityIds: ReadonlyArray<string>,
-): Promise<Map<string, string[]>> {
-  if (entityIds.length === 0) return new Map();
-  const rows = await prisma.subCalendarMembership.findMany({
-    where: { entityType, entityId: { in: [...entityIds] } },
-    select: { entityId: true, subCalendarId: true },
-  });
-  const map = new Map<string, string[]>();
-  for (const r of rows) {
-    const arr = map.get(r.entityId) ?? [];
-    arr.push(r.subCalendarId);
-    map.set(r.entityId, arr);
-  }
-  return map;
+  return { ok: true, data };
 }
 
 /**
@@ -196,21 +229,18 @@ async function rejectInaccessibleSubCalendars(
 
 /**
  * Replace the entity's full membership set with the supplied sub-calendar ids.
- * Caller must already have been authorised to edit the entity (the route
- * does that gate against project / process / GTD permissions). This service
- * only validates the sub-calendar side.
  */
 export async function setMembershipsForEntity(
   prisma: PrismaClient,
-  workspaceId: string,
   entityType: SubCalendarEntityType,
   entityId: string,
   subCalendarIds: ReadonlyArray<string>,
-  caller: CallerCtx,
+  userId: string,
 ): Promise<MembershipResult<SubCalendarMembership[]>> {
-  if (!VALID_TYPES.includes(entityType)) {
-    return { ok: false, error: { code: "VALIDATION_ERROR", message: `Unknown entityType: ${entityType}` } };
-  }
+  const entity = await openEntity(prisma, entityType, entityId, userId);
+  if (entity === null) return NOT_FOUND;
+  if (!entity.canEdit) return { ok: false, error: { code: "FORBIDDEN", message: "You can't edit this entity" } };
+  const { workspaceId, caller } = entity;
   if (caller.role === "GUEST") {
     return { ok: false, error: { code: "FORBIDDEN", message: "GUESTs cannot manage calendar memberships" } };
   }
