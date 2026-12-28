@@ -33,6 +33,7 @@ describe("a page template that adds people", () => {
     executeTemplateActions(prisma, [{ type: "add_members", config: { userIds: [userId] }, order: 0 }], {}, actorId, w.workspaceId);
 
   it("needs the right to invite or to manage members", async () => {
+    await w.role("own", { name: "Member", isBuiltIn: true });
     const [lena, second] = [await w.person("Lena", { view: "own" }), await w.user("Second account")];
     expect(await run(lena, second)).toMatchObject([{ status: "error" }]);
     expect(await prisma.workspaceMember.count({ where: { userId: second } })).toBe(0);
@@ -102,15 +103,14 @@ describe("a role that shows more than one's own", () => {
     expect(await assignRoleToTeam(prisma, team, same, w.workspaceId, lena)).toHaveProperty("data");
   });
 
-  it("is given by a person with this role, and by whoever may change roles", async () => {
+  it("is given by a person with this role, and not by whoever may only change roles (spec 088)", async () => {
     const [ada, tarek] = [await w.person("Ada", { type: "ADMIN", view: "own" }), await w.person("Tarek", { view: "workspace" })];
     await allow(ada, "own", "manage_members", "manage_roles");
     await allow(tarek, "workspace", "manage_members");
     const wide = await w.role("workspace");
-    for (const actor of [ada, tarek]) {
-      const { id } = await membership(await w.person("Mia", { view: "own" }));
-      expect(await assignRoleToMember(prisma, id, wide, w.workspaceId, actor)).toHaveProperty("data");
-    }
+    const { id } = await membership(await w.person("Mia", { view: "own" }));
+    expect(await assignRoleToMember(prisma, id, wide, w.workspaceId, ada)).toMatchObject({ error: "FORBIDDEN" });
+    expect(await assignRoleToMember(prisma, id, wide, w.workspaceId, tarek)).toHaveProperty("data");
   });
 });
 

@@ -1,7 +1,8 @@
 import type { MemberRole, Prisma, PrismaClient, WorkspaceRole } from "@prisma/client";
 import { scheduleSeatSync } from "../edition/entitlements.js";
-import { BUILT_IN_ROLE_DEFAULTS, SCOPE_ORDER, normalizeCapabilities, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
-import { getEffectiveCapabilities, hasCapability } from "./permission-resolver.service.js";
+import { BUILT_IN_ROLE_DEFAULTS, normalizeCapabilities, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
+import { getEffectiveCapabilities } from "./permission-resolver.service.js";
+import { isOwnerRole, refuseRoleChange, refuseStrongerPerson, refuseStrongerRole, isWorkspaceOwner, reachOfRoles } from "./role-limits.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
 import { notifyUserAccessChanged } from "./page/live/access-notify.js";
 import { assertSeats } from "./workspace.service.js";
@@ -9,9 +10,7 @@ import {
   canOpen,
   changeAccess,
   getProjectAccess,
-  getProjectScope,
   projectAccessChanged,
-  projectScopeOf,
   projectWhere,
   workspacesReachedByRole,
   type ClosedByChange,
@@ -69,6 +68,7 @@ function shownCapabilities(stored: unknown): unknown {
 export async function listRoles(
   prisma: PrismaClient,
   workspaceId: string,
+  viewerId: string,
 ) {
   const roles = await prisma.workspaceRole.findMany({
     where: { workspaceId },
@@ -83,7 +83,8 @@ export async function listRoles(
     orderBy: [{ isBuiltIn: "desc" }, { name: "asc" }],
   });
 
-  const data = roles.map((r) => ({
+  const reach = await reachOfRoles(prisma, { workspaceId, actorId: viewerId }, roles);
+  const data = roles.map((r, index) => ({
     id: r.id,
     workspaceId: r.workspaceId,
     name: r.name,
@@ -92,6 +93,7 @@ export async function listRoles(
     capabilities: shownCapabilities(r.capabilities),
     memberCount: r._count.members,
     teamCount: r._count.teams,
+    ...reach[index],
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   }));
@@ -156,19 +158,23 @@ export async function createRole(
     return { error: "CONFLICT" as const, message: "A role with this name already exists" };
   }
 
+  const capabilities = storedCapabilities(data.capabilities);
+  const tooWide = await refuseStrongerRole(prisma, { workspaceId, actorId }, [{ name: data.name, isBuiltIn: false, capabilities }]);
+  if (tooWide) return tooWide;
+
   const role = await prisma.workspaceRole.create({
     data: {
       workspaceId,
       name: data.name,
       description: data.description,
       isBuiltIn: false,
-      capabilities: storedCapabilities(data.capabilities),
+      capabilities,
     },
   });
 
   await logRoleAudit(prisma, workspaceId, actorId, "role_created", {
     roleId: role.id,
-    after: storedCapabilities(data.capabilities),
+    after: capabilities,
   });
 
   return { data: role };
@@ -188,7 +194,7 @@ export async function updateRole(
   }
 
   // Block editing the Owner built-in role
-  if (role.isBuiltIn && role.name === "Owner") {
+  if (isOwnerRole(role)) {
     return { error: "FORBIDDEN" as const, message: "Cannot modify the Owner role" };
   }
 
@@ -203,9 +209,14 @@ export async function updateRole(
     if (existing) {
       return { error: "CONFLICT" as const, message: "A role with this name already exists" };
     }
+    // Processes find people by the name of a role, and a new role could take the old name.
+    const tooWide = await refuseStrongerRole(prisma, { workspaceId, actorId }, [role]);
+    if (tooWide) return tooWide;
   }
 
   const capabilities = data.capabilities === undefined ? undefined : storedCapabilities(data.capabilities);
+  const refused = data.capabilities && (await refuseRoleChange(prisma, { workspaceId, actorId }, role, capabilities));
+  if (refused) return refused;
   const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed }, (tx) =>
     tx.workspaceRole.update({
       where: { id: roleId },
@@ -254,6 +265,10 @@ export async function deleteRole(
     return { error: "INTERNAL" as const, message: "Built-in Member role not found" };
   }
 
+  // It takes this role from people and gives them Member, which can be the wider one.
+  const refused = await refuseStrongerRole(prisma, { workspaceId, actorId }, [role, memberRole]);
+  if (refused) return refused;
+
   // People of an agency who hold the role work with it at the clients.
   const alsoIn = await workspacesReachedByRole(prisma, roleId);
   const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed, alsoIn }, async (tx) => {
@@ -291,25 +306,25 @@ function typeWithRole(current: MemberRole, role: WorkspaceRole): MemberRole {
   return current === "ADMIN" ? "ADMIN" : "MEMBER";
 }
 
-/**
- * Whoever sees only some projects cannot give a role that shows more, to themselves or to somebody else. Not for people
- * who may change roles: they decide what each role shows.
- */
-async function widerThanOwnRole(prisma: PrismaClient, workspaceId: string, actorId: string, role: WorkspaceRole) {
-  const own = await getProjectScope(prisma, actorId, workspaceId);
-  if (own !== null && SCOPE_ORDER[projectScopeOf(role.capabilities) ?? "none"] <= SCOPE_ORDER[own]) return null;
-  if (await hasCapability(prisma, actorId, workspaceId, "manage_roles")) return null;
-  return { error: "FORBIDDEN" as const, message: "This role shows more projects than your own. Ask an admin to assign it." };
-}
-
-export async function assignRoleToMember(
+type AssignRoleToMember = [
   prisma: PrismaClient,
   memberId: string,
   roleId: string,
   workspaceId: string,
   actorId: string,
-  confirmed: { confirmAccessLoss?: string; confirmSeatCharge?: boolean } = {},
-) {
+  confirmed?: { confirmAccessLoss?: string; confirmSeatCharge?: boolean },
+];
+
+export async function assignRoleToMember(...args: AssignRoleToMember) {
+  // Somebody else changed the person in between, or the same choice was sent twice: everything is asked again.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await assignRoleOnce(...args);
+    if (result !== null) return result;
+  }
+  return { error: "CONFLICT" as const, message: "This person's role is being changed by somebody else. Reload the page and try again." };
+}
+
+async function assignRoleOnce(...[prisma, memberId, roleId, workspaceId, actorId, confirmed = {}]: AssignRoleToMember) {
   // Verify the role belongs to this workspace
   const role = await prisma.workspaceRole.findUnique({ where: { id: roleId } });
   if (!role || role.workspaceId !== workspaceId) {
@@ -321,7 +336,12 @@ export async function assignRoleToMember(
   if (!member || member.workspaceId !== workspaceId) {
     return { error: "NOT_FOUND" as const, message: "Member not found" };
   }
-  const tooWide = await widerThanOwnRole(prisma, workspaceId, actorId, role);
+  const actor = { workspaceId, actorId };
+  if (member.role === "OWNER" ? !isOwnerRole(role) : isOwnerRole(role)) {
+    return { error: "FORBIDDEN" as const, message: "The role Owner changes only when the ownership is transferred." };
+  }
+  // Both ways: a role with more rights than one's own is neither given nor taken away.
+  const tooWide = (await refuseStrongerPerson(prisma, actor, { role: member.role, roleId: member.roleId, userId: null })) ?? (await refuseStrongerRole(prisma, actor, [role]));
   if (tooWide) return tooWide;
 
   const type = typeWithRole(member.role, role);
@@ -331,10 +351,16 @@ export async function assignRoleToMember(
     if (!seat.ok) return seat.error;
   }
 
-  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed: confirmed.confirmAccessLoss }, (tx) =>
-    tx.workspaceMember.update({ where: { id: memberId }, data: { roleId, role: type } }),
-  );
+  const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed: confirmed.confirmAccessLoss }, async (tx) => {
+    // Only what was checked above: somebody who became the owner in the meantime stays the owner.
+    const { count } = await tx.workspaceMember.updateMany({
+      where: { id: memberId, role: member.role, roleId: member.roleId },
+      data: { roleId, role: type },
+    });
+    return count === 0 ? null : tx.workspaceMember.findUniqueOrThrow({ where: { id: memberId } });
+  });
   if ("error" in saved) return saved;
+  if (saved.value === null) return null;
 
   notifyUserAccessChanged(member.userId);
 
@@ -373,14 +399,16 @@ export async function assignRoleToTeam(
     return { error: "NOT_FOUND" as const, message: "Team not found" };
   }
 
-  if (roleId !== null) {
-    const role = await prisma.workspaceRole.findUnique({ where: { id: roleId } });
-    if (!role || role.workspaceId !== workspaceId) {
-      return { error: "NOT_FOUND" as const, message: "Role not found" };
-    }
-    const tooWide = await widerThanOwnRole(prisma, workspaceId, actorId, role);
-    if (tooWide) return tooWide;
+  const role = roleId === null ? null : await prisma.workspaceRole.findUnique({ where: { id: roleId } });
+  if (roleId !== null && (!role || role.workspaceId !== workspaceId)) {
+    return { error: "NOT_FOUND" as const, message: "Role not found" };
   }
+  if (role && isOwnerRole(role)) {
+    return { error: "FORBIDDEN" as const, message: "A team cannot have the role Owner. Transfer the ownership to a person instead." };
+  }
+  const present = team.roleId === null ? null : await prisma.workspaceRole.findUnique({ where: { id: team.roleId } });
+  const tooWide = await refuseStrongerRole(prisma, { workspaceId, actorId }, [role, present]);
+  if (tooWide) return tooWide;
 
   const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed }, (tx) =>
     tx.team.update({ where: { id: teamId }, data: { roleId } }),
@@ -409,6 +437,16 @@ export async function addPersonToRole(
 ) {
   const role = await prisma.workspaceRole.findUnique({ where: { workspaceId_name: { workspaceId, name: roleName } } });
   if (!role) return { error: "NOT_FOUND" as const, message: `Role '${roleName}' not found` };
+  if (isOwnerRole(role)) {
+    return { error: "FORBIDDEN" as const, message: "The role Owner changes only when the ownership is transferred." };
+  }
+  const tooWide = await refuseStrongerRole(prisma, { workspaceId, actorId }, [role]);
+  if (tooWide) return tooWide;
+  // At a client the role can stand for more than it gives here.
+  const reached = await workspacesReachedByRole(prisma, role.id);
+  if (reached.length > 0 && !(await isWorkspaceOwner(prisma, { workspaceId, actorId }))) {
+    return { error: "FORBIDDEN" as const, message: "This role gives access to other companies. Only an owner can add people to it." };
+  }
   await prisma.workspaceRoleMember.upsert({
     where: { roleId_userId: { roleId: role.id, userId } },
     update: {},
@@ -419,7 +457,7 @@ export async function addPersonToRole(
     targetType: "user",
     targetId: userId,
   });
-  for (const id of await workspacesReachedByRole(prisma, role.id)) await projectAccessChanged({ workspaceId: id });
+  for (const id of reached) await projectAccessChanged({ workspaceId: id });
   notifyUserAccessChanged(userId);
   return { data: { roleName: role.name } };
 }
@@ -434,6 +472,8 @@ export async function removePersonFromRole(
 ) {
   const role = await prisma.workspaceRole.findUnique({ where: { workspaceId_name: { workspaceId, name: roleName } } });
   if (!role) return { error: "NOT_FOUND" as const, message: `Role '${roleName}' not found` };
+  const tooWide = await refuseStrongerRole(prisma, { workspaceId, actorId }, [role]);
+  if (tooWide) return tooWide;
   const alsoIn = await workspacesReachedByRole(prisma, role.id);
   const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed, alsoIn }, (tx) =>
     tx.workspaceRoleMember.deleteMany({ where: { roleId: role.id, userId } }),

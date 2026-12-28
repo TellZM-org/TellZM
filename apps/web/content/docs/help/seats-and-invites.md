@@ -49,6 +49,7 @@ Under **Security** in the settings of the company you can require two-step sign-
 ## Change or remove members
 
 - **Role**: change it in the list of members, of the workspace or of the company. If the new role closes projects to the person, TellZM shows which ones before it saves. Somebody with the role **Guest** can no longer change anything.
+- **Which roles you can give**: only those that go no further than your own rights, to people and to teams. The others are off in the list. Only an owner changes the role **Admin**, and the role **Owner** changes hands when the ownership is transferred.
 - **Deactivate** or **Remove from workspace**: open the menu (`…`) of the person in **Settings → Members**. Their access ends within a minute, also for their AI assistants. Somebody you deactivate keeps their projects, teams and permissions for a later return. Removing deletes them: if you invite the person again, they do not get these back.
 - **Transfer ownership**: an owner of a workspace finds this in the menu of another member.
 - The last owner of the company cannot be removed. Make somebody else an owner first.

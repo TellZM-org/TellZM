@@ -8,6 +8,7 @@ import type { ServiceResult } from "../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal, type ProjectAccess } from "./project-access/index.js";
 import { hasCapability } from "./permission-resolver.service.js";
+import { refuseStrongerRole } from "./role-limits.js";
 import { logRoleAudit } from "./role.service.js";
 import { getVisiblePeople, seesPerson, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
 
@@ -22,7 +23,7 @@ async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, 
 async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: string) {
   const team = await prisma.team.findUnique({
     where: { id: teamId },
-    select: { id: true, workspaceId: true, leadId: true },
+    select: { id: true, workspaceId: true, leadId: true, roleId: true },
   });
   if (!team) return null;
 
@@ -160,6 +161,11 @@ export async function updateTeam(
       return { error: "NOT_FOUND", message: "User not found" };
     }
   }
+  // A lead takes people in and out, so nobody makes themselves the lead of a team whose role they could not give.
+  if (data.leadId !== undefined && data.leadId !== team.leadId && !isLead) {
+    const tooWide = await refuseStrongerTeam(prisma, team, userId);
+    if (tooWide) return tooWide;
+  }
 
   const updated = await prisma.team.update({
     where: { id: teamId },
@@ -175,6 +181,12 @@ export async function updateTeam(
   return { data: updated };
 }
 
+/** The role of a team is given and taken with the team: by adding and removing people, and by deleting it (spec 088). */
+async function refuseStrongerTeam(prisma: PrismaClient, team: { workspaceId: string; roleId: string | null }, actorId: string) {
+  const role = team.roleId === null ? null : await prisma.workspaceRole.findUnique({ where: { id: team.roleId } });
+  return refuseStrongerRole(prisma, { workspaceId: team.workspaceId, actorId }, [role]);
+}
+
 export async function deleteTeam(
   prisma: PrismaClient,
   teamId: string,
@@ -187,6 +199,8 @@ export async function deleteTeam(
   if (!isAdminOrOwner(access.member.role)) {
     return { error: "FORBIDDEN", message: "Only admins and owners can delete teams" };
   }
+  const tooWide = await refuseStrongerTeam(prisma, access.team, userId);
+  if (tooWide) return tooWide;
 
   const { workspaceId } = access.team;
   const saved = await changeAccess(prisma, { workspaceId, actorId: userId, confirmed }, (tx) =>
@@ -238,6 +252,10 @@ export async function addMember(
   if (existing) return { error: "CONFLICT", message: "User is already a member of this team" };
 
   const { workspaceId } = team;
+  // The person gets the rights of the team's role, also when they add themselves.
+  const tooWide = await refuseStrongerTeam(prisma, team, userId);
+  if (tooWide) return tooWide;
+
   const mayOpenMore = isAdminOrOwner(member.role) || (await hasCapability(prisma, userId, workspaceId, "manage_teams"));
   const teamMember = await prisma
     .$transaction(async (tx) => {
@@ -258,6 +276,12 @@ export async function addMember(
     return { error: "FORBIDDEN", message: "This person would open projects to you that are closed to you. Ask an admin to add them to the team." };
   }
 
+  await logRoleAudit(prisma, workspaceId, userId, "team_member_added", {
+    ...(team.roleId === null ? {} : { roleId: team.roleId }),
+    targetType: "team",
+    targetId: teamId,
+    after: { userId: data.userId },
+  });
   // Projects can open to the new member and to the others of the team.
   await projectAccessChanged({ workspaceId });
   return { data: teamMember };
@@ -278,6 +302,9 @@ export async function removeMember(
   if (!isAdminOrOwner(member.role) && !isLead) {
     return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can remove members" };
   }
+  // A lead decides who leaves their team, whatever its role is, and everybody may leave themselves.
+  const tooWide = isLead || targetUserId === userId ? null : await refuseStrongerTeam(prisma, team, userId);
+  if (tooWide) return tooWide;
 
   const existing = await prisma.teamMember.findUnique({
     where: { teamId_userId: { teamId, userId: targetUserId } },

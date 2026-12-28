@@ -16,6 +16,13 @@ const row = (capabilities: Record<string, unknown>) => ({
   _count: { members: 0, teams: 0 }, createdAt: new Date(0), updatedAt: new Date(0),
 });
 
+// Who may give what is tested in role-limits.test.ts.
+vi.mock("../role-limits.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../role-limits.js")>()),
+  refuseStrongerRole: async () => null,
+  reachOfRoles: async () => [{ mayGive: true, mayTake: true }],
+}));
+
 describe("whole-workspace view rights", () => {
   it("a role saved with Team or Own for them is stored with Workspace; other rights keep their scope", async () => {
     const create = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "r1", ...data }));
@@ -32,7 +39,7 @@ describe("whole-workspace view rights", () => {
     const prisma = {
       workspaceRole: { findMany: vi.fn(async () => [row({ view_routines: "team", view_formulas: "own", manage_routines: "own" })]) },
     } as unknown as PrismaClient;
-    const { data } = await listRoles(prisma, "w1");
+    const { data } = await listRoles(prisma, "w1", "u1");
     expect(data[0]!.capabilities).toMatchObject({ view_routines: "workspace", view_formulas: "workspace", manage_routines: "own" });
   });
 

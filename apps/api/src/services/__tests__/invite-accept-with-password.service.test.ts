@@ -163,6 +163,7 @@ describe("acceptInviteWithPassword", () => {
     const ws2 = await prisma.workspace.create({
       data: { name: "Ws2", slug: `ws2-${Math.random().toString(36).slice(2, 8)}`, companyId },
     });
+    await prisma.workspaceMember.create({ data: { workspaceId: ws2.id, userId: owner.id, role: "OWNER" } });
     const email = "multi@example.test";
     const first = await workspaceService.inviteWorkspaceMember(
       prisma,
@@ -248,6 +249,7 @@ describe("acceptInviteWithPassword", () => {
     const { workspaceId, owner, companyId } = await seedOwner();
     for (let round = 0; round < 5; round += 1) {
       const ws2 = await prisma.workspace.create({ data: { name: "B", slug: `two-${round}-${Date.now()}`, companyId } });
+      await prisma.workspaceMember.create({ data: { workspaceId: ws2.id, userId: owner.id, role: "OWNER" } });
       const email = `two-${round}@example.test`;
       const first = await invite(workspaceId, email, owner.id);
       const second = await invite(ws2.id, email, owner.id);

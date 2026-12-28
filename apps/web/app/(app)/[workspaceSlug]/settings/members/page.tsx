@@ -27,7 +27,7 @@ import {
 import { api, ApiError } from "../../../../../src/lib/api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import RoleAssigner from "../../../../../src/components/roles/RoleAssigner";
-import { useAssignMemberRole } from "../../../../../src/hooks/useRoles";
+import { useAssignMemberRole, useRoles } from "../../../../../src/hooks/useRoles";
 import { changeErrorText } from "../../../../../src/lib/access-loss";
 import { useCompany } from "../../../../../src/hooks/useCompanies";
 import {
@@ -148,6 +148,14 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
     queryClient.invalidateQueries({ queryKey: ["members", workspaceId] });
 
   const assignRole = useAssignMemberRole(workspaceId ?? "");
+  const { data: roles } = useRoles(workspaceId ?? undefined);
+  // The server refuses an invitation with more rights than one's own (spec 088).
+  const inviteOptions = ([["MEMBER", "Member"], ["ADMIN", "Admin"], ["GUEST", "Guest"]] as const).map(([value, name]) => ({
+    value,
+    name,
+    allowed: roles?.find((role) => role.isBuiltIn && role.name === name)?.mayGive !== false,
+  }));
+  const mayInvite = inviteOptions.some(({ value, allowed }) => value === inviteRole && allowed);
   const handleAssignRole = (memberId: string, roleId: string | null) => {
     if (!workspaceId) return;
     setActionError(null);
@@ -441,17 +449,22 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
             aria-label="Role for the invitation"
             className="px-2 py-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text)] text-sm focus:outline-none focus:border-[var(--color-accent)]"
           >
-            <option value="MEMBER">Member</option>
-            <option value="ADMIN">Admin</option>
-            <option value="GUEST">Guest</option>
+            {inviteOptions.map(({ value, name, allowed }) => (
+              <option key={value} value={value} disabled={!allowed}>
+                {name}
+                {allowed ? "" : ", not yours to give"}
+              </option>
+            ))}
           </select>
           <button
             type="button"
-            disabled={inviting || !inviteEmail.trim() || isOverCap}
+            disabled={inviting || !inviteEmail.trim() || isOverCap || !mayInvite}
             title={
               isOverCap
                 ? seatLimitInviteTitle
-                : undefined
+                : mayInvite
+                  ? undefined
+                  : "This role has rights that you do not have yourself. Choose another one."
             }
             onClick={() => void handleInvite()}
             className="flex items-center gap-1 px-4 py-2 rounded-md bg-[var(--color-accent)] text-white text-sm hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -557,7 +570,8 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                     {m.role}
                   </span>
 
-                  {workspaceId && (
+                  {/* An owner's role changes only with the ownership. */}
+                  {workspaceId && m.role !== "OWNER" && (
                     <RoleAssigner
                       workspaceId={workspaceId}
                       currentRoleId={m.roleId}

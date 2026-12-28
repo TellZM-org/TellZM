@@ -45,10 +45,11 @@ it("the role Guest makes a member a guest, every other role makes a guest a memb
   expect(await prisma.workspaceMember.findFirst({ where: { id } })).toMatchObject({ role: "MEMBER" });
 });
 
-it("an owner stays the owner with every role, and an admin becomes a guest only with the role Guest", async () => {
+it("an owner gets no other role, and an admin becomes a guest only with the role Guest", async () => {
   for (const roleId of [guest, member]) {
-    expect(await give(w.owner, roleId)).toHaveProperty("data");
-    expect(await row(w.owner)).toMatchObject({ role: "OWNER", roleId });
+    const before = await row(w.owner);
+    expect(await give(w.owner, roleId)).toMatchObject({ error: "FORBIDDEN" });
+    expect(await row(w.owner)).toEqual(before);
   }
   const ada = await w.person("Ada", { type: "ADMIN" });
   expect(await give(ada, member)).toHaveProperty("data");

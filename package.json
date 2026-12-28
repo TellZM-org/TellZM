@@ -61,7 +61,12 @@
     },
     "readdir-glob@3": {
       "minimatch": "^11.0.8"
-    }
+    },
+    "@react-email/render": "^2.3.2",
+    "html-to-text": {
+      "htmlparser2": "^12.0.0"
+    },
+    "domutils": "^4.1.2"
   },
   "license": "AGPL-3.0-only"
 }

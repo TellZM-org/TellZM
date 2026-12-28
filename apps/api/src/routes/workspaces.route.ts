@@ -26,6 +26,7 @@ import { isServiceError, isPlanError, sendPlanError } from "../lib/service-resul
 import { requireCapability } from "../lib/require-capability.js";
 import * as workspaceService from "../services/workspace.service.js";
 import * as inviteService from "../services/invite.service.js";
+import { refuseStrongerPerson } from "../services/role-limits.js";
 import { updateMemberProfile } from "../services/member-profile.service.js";
 import { queueEmailJob } from "../services/mail/queue.js";
 import { endWorkspaces } from "../services/access-cutoff.service.js";
@@ -407,10 +408,12 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
 
   // ─── Member management ───────────────────────────────────
 
-  // Helper: ensure the request user is an owner/admin of the workspace
+  // Helper: ensure the request user is an owner/admin of the workspace, and may do this with the member in the path:
+  // not with somebody who has more rights, and with an owner only as an owner (spec 088).
   async function requireAdmin(
     workspaceId: string,
     userId: string,
+    memberId: string,
   ): Promise<{ ok: true; role: "OWNER" | "ADMIN" } | { ok: false; status: number; code: string; message: string }> {
     const member = await fastify.prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
@@ -426,6 +429,12 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
         message: "Only admins and owners can manage members",
       };
     }
+    const target = await fastify.prisma.workspaceMember.findFirst({
+      where: { id: memberId, workspaceId },
+      select: { role: true, roleId: true, userId: true },
+    });
+    const refused = target && (await refuseStrongerPerson(fastify.prisma, { workspaceId, actorId: userId }, target));
+    if (refused) return { ok: false, status: 403, code: refused.error, message: refused.message };
     return { ok: true, role: member.role };
   }
 
@@ -438,7 +447,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id);
+      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
       if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
 
       // At most 3 resends a day per target invite.
@@ -537,7 +546,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id);
+      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
       if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
 
       const withdrawn = await inviteService.withdrawWorkspaceInvite(fastify.prisma, workspaceId, memberId);
@@ -556,7 +565,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id);
+      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
       if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
 
       const member = await fastify.prisma.workspaceMember.findFirst({
@@ -599,7 +608,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id);
+      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
       if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
 
       // T229: reactivating a member adds a billable seat; the caller may
@@ -642,7 +651,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id);
+      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
       if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
 
       const member = await fastify.prisma.workspaceMember.findFirst({
@@ -667,11 +676,11 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
         return reply.status(400).send(error("SELF_ACTION", "You can't remove yourself — leave the workspace instead"));
       }
       if (member.role === "OWNER") {
-        // Must not delete the last owner
-        const ownerCount = await fastify.prisma.workspaceMember.count({
-          where: { workspaceId, role: "OWNER" },
+        // Must not delete the last owner. One who left stays in the list and does not count.
+        const otherOwners = await fastify.prisma.workspaceMember.count({
+          where: { workspaceId, role: "OWNER", isActive: true, inviteTokenHash: null, id: { not: memberId } },
         });
-        if (ownerCount <= 1) {
+        if (otherOwners === 0) {
           return reply
             .status(400)
             .send(error("LAST_OWNER", "Can't remove the last owner — transfer ownership first"));

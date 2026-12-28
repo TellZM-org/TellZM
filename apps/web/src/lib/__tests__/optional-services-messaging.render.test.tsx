@@ -34,6 +34,11 @@ vi.mock("../../hooks/useWorkspace", () => ({
   useTransferWorkspaceOwnership: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+vi.mock("../../hooks/useRoles", () => ({
+  useRoles: () => ({ data: [] }),
+  useAssignMemberRole: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("../../hooks/useCompanies", () => ({
   useCompany: () => ({ data: { id: "co_1" } }),
 }));

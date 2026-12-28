@@ -1,6 +1,6 @@
 # Third-party licences
 
-TellZM contains 1027 packages of other authors. Each is listed under its licence, with the text of its author. The fonts follow at the end.
+TellZM contains 1032 packages of other authors. Each is listed under its licence, with the text of its author. The fonts follow at the end.
 
 ## (MIT AND Zlib)
 
@@ -4859,9 +4859,12 @@ The package ships no licence text of its own.
 ## BSD-2-Clause
 
 - domelementtype 2.3.0
+- domelementtype 3.0.0
 - domhandler 5.0.3
-- domutils 3.2.2
+- domhandler 6.0.1
+- domutils 4.1.2
 - entities 4.5.0
+- entities 8.1.0
 - entities 9.0.0
 
     Copyright (c) Felix Böhm
@@ -5164,6 +5167,40 @@ The package ships no licence text of its own.
     ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## BSD-3-Clause
+
+- deepmerge-ts 8.0.3
+
+    BSD 3-Clause License
+
+    Copyright (c) 2021, Rebecca Stevens
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its
+       contributors may be used to endorse or promote products derived from
+       this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## BSD-3-Clause
 
@@ -8166,7 +8203,7 @@ The package ships no licence text of its own.
 - @react-email/code-block 0.2.1
 - @react-email/code-inline 0.0.6
 - @react-email/column 0.0.14
-- @react-email/components 1.0.11
+- @react-email/components 1.0.12
 - @react-email/container 0.0.16
 - @react-email/font 0.0.10
 - @react-email/head 0.0.13
@@ -8177,7 +8214,7 @@ The package ships no licence text of its own.
 - @react-email/link 0.0.13
 - @react-email/markdown 0.0.18
 - @react-email/preview 0.0.14
-- @react-email/render 2.0.5
+- @react-email/render 2.3.2
 - @react-email/row 0.0.13
 - @react-email/section 0.0.17
 - @react-email/tailwind 2.0.7
@@ -8220,15 +8257,12 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- @selderee/plugin-htmlparser2 0.11.0
-- leac 0.6.0
-- parseley 0.12.1
-- peberminta 0.9.0
-- selderee 0.11.0
+- @selderee/plugin-htmlparser2 0.12.0
+- selderee 0.12.0
 
     MIT License
 
-    Copyright (c) 2021-2022 KillyMXI <killy@mxii.eu.org>
+    Copyright (c) 2021-2026 KillyMXI <killy@mxii.eu.org>
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -10690,32 +10724,6 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- deepmerge 4.3.1
-
-    The MIT License (MIT)
-
-    Copyright (c) 2012 James Halliday, Josh Duff, and other contributors
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in
-    all copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-    THE SOFTWARE.
-
-## MIT
-
 - depd 2.0.0
 
     (The MIT License)
@@ -10861,6 +10869,18 @@ The package ships no licence text of its own.
     The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
     THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## MIT
+
+- dom-serializer 3.2.0
+
+    Copyright © 2022 The Cheerio contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## MIT
 
@@ -12137,12 +12157,12 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- html-to-text 9.0.5
+- html-to-text 10.0.1
 
     MIT License
 
     Portions Copyright (c) 2012-2019 werk85 <malte@werk85.de>
-    Portions Copyright (c) 2020-2022 KillyMXI <killy@mxii.eu.org>
+    Portions Copyright (c) 2020-2026 KillyMXI <killy@mxii.eu.org>
 
     Permission is hereby granted, free of charge, to any person
     obtaining a copy of this software and associated documentation
@@ -12193,7 +12213,33 @@ The package ships no licence text of its own.
 
 ## MIT
 
-- htmlparser2 8.0.2
+- html5parser 3.0.1
+
+    The MIT License (MIT)
+
+    Copyright (c) 2020 acrazing
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+## MIT
+
+- htmlparser2 12.0.0
 
     Copyright 2010, 2011, Chris Winberry <chris@winberry.net>. All rights reserved.
     Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -12928,6 +12974,34 @@ The package ships no licence text of its own.
     WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
     OTHER DEALINGS IN THE SOFTWARE.
+
+## MIT
+
+- leac 0.7.0
+- parseley 0.13.1
+- peberminta 0.10.0
+
+    MIT License
+
+    Copyright (c) 2021-2025 KillyMXI <killy@mxii.eu.org>
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 ## MIT
 

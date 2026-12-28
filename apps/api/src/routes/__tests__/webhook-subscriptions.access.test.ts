@@ -59,7 +59,7 @@ async function seedConnection(opts: { scopes: string[]; useMcpCapability: boolea
     data: { workspaceId: ws.id, name: `R ${s}`, capabilities: { use_mcp_tools: opts.useMcpCapability } },
   });
   await prisma.workspaceMember.create({
-    data: { workspaceId: ws.id, userId: user.id, role: "OWNER", isActive: true, roleId: role.id },
+    data: { workspaceId: ws.id, userId: user.id, role: "MEMBER", isActive: true, roleId: role.id },
   });
   const client = await prisma.oAuthClient.create({
     data: {

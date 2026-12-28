@@ -38,6 +38,7 @@ const ACTION_OPTIONS = [
   { value: "role_assigned_to_team", label: "Role assigned to team" },
   { value: "role_person_added", label: "Person added to role" },
   { value: "role_person_removed", label: "Person removed from role" },
+  { value: "team_member_added", label: "Person added to team" },
   { value: "team_member_removed", label: "Person removed from team" },
   { value: "team_deleted", label: "Team deleted" },
   { value: "project_member_added", label: "Person added to project" },

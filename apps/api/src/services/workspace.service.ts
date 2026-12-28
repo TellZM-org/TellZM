@@ -19,6 +19,7 @@ import {
 import { endWorkspaceAccess } from "./access-cutoff.service.js";
 import { canOpen, changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal } from "./project-access/index.js";
 import { managesMembersOfAll } from "./project.service.js";
+import { refuseStrongerPerson } from "./role-limits.js";
 import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 import { notifyUserAccessChanged } from "./page/live/access-notify.js";
 import { handleOwnerLeft, notifyOwnerLeft, type OwnerLeftNotice } from "./workflow/owner-left.service.js";
@@ -713,6 +714,13 @@ export async function inviteWorkspaceMember(
       return { error: "CONFLICT", message: "User is already a member of this workspace" };
     }
   }
+  // Somebody whose earlier invitation expired can still be in a team here.
+  const tooWide = await refuseStrongerPerson(
+    prisma,
+    { workspaceId, actorId: actorUserId },
+    { role: data.role, roleId: null, userId: targetUser?.id ?? null },
+  );
+  if (tooWide) return tooWide;
 
   const delivery = await assertWorkspaceInviteDeliverable(prisma, {
     workspaceId,
@@ -812,6 +820,7 @@ export async function reactivateWorkspaceMember(
       id: true,
       isActive: true,
       role: true,
+      roleId: true,
       userId: true,
       deactivatedAt: true,
       inviteTokenHash: true,
@@ -833,6 +842,9 @@ export async function reactivateWorkspaceMember(
       message: "This person has not accepted the invite yet. Resend the invite instead.",
     };
   }
+
+  const tooWide = await refuseStrongerPerson(prisma, { workspaceId, actorId: actorUserId }, member);
+  if (tooWide) return tooWide;
 
   const companyId = await getWorkspaceCompanyId(prisma, workspaceId);
   const reactivationSeatInput: SeatPreviewInput = { addUserIds: [member.userId], asGuest: member.role === "GUEST" };

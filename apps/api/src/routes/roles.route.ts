@@ -30,7 +30,7 @@ export default async function rolesRoute(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await roleService.listRoles(fastify.prisma, request.params.workspaceId);
+      const result = await roleService.listRoles(fastify.prisma, request.params.workspaceId, request.user.id);
       if (isServiceError(result)) return reply.status(400).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -46,7 +46,7 @@ export default async function rolesRoute(fastify: FastifyInstance) {
       const data = validate(CreateRoleSchema, request.body);
       const result = await roleService.createRole(fastify.prisma, request.params.workspaceId, data, request.user.id);
       if (isServiceError(result)) {
-        const status = result.error === "CONFLICT" ? 409 : result.error === "LIMIT_REACHED" ? 422 : 400;
+        const status = result.error === "CONFLICT" ? 409 : result.error === "LIMIT_REACHED" ? 422 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.status(201).send(success(result.data));
@@ -135,7 +135,7 @@ export default async function rolesRoute(fastify: FastifyInstance) {
         // A guest who becomes a member can add a paid seat; the details name its cost.
         const details = "details" in result ? result.details : undefined;
         const status =
-          result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : result.error === SEAT_CHARGE_CONFIRMATION_REQUIRED ? 409 : 400;
+          result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : result.error === "CONFLICT" || result.error === SEAT_CHARGE_CONFIRMATION_REQUIRED ? 409 : 400;
         return reply.status(status).send(error(result.error, result.message, details));
       }
       return reply.send(success(result.data));

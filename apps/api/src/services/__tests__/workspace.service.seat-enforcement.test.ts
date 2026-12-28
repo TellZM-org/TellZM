@@ -9,6 +9,12 @@ const countSeatCapAdds = vi.fn();
 
 const assertCanCreate = vi.fn();
 
+// Who may invite and bring back whom is tested in role-limits.test.ts.
+vi.mock("../role-limits.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../role-limits.js")>()),
+  refuseStrongerPerson: async () => null,
+}));
+
 vi.mock("../../edition/entitlements.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../edition/entitlements.js")>();
   return {

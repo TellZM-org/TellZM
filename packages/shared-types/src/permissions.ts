@@ -344,6 +344,10 @@ export type RoleDTO = {
   capabilities: Capabilities;
   memberCount: number;
   teamCount: number;
+  /** In the list only: the viewer may give this role to people and teams, because it goes no further than their own rights (spec 088). */
+  mayGive?: boolean;
+  /** The same for taking it away. Differs for the role Owner, which nobody gives. */
+  mayTake?: boolean;
   createdAt: string;
 };
 

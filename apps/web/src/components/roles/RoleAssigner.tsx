@@ -34,11 +34,14 @@ export default function RoleAssigner({
   }
 
   const roleList = roles ?? [];
+  // The server refuses to give a role with more rights than one's own, and to take one away (spec 088).
+  const outOfReach = roleList.some((role) => role.id === currentRoleId && role.mayTake === false);
 
   return (
     <select
       aria-label={ariaLabel}
-      disabled={disabled}
+      disabled={disabled || outOfReach}
+      title={outOfReach ? "You cannot change this role: it has rights that you do not have yourself." : undefined}
       value={currentRoleId ?? ""}
       onChange={(e) => {
         const value = e.target.value;
@@ -50,9 +53,10 @@ export default function RoleAssigner({
         <option value="">No team role</option>
       )}
       {roleList.map((role) => (
-        <option key={role.id} value={role.id}>
+        <option key={role.id} value={role.id} disabled={role.mayGive === false}>
           {role.name}
           {role.isBuiltIn ? " (Built-in)" : ""}
+          {role.mayGive === false && role.id !== currentRoleId ? ", not yours to give" : ""}
         </option>
       ))}
     </select>

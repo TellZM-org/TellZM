@@ -57,7 +57,8 @@ vi.mock("../../../edition/entitlements.js", async (importOriginal) => {
   };
 });
 // The scope of a right ("own", "team") is not under test here: every caller holds it fully.
-vi.mock("../../permission-resolver.service.js", () => ({
+vi.mock("../../permission-resolver.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../permission-resolver.service.js")>()),
   hasCapability: hasCapabilityMock,
   decideScopedAccess: async () => "allowed",
 }));

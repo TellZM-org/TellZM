@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import {
+  BUILT_IN_ROLE_DEFAULTS,
   type CapabilityScope,
   type CapabilityValue,
   SCOPE_ORDER,
@@ -53,7 +54,12 @@ export async function getEffectiveCapabilities(
     member.isActive &&
     member.workspace.deletedAt === null &&
     member.user.deletedAt === null;
-  const personalCaps = activeMember ? ((member?.workspaceRole?.capabilities ?? {}) as CapabilitiesMap) : {};
+  // An owner has every right, whatever role is stored beside the ownership (spec 088 FR-006).
+  const personalCaps: CapabilitiesMap = !activeMember
+    ? {}
+    : member.role === "OWNER"
+      ? BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities
+      : ((member.workspaceRole?.capabilities ?? {}) as CapabilitiesMap);
   const personalRole =
     activeMember && member?.workspaceRole
       ? { id: member.workspaceRole.id, name: member.workspaceRole.name }

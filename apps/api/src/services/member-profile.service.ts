@@ -26,6 +26,7 @@ import { buildInvitePageUrl } from "../lib/invite-public-url.js";
 import { resolveWorkspaceInviteUrlForResponse } from "./workspace-invite-delivery.service.js";
 import { recordInvitationLinkCreated } from "../lib/invitation-link-audit.js";
 import { issueInviteToken } from "./invite.service.js";
+import { refuseStrongerPerson } from "./role-limits.js";
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -122,6 +123,9 @@ export async function updateMemberProfile(
             "This person also has a pending invitation somewhere else, so their email cannot be changed here. Remove them from this workspace and invite the correct address instead.",
         };
       }
+      // Whoever gets the invitation gets its role: with another address it could be the acting person themselves.
+      const tooWide = await refuseStrongerPerson(prisma, { workspaceId, actorId: actorUserId }, target);
+      if (tooWide) return tooWide;
     }
     const dbUpdate: Record<string, unknown> = {};
     if (patch.name !== undefined) dbUpdate["name"] = patch.name.trim();

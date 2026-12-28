@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { hasCapability } from "../permission-resolver.service.js";
+import { refuseStrongerPerson } from "../role-limits.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
 import { BLOCK_LOAD_ORDER } from "./block-order.js";
@@ -401,6 +402,14 @@ export async function executeTemplateActions(
             where: { workspaceId, isBuiltIn: true, name: BUILT_IN_ROLE_DEFAULTS.MEMBER.name },
             select: { id: true },
           });
+          let tooWide: Awaited<ReturnType<typeof refuseStrongerPerson>> = null;
+          for (const uid of toAdd) {
+            tooWide ??= await refuseStrongerPerson(prisma, { workspaceId, actorId: userId }, { role: "MEMBER", roleId: null, userId: uid });
+          }
+          if (tooWide) {
+            results.push({ type: action.type, status: "error", error: tooWide.message, outputKey: action.outputKey });
+            break;
+          }
           for (const uid of toAdd) {
             const member = await prisma.workspaceMember.create({ data: { workspaceId, userId: uid, roleId: memberRole?.id } });
             joins.push({ memberId: member.id, workspaceId, userId: uid, actorId: userId });
