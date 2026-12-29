@@ -188,7 +188,9 @@ async function addDetails(w: ClosedProjectWorld, things: ProjectThings, word: st
   await prisma.pageView.createMany({ data: [owner, w.lena.id].map((viewerId) => ({ pageId, workspaceId, viewerId })) });
   await prisma.page.update({ where: { id: things.subPageId }, data: { ownerId: w.tarek.id } });
   await prisma.pagePermission.create({ data: { pageId: things.subPageId, subjectType: "user", subjectId: owner, level: "full", grantedById: owner } });
-  const wiki = await prisma.wiki.create({ data: { workspaceId, name: "Notes", homePageId: things.subPageId, reviewCadenceDays: 1, createdById: owner } });
+  // Only its maker, an owner or an admin changes a wiki or a schedule: Lena in her own project.
+  const maker = word === "ZZOPEN" ? w.lena.id : owner;
+  const wiki = await prisma.wiki.create({ data: { workspaceId, name: "Notes", homePageId: things.subPageId, reviewCadenceDays: 1, createdById: maker } });
   const wikiPage = await prisma.wikiPage.create({ data: { wikiId: wiki.id, pageId, expertOwnerId: owner, createdAt: new Date("2026-01-01") } });
   await prisma.templateInstance.create({
     data: { pageId, templateId: shared.templateId, versionId: shared.versionId, variableValues: {}, upgradeStatus: "upgrade_available" },
@@ -220,7 +222,7 @@ async function addDetails(w: ClosedProjectWorld, things: ProjectThings, word: st
   const publication = await prisma.publishedPage.create({ data: { pageId, workspaceId, slug: `${word}-${projectId}`.toLowerCase(), publishedById: owner } });
   const schedule = await prisma.pageSchedule.create({
     data: {
-      ...by, templateId: shared.templateId, name: `${word} schedule`, cronExpression: "0 8 * * 1", timezone: "UTC", variableExpressions: {},
+      ...by, createdById: maker, templateId: shared.templateId, name: `${word} schedule`, cronExpression: "0 8 * * 1", timezone: "UTC", variableExpressions: {},
       targetProjectId: projectId, nextRunAt: new Date("2027-03-12"),
     },
   });

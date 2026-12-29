@@ -4,7 +4,7 @@ import { watchTask } from "../../../services/task-watcher.service.js";
 import { whoCanOpen } from "../../../services/project-access/index.js";
 import { RecipientsSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { recipientIds, membersOf } from "./recipients.js";
-import { dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure, CANNOT_EDIT } from "./task-common.js";
+import { dryRunOutcome, failed, itemTaskFor, writeOptions, ownerHolds, serviceFailure, CANNOT_EDIT } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.add_watcher (catalogue "Task watchers", research R17 D1; orchestrator ruling, round 37a).
@@ -49,7 +49,7 @@ async function addWatchers(ctx: ActionRunContext, dry: boolean): Promise<StepOut
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
 
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const task = found.value;
 
@@ -77,7 +77,7 @@ async function addWatchers(ctx: ActionRunContext, dry: boolean): Promise<StepOut
 
   const added: string[] = [];
   for (const userId of eligible) {
-    const result = await watchTask(ctx.prisma, task.id, ctx.ownerId, userId);
+    const result = await watchTask(ctx.prisma, task.id, ctx.ownerId, userId, writeOptions(ctx));
     if ("error" in result) {
       if (result.error !== "CANNOT_SEE_TASK") return serviceFailure(result.error);
       notes.push(`${await nameOf(ctx.prisma, userId)} ${CANNOT_SEE_TASK}`);

@@ -27,7 +27,8 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useViewOnly } from "../access/ViewOnly";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
 import {
   useToggleChecklistItem,
   useToggleChecklistItemMandatory,
@@ -52,6 +53,7 @@ type ChecklistSectionProps = {
 
 export function ChecklistSection({ taskId, items, onRefresh }: ChecklistSectionProps) {
   const isViewOnly = useViewOnly();
+  const { toast } = useToast();
   const [newTitle, setNewTitle] = useState("");
   const [isAdding, setIsAdding] = useState(false);
   const [orderedIds, setOrderedIds] = useState<string[] | null>(null);
@@ -95,14 +97,23 @@ export function ChecklistSection({ taskId, items, onRefresh }: ChecklistSectionP
 
   const addItem = async () => {
     if (!newTitle.trim()) return;
-    await api.post(`/tasks/${taskId}/checklist`, { title: newTitle.trim() });
+    try {
+      await api.post(`/tasks/${taskId}/checklist`, { title: newTitle.trim() });
+    } catch (err) {
+      toast("error", errorText(err, "The item could not be added. Try again."));
+      return;
+    }
     setNewTitle("");
     setIsAdding(false);
     onRefresh();
   };
 
   const deleteItem = async (itemId: string) => {
-    await api.delete(`/tasks/${taskId}/checklist/${itemId}`);
+    try {
+      await api.delete(`/tasks/${taskId}/checklist/${itemId}`);
+    } catch (err) {
+      toast("error", errorText(err, "The item could not be deleted. Try again."));
+    }
     onRefresh();
   };
 

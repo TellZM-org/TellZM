@@ -15,6 +15,11 @@ vi.mock("../role-limits.js", async (importOriginal) => ({
   refuseStrongerPerson: async () => null,
 }));
 
+vi.mock("../administrators.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../administrators.js")>()),
+  refuseWithoutRight: async () => null,
+}));
+
 vi.mock("../../edition/entitlements.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../edition/entitlements.js")>();
   return {
@@ -70,6 +75,7 @@ describe.skipIf(!HAS_CLOUD_TREE)("workspace.service seat enforcement", () => {
           deletedAt: null,
         }),
       },
+      permissionAuditLog: { create: vi.fn() },
       workspaceMember: {
         findUnique: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([]),
@@ -186,6 +192,7 @@ describe.skipIf(!HAS_CLOUD_TREE)("workspace.service seat enforcement", () => {
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([]),
       },
+      permissionAuditLog: { create: vi.fn() },
       workspaceMember: {
         findUnique: vi.fn().mockResolvedValue(null),
         findFirst: vi.fn().mockResolvedValue({

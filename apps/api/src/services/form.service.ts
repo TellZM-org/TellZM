@@ -4,6 +4,7 @@ import type { DetailedResult, ServiceResult } from "../lib/service-result.js";
 import { evaluateRule, validateSubmission } from "../lib/form-conditions.js";
 import type { BelongsFn } from "../lib/workspace-guard.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { mayReadForm } from "./form-process/step-holder-access.js";
 import { hasCapability } from "./permission-resolver.service.js";
 import type {
   FormStatus,
@@ -23,11 +24,12 @@ import {
 } from "@axon/shared-types";
 import { reportError } from "../lib/instrument.js";
 import { columnShape } from "./base/field-types.js";
+import { refuseActions } from "./form-automation.service.js";
 import { publishRecordWrite } from "./base/base-record.service.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import { cancelWaitingRuns } from "./workflow/waiting-runs.js";
 import { ITEM_DELETED } from "./workflow/run-reasons.js";
-import { resolveOptions } from "./option-source.service.js";
+import { namedSources, refuseForeignSources, resolveOptions } from "./option-source.service.js";
 import { PROJECT_KINDS, followsProject, namesOfOpen } from "./linked-entity.service.js";
 import type { QuotaLogger, QuotaRedis } from "./data-table-api/daily-write-quota.js";
 import {
@@ -47,6 +49,7 @@ import {
   type FormLockRedis,
 } from "./base/public-form-hardening.js";
 import { createNotification } from "./notification.service.js";
+import { getVisiblePeople, withoutAddress } from "./visible-people.service.js";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -124,7 +127,10 @@ async function saveFields(
     const form = await tx.form.findUniqueOrThrow({ where: { id: formId } });
     const before = form.fields as FormFieldDef[];
     const fields = (input.fields ?? before).map((f) => normalizeFieldOptions(f));
-    const mappings = [...(input.fieldMappings ?? (form.fieldMappings as FieldMapping[] | null) ?? [])];
+    const wanted = input.fieldMappings ?? (form.fieldMappings as FieldMapping[] | null) ?? [];
+    // Only columns of the form's own table: one that a request names could be of any table.
+    const own = await tx.baseField.findMany({ where: { tableId: form.tableId, id: { in: wanted.map((m) => m.targetFieldId) } }, select: { id: true } });
+    const mappings = wanted.filter((m) => own.some(({ id }) => id === m.targetFieldId));
     const last = await tx.baseField.aggregate({ where: { tableId: form.tableId }, _max: { position: true } });
     let position = last._max.position ?? -1;
     for (const field of fields) {
@@ -133,7 +139,7 @@ async function saveFields(
         position += 1;
         mappings.push(await createColumn(tx, form.tableId, field, position));
       } else if (field.label && before.some((f) => f.key === field.key && f.label !== field.label)) {
-        await tx.baseField.updateMany({ where: { id: mapping.targetFieldId }, data: { name: field.label } });
+        await tx.baseField.updateMany({ where: { id: mapping.targetFieldId, tableId: form.tableId }, data: { name: field.label } });
       }
     }
     await tx.form.update({
@@ -377,6 +383,8 @@ export async function createForm(
 ): Promise<DetailedResult<{ formId: string; tableId: string; slug: string }>> {
   // Canonicalize option shape before any persistence (see normalizeFieldOptions).
   input = { ...input, fields: input.fields.map((f) => normalizeFieldOptions(f)) };
+  const foreign = await refuseForeignSources(prisma, workspaceId, input.fields);
+  if (foreign) return foreign;
   const baseSlug = input.slug || generateSlug(input.name);
   const slug = await ensureUniqueSlug(prisma, workspaceId, baseSlug);
 
@@ -575,6 +583,9 @@ export async function updateForm(
     }
   }
 
+  const foreign = await refuseForeignSources(prisma, form.workspaceId, input.fields, form.fields);
+  if (foreign) return foreign;
+
   const data: Record<string, unknown> = {};
   if (input.name !== undefined) data.name = input.name;
   if (input.description !== undefined) data.description = input.description;
@@ -685,6 +696,8 @@ export async function cloneForm(
   // Clone automations
   const automations = await prisma.formAutomation.findMany({ where: { formId } });
   for (const auto of automations) {
+    // The copy acts for whoever made it: what they may not set up themselves is left out.
+    if (await refuseActions(prisma, form.workspaceId, userId, auto.actions)) continue;
     await prisma.formAutomation.create({
       data: {
         formId: clone.id,
@@ -733,6 +746,8 @@ export async function addField(
   if (fields.some(f => f.key === field.key)) {
     return { error: "BAD_REQUEST", message: `Field key '${field.key}' already exists` };
   }
+  const foreign = await refuseForeignSources(prisma, form.workspaceId, field, fields);
+  if (foreign) return foreign;
 
   const pos = position ?? fields.length;
   const { targetFieldId } = await createColumn(prisma, form.tableId, field, pos);
@@ -768,6 +783,9 @@ export async function updateField(
   const fields = form.fields as FormFieldDef[];
   const idx = fields.findIndex(f => f.key === fieldKey);
   if (idx === -1) return { error: "NOT_FOUND", message: `Field '${fieldKey}' not found` };
+
+  const foreign = await refuseForeignSources(prisma, form.workspaceId, updates, fields);
+  if (foreign) return foreign;
 
   // Merge updates, then canonicalize option shape (an update may set object-shaped options).
   fields[idx] = normalizeFieldOptions({ ...fields[idx]!, ...updates, key: fieldKey }); // key is immutable
@@ -953,7 +971,11 @@ export async function submitForm(
   language?: string,
 ): Promise<ServiceResult<{ submissionId: string; recordId: string }>> {
   const form = await prisma.form.findUnique({ where: { id: formId } });
-  if (!form || form.deletedAt) return { error: "NOT_FOUND", message: "Form not found" };
+  // The right to fill in forms opens none: "View Forms" does, or a step of a process that holds this form.
+  if (!form || form.deletedAt || !(await mayReadForm(prisma, userId, form.workspaceId, formId))) {
+    return { error: "NOT_FOUND", message: "Form not found" };
+  }
+  if (form.status !== "published") return { error: "FORM_NOT_PUBLISHED", message: "This form is not published" };
   // A project or page the person cannot open is not noted as the place they came from.
   const source =
     openedFrom && (await entityOpens(prisma, userId, form.workspaceId, openedFrom.type, openedFrom.entityId)) ? openedFrom : undefined;
@@ -1146,16 +1168,17 @@ export async function listSubmissions(
 
   const hasMore = submissions.length > limit;
   const items = await hideClosedSources(prisma, viewerId, form.workspaceId, hasMore ? submissions.slice(0, limit) : submissions);
+  const visible = await getVisiblePeople(prisma, viewerId, form.workspaceId);
   return {
     data: {
-      items: items.map(s => ({
+      items: items.map(s => ({ ...s, submitter: s.submitter && withoutAddress(visible, s.submitter) })).map(s => ({
         id: s.id,
         formId: s.formId,
         values: s.values,
         status: s.status,
         submitterId: s.submitterId,
         submitterName: s.submitter?.name ?? null,
-        submitterEmail: s.submitter?.email ?? null,
+        submitterEmail: s.submitter?.email || null,
         isAnonymous: s.submitterId === null,
         language: s.language,
         sourceType: s.sourceType,
@@ -1345,9 +1368,10 @@ export async function exportSubmissionsCsv(
   const stored = await prisma.formSubmission.findMany({
     where,
     orderBy: { createdAt: "desc" },
-    include: { submitter: { select: { name: true, email: true } } },
+    include: { submitter: { select: { id: true, name: true, email: true } } },
   });
   const submissions = await hideClosedSources(prisma, viewerId, form.workspaceId, stored);
+  const visible = await getVisiblePeople(prisma, viewerId, form.workspaceId);
 
   // Build CSV header
   const headers: string[] = ["Submission ID", "Submitter", "Email", "Status", "Source", "Source Entity", "Submitted At"];
@@ -1365,10 +1389,11 @@ export async function exportSubmissionsCsv(
   const rows: string[] = [headers.map(csvCell).join(",")];
   for (const sub of submissions) {
     const vals = sub.values as Record<string, unknown>;
+    const submitter = sub.submitter && withoutAddress(visible, sub.submitter);
     const row: string[] = [
       sub.id,
-      sub.submitter?.name ?? (sub.submitterId === null ? "Anonymous" : ""),
-      sub.submitter?.email ?? "",
+      submitter?.name ?? (sub.submitterId === null ? "Anonymous" : ""),
+      submitter?.email ?? "",
       sub.status,
       sub.sourceType ?? "direct",
       sub.sourceEntityName ?? "",
@@ -1606,13 +1631,18 @@ export async function enableFormPublic(
   if (form.status !== "published") {
     return { error: "FORM_NOT_PUBLISHED", message: "Publish the form before enabling public submissions" };
   }
+  const { fields } = await prisma.form.findUniqueOrThrow({ where: { id: formId }, select: { fields: true } });
+  const members = await prisma.optionSource.count({
+    where: { id: { in: namedSources(fields) }, deletedAt: null, type: "entity_list", entityType: "members" },
+  });
   const token = form.publicToken ?? newPublicToken();
   const updated = await prisma.form.update({
     where: { id: formId },
     data: { publicEnabled: true, publicToken: token },
     select: PUBLIC_STATE_SELECT,
   });
-  return { data: publicStateOf(updated) };
+  const warnings = members > 0 ? { warnings: ["The list of members is not shown to visitors. Use a list of your own."] } : {};
+  return { data: { ...publicStateOf(updated), ...warnings } };
 }
 
 export async function disableFormPublic(

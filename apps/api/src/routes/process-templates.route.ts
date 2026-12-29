@@ -19,7 +19,7 @@ export default async function processTemplatesRoute(fastify: FastifyInstance) {
   // POST /workspaces/:workspaceId/process-templates — mark a project as a process
   fastify.post<{ Params: { workspaceId: string } }>(
     "/workspaces/:workspaceId/process-templates",
-    { preHandler: [requireCapability("manage_processes")] },
+    { preHandler: [requireCapability({ capability: "manage_processes", anyReach: "makes something new; createTemplate asks for the project" })] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(CreateProcessTemplateSchema, request.body);

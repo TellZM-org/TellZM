@@ -12,6 +12,7 @@
  * function returning a `ToolDefinition[]`. Adding a new tool is just: create
  * a module, return its definitions, append to the `allTools` array below.
  */
+import { rightAlarm } from "../../lib/right-asked.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
@@ -26,7 +27,7 @@ import {
   type McpErrorCode,
 } from "../../lib/mcp-errors.js";
 import { recordInvocation } from "./audit.js";
-import { missingToolRight } from "./tool-rights.js";
+import { toolRefusal, toolsClosedTo } from "./tool-rights.js";
 import { getPort } from "../../edition/registry.js";
 import { withAbsoluteFileUrls, withFilePaths } from "../../lib/stored-file-address.js";
 import { withWriteSource } from "../page/live/write-source.js";
@@ -190,6 +191,11 @@ function classify(err: unknown): Refusal {
   else if (lower.includes("forbidden") || lower.includes("not authorized")) code = "FORBIDDEN";
   else if (lower.includes("required") || lower.includes("invalid")) code = "VALIDATION";
   return { code, message, auditStatus: "error", auditCode: code };
+}
+
+/** What `describe_tools` adds for a tool that the person's role does not allow. */
+function refusedBy(reason: string | null): { allowed: false; reason: string } | Record<string, never> {
+  return reason === null ? {} : { allowed: false, reason };
 }
 
 function contextTools(): ToolDefinition[] {
@@ -453,7 +459,7 @@ export async function buildMcpServer(
   const describeToolsTool: ToolDefinition = {
     name: "describe_tools",
     description:
-      "Discover MCP tools the connection is entitled to. Optional `module` (catalogue module id) and `query` (substring match on name/description). Returns name, description, requiredScope, and inputSchema sufficient to build a batch/query op. Never returns a scope-forbidden tool.",
+      "Discover MCP tools the connection is entitled to. Optional `module` (catalogue module id) and `query` (substring match on name/description). Returns name, description, requiredScope, and inputSchema sufficient to build a batch/query op. Never returns a scope-forbidden tool; one that the user's role does not allow has `allowed: false` and the reason.",
     requiredScope: null,
     inputSchema: {
       type: "object",
@@ -484,6 +490,7 @@ export async function buildMcpServer(
         // Unknown module id → empty match (not an error); keeps discovery fail-soft.
       }
 
+      const closed = await toolsClosedTo(deps.prisma, connection);
       const tools = allTools
         .filter((t) => {
           if (t.requiredScope === null) {
@@ -505,6 +512,7 @@ export async function buildMcpServer(
           description: t.description,
           requiredScope: t.requiredScope,
           inputSchema: t.inputSchema,
+          ...refusedBy(closed(t.name)),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -551,14 +559,14 @@ export async function buildMcpServer(
     if (tool.requiredScope === null) requireAnyScope(effectiveScopes);
     else requireScope(effectiveScopes, tool.requiredScope);
     // The assistant may do nothing the person who connected it may not.
-    const missing = await missingToolRight(deps.prisma, connection, tool.name, args);
-    if (missing) {
+    const refused = await toolRefusal(deps.prisma, connection, tool.name, args);
+    if (refused) {
       throw new OpRefusalError({
         code: "FORBIDDEN",
-        message: "Your role in this workspace does not allow this",
-        details: { tool: tool.name, capability: missing },
+        message: refused.message,
+        details: { tool: tool.name, ...(refused.capability ? { capability: refused.capability } : {}) },
         auditStatus: "forbidden",
-        auditCode: "CAPABILITY_MISSING",
+        auditCode: refused.reason,
       });
     }
     // Spec 078 T067 — the demo-sandbox wall at the tool surface: a typed
@@ -578,7 +586,10 @@ export async function buildMcpServer(
     }
   }
 
-  async function invokeTool(name: string, args: Record<string, unknown>, via: Via): Promise<InvokeResult> {
+  const invokeTool = (name: string, args: Record<string, unknown>, via: Via): Promise<InvokeResult> =>
+    rightAlarm.run(`tool ${name}`, () => runTool(name, args, via));
+
+  async function runTool(name: string, args: Record<string, unknown>, via: Via): Promise<InvokeResult> {
     const tool = toolsByName.get(name);
     if (!tool) {
       return { ok: false, code: "NOT_FOUND", message: `Unknown tool: ${name}`, auditStatus: "error", auditCode: "NOT_FOUND" };

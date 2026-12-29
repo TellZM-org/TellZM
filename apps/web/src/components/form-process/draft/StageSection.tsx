@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { ChevronRight, ChevronDown, CheckSquare, Square, Plus, Trash2, Shield, Calculator, Database } from "lucide-react";
+import { personName } from "../../../lib/person-name";
 import { TypingIndicator } from "./TypingIndicator";
 import { useResolvedOptions } from "../../../hooks/useOptionSources";
 import { evalFormula, formatFormulaValue } from "../../../lib/form-formula";
@@ -1026,7 +1027,7 @@ function ProjectStepPreview({ pt }: { pt?: ProcessTemplatePreview }) {
             >
               owner team: {pt.ownerTeam.name}
             </span>
-            <span>responsible: {pt.responsibleUser.name ?? pt.responsibleUser.email}</span>
+            <span>responsible: {personName(pt.responsibleUser)}</span>
             <span>SLA {pt.slaHours}h</span>
           </div>
         </div>
@@ -1076,7 +1077,7 @@ function ChecklistPreviewPanel({ cl }: { cl?: ChecklistPreview }) {
               <div className="text-sm text-text">{it.title}</div>
               <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[10px] text-text-muted">
                 {it.assignee && (
-                  <span>assignee: <strong className="text-text">{it.assignee.name ?? it.assignee.email}</strong></span>
+                  <span>assignee: <strong className="text-text">{personName(it.assignee)}</strong></span>
                 )}
                 {it.durationHours !== null && (
                   <span>duration: {it.durationHours}h</span>

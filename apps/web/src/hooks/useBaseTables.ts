@@ -76,12 +76,13 @@ export function useDeleteBaseTable(workspaceId: string) {
 
 // ─── Field mutations ───────────────────────────────────────
 
-export function useCreateBaseField(tableId: string) {
+/** `tableId` in the call is for a table that was made a moment ago. */
+export function useCreateBaseField(ownTableId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name: string; type: FieldType; config: FieldTypeConfig }) =>
+    mutationFn: ({ tableId = ownTableId, ...data }: { tableId?: string; name: string; type: FieldType; config: FieldTypeConfig }) =>
       api.post<BaseField>(apiPath`/base-tables/${tableId}/fields`, data),
-    onSuccess: () => {
+    onSuccess: (_field, { tableId = ownTableId }) => {
       void qc.invalidateQueries({ queryKey: baseKeys.table(tableId) });
       void qc.invalidateQueries({ queryKey: ["base", "table"] });
       void qc.invalidateQueries({ queryKey: ["base", "records", tableId] });

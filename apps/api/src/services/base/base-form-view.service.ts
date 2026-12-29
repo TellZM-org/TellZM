@@ -29,6 +29,8 @@ import {
   tryAcquireIdentifierLock,
   type FormLockRedis,
 } from "./public-form-hardening.js";
+import { makerOfForm } from "./base-view.service.js";
+import { makerRefusal } from "../space/maker-right.service.js";
 // Re-exported for compatibility: consumers (and tests) still import this type
 // from here even though it now lives in public-form-hardening.
 export type { FormLockRedis } from "./public-form-hardening.js";
@@ -46,6 +48,7 @@ type FormConfig = {
   identifierFieldId?: string;
   repeatPolicy?: "allow" | "reject" | "update";
   publishAcknowledgedAt?: string;
+  publishedById?: string;
   contentTypeId?: string;
   dailySubmissionQuota?: number;
 };
@@ -77,7 +80,8 @@ type LoadedForm = {
  * submission. They now share this.
  */
 type FormContext = {
-  view: { id: string; name: string; sourceId: string; createdById: string };
+  /** `makerId`: the person in whose name and with whose role in the space the form writes (spec 088). */
+  view: { id: string; name: string; sourceId: string; makerId: string };
   config: FormConfig;
   fields: BaseField[];
   workspaceId: string;
@@ -169,7 +173,7 @@ async function loadFormContext(
   if (!view) return { error: "NOT_FOUND", message: "Form not found" };
 
   const config = (view.config as BaseViewConfig & { typeConfig: FormConfig }).typeConfig;
-  if (config.requiresAuth) {
+  if (config.requiresAuth !== false) {
     return { error: "REQUIRES_AUTH", message: "Form requires authentication" };
   }
 
@@ -190,6 +194,11 @@ async function loadFormContext(
     select: { id: true, workspaceId: true, deletedAt: true },
   });
   if (space?.deletedAt) return { error: "NOT_FOUND", message: "Form not found" };
+
+  const makerId = makerOfForm(view, config);
+  if (await makerRefusal(prisma, { tableId: view.sourceId, makerId, write: { kind: "contribute" } })) {
+    return { error: "NOT_FOUND", message: "Form not found" };
+  }
 
   // Live fields only, in the order the publisher declared. A field removed from
   // the table after publishing simply drops out — the form must not offer a
@@ -224,7 +233,7 @@ async function loadFormContext(
         id: view.id,
         name: view.name,
         sourceId: view.sourceId,
-        createdById: view.createdById,
+        makerId,
       },
       config,
       fields,
@@ -396,6 +405,10 @@ export async function submitForm(
         // creating a second. The publisher opted into this knowing an identifier
         // is an unverified claim (FR-020a); what the product owes them in return
         // is that the revision is never silent (FR-020b).
+        const overwrite = { kind: "edit" as const, entryIds: [prior.id] };
+        if (await makerRefusal(prisma, { tableId: view.sourceId, makerId: view.makerId, write: overwrite })) {
+          return { error: "NOT_FOUND", message: "Form not found" };
+        }
         const { patchRecord } = await import("./base-record.service.js");
         const before = { ...(prior.values as Record<string, FieldValue>) };
         // Events left ON deliberately: a revision changes what a member is
@@ -416,7 +429,7 @@ export async function submitForm(
         );
         try {
           const { logActivity } = await import("./base-record-activity.service.js");
-          await logActivity(prisma, prior.id, view.createdById, "record.public_revised", {
+          await logActivity(prisma, prior.id, view.makerId, "record.public_revised", {
             fieldsChanged: changed,
             // Kept so a member can see what the entry said before. Without it,
             // "revised" tells them their triage may be stale but not how.
@@ -452,7 +465,7 @@ export async function submitForm(
       const created = await createRecord(prisma, {
         tableId: view.sourceId,
         values: valuesToWrite,
-        createdById: view.createdById,
+        createdById: view.makerId,
         // Anonymous: the publisher is the creator, not the person submitting (FR-020).
         actorId: null,
         source: "form_view",
@@ -470,7 +483,7 @@ export async function submitForm(
         };
       }
 
-      await notifyPublisher(prisma, view, ctx.data.space !== null);
+      await notifyPublisher(prisma, { ...view, workspaceId: ctx.data.workspaceId }, ctx.data.space !== null);
 
       return { data: { recordId: created.data.id, outcome: "created" } };
     } finally {
@@ -508,7 +521,7 @@ export async function submitForm(
     // The publisher is the creator (FR-007) — there is no authenticated
     // submitter to attribute this to. The marker below is what stops that
     // reading as work the publisher did themselves.
-    createdById: view.createdById,
+    createdById: view.makerId,
     // Anonymous: no person is the actor (FR-020).
     actorId: null,
     source: "form_view",
@@ -529,7 +542,7 @@ export async function submitForm(
     };
   }
 
-  await notifyPublisher(prisma, view, ctx.data.space !== null);
+  await notifyPublisher(prisma, { ...view, workspaceId: ctx.data.workspaceId }, ctx.data.space !== null);
 
   return { data: { recordId: created.data.id, outcome: "created" } };
 }
@@ -552,7 +565,7 @@ const NOTIFY_COALESCE_MS = 10 * 60 * 1000;
  */
 async function notifyPublisher(
   prisma: PrismaClient,
-  view: { id: string; name: string; createdById: string },
+  view: { id: string; name: string; makerId: string; workspaceId: string },
   isSpace: boolean,
 ): Promise<void> {
   if (!isSpace) return; // generic data-table forms keep 058's silent behaviour
@@ -560,7 +573,7 @@ async function notifyPublisher(
     const since = new Date(Date.now() - NOTIFY_COALESCE_MS);
     const existing = await prisma.notification.findFirst({
       where: {
-        userId: view.createdById,
+        userId: view.makerId,
         type: "form_submission",
         // `isRead` is the canonical flag on this model; `readAt` is only
         // stamped alongside it. Coalescing into an already-read notification
@@ -591,8 +604,8 @@ async function notifyPublisher(
 
     const { createNotification } = await import("../notification.service.js");
     await createNotification(prisma, {
-      userIds: [view.createdById],
-      about: null,
+      userIds: [view.makerId],
+      about: { workspaceId: view.workspaceId },
       type: "form_submission",
       title: "New form submission",
       body: `via "${view.name}"`,

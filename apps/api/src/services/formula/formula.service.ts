@@ -18,7 +18,7 @@ import { generateToken } from "../data-table-api/keygen.js";
 import { isWorkspaceMember } from "../process/permissions.js";
 import { assertCapability } from "../../edition/entitlements.js";
 import {
-  checkScopedAccess,
+  decideScopedAccess,
   hasCapability,
 } from "../permission-resolver.service.js";
 import {
@@ -156,9 +156,7 @@ export async function canEditFormula(
 ): Promise<boolean> {
   const member = await isWorkspaceMember(prisma, row.workspaceId, userId);
   if (!member) return false;
-  return checkScopedAccess(prisma, userId, row.workspaceId, "edit_formulas", {
-    ownerId: row.ownerId,
-  });
+  return (await decideScopedAccess(prisma, userId, row.workspaceId, "edit_formulas", [row.ownerId])) === "allowed";
 }
 
 async function canDeleteFormula(
@@ -168,9 +166,7 @@ async function canDeleteFormula(
 ): Promise<boolean> {
   const member = await isWorkspaceMember(prisma, row.workspaceId, userId);
   if (!member) return false;
-  return checkScopedAccess(prisma, userId, row.workspaceId, "delete_formulas", {
-    ownerId: row.ownerId,
-  });
+  return (await decideScopedAccess(prisma, userId, row.workspaceId, "delete_formulas", [row.ownerId])) === "allowed";
 }
 
 async function ensureUniqueSlug(

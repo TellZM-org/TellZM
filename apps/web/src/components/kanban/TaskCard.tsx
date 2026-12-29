@@ -3,7 +3,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Calendar, CheckSquare, Check } from "lucide-react";
-import { useViewOnly } from "../access/ViewOnly";
+import { useRights } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -60,7 +60,7 @@ export function TaskCard({
   selected = false,
   onToggleSelect,
 }: TaskCardProps) {
-  const isFixed = useViewOnly() || selectMode;
+  const isFixed = !useRights().mayEditTask(task).allowed || selectMode;
   const {
     attributes,
     listeners,
@@ -71,7 +71,8 @@ export function TaskCard({
   } = useSortable({
     id: task["id"] as string,
     data: { type: "TASK", task },
-    disabled: isFixed,
+    // Also a card that stays where it is can have another one put beside it.
+    disabled: { draggable: isFixed, droppable: false },
   });
 
   const style = {

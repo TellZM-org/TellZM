@@ -27,7 +27,7 @@ import {
 import { PendingWriteError, currentLiveDeps, liveDocOf, projectNow, type LivePlanner } from "./live/registry.js";
 import { routeBlockWrite, type OpaqueRowsWrite } from "./live/server-ops.js";
 import { newServerBlockId } from "./live/projection.js";
-import { buttonProjectRefusal } from "./page-place.js";
+import { blockTargetRefusal } from "./page-place.js";
 import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
 import {
@@ -884,7 +884,7 @@ export async function insertBlock(
   if (!(await parentBlockIsOnPage(prisma, input.pageId, [input.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
-  const closed = await buttonProjectRefusal(prisma, input.pageId, input.createdById, [input]);
+  const closed = await blockTargetRefusal(prisma, input.pageId, input.createdById, [input]);
   if (closed) return closed;
 
   const direction = input.keepDirection ? input.direction : insertDirection(input.direction);
@@ -981,7 +981,7 @@ export async function insertBlocks(
   if (!(await parentBlockIsOnPage(prisma, input.pageId, [input.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
-  const closed = await buttonProjectRefusal(prisma, input.pageId, input.createdById, input.blocks);
+  const closed = await blockTargetRefusal(prisma, input.pageId, input.createdById, input.blocks);
   if (closed) return closed;
 
   const ids = input.blocks.map(() => newServerBlockId());
@@ -1147,7 +1147,7 @@ export async function updateBlock(
   if (!(await parentBlockIsOnPage(prisma, block.pageId, [patch.parentBlockId]))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
-  const closed = await buttonProjectRefusal(prisma, block.pageId, patch.updatedById, [patch]);
+  const closed = await blockTargetRefusal(prisma, block.pageId, patch.updatedById, [patch]);
   if (closed) return closed;
   const contentPatch: BlockPatch = { type: patch.type, content: patch.content, props: patch.props, direction: patch.direction };
   let prebuilt: PrebuiltPatchRow | undefined;
@@ -1579,7 +1579,7 @@ export async function updateBlockAt(
 ): Promise<ServiceResult<PageBlockDTO>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
-  const closed = await buttonProjectRefusal(prisma, pageId, patch.updatedById, [patch]);
+  const closed = await blockTargetRefusal(prisma, pageId, patch.updatedById, [patch]);
   if (closed) return closed;
   const contentPatch: BlockPatch = { type: patch.type, content: patch.content, props: patch.props };
   let targetId: string | null = null;
@@ -1677,7 +1677,7 @@ export async function batchMutate(
   if (!(await parentBlockIsOnPage(prisma, pageId, parentIds))) {
     return { error: "NOT_FOUND", message: "Block not found" };
   }
-  const closed = await buttonProjectRefusal(prisma, pageId, userId, operations.flatMap((op) => (op.op === "delete" ? [] : [op.data])));
+  const closed = await blockTargetRefusal(prisma, pageId, userId, operations.flatMap((op) => (op.op === "delete" ? [] : [op.data])));
   if (closed) return closed;
 
   // Every block the batch brings is checked before anything is written or touches the live document.
@@ -1946,12 +1946,12 @@ const BOARD_BLOCK_TYPES: ReadonlySet<string> = new Set(["whiteboard", "diagram"]
  *     workspace and it has no home block, and `contentVersion` is bumped once.
  *
  * `actorId` becomes `updatedById` of changed rows and `createdById` of new ones
- * (the page owner when it is null).
+ * (the page owner when it is null). `signers` names somebody else for single blocks (`signersOfForms`).
  */
 export async function projectDocumentBlocks(
   prisma: PrismaClient,
   pageId: string,
-  input: { expectedVersion: number; blocks: ProjectedBlock[]; actorId: string | null },
+  input: { expectedVersion: number; blocks: ProjectedBlock[]; actorId: string | null; signers?: ReadonlyMap<string, string> },
 ): Promise<DocumentProjection> {
   const ids = input.blocks.map((block) => block.id);
   if (new Set(ids).size !== ids.length || ids.some((id) => typeof id !== "string" || id === "")) {
@@ -2015,6 +2015,7 @@ export async function projectDocumentBlocks(
 
     // Updates first: a row that stays loses its parent before any parent is deleted (no cascade).
     for (const { row, index, data } of rewritten) {
+      const signer = input.signers?.get(row.id) ?? input.actorId;
       await tx.pageBlock.update({
         where: { id: row.id, pageId },
         data: {
@@ -2025,7 +2026,7 @@ export async function projectDocumentBlocks(
           plainText: data.plainText,
           position: index,
           parentBlockId: null,
-          ...(input.actorId !== null && { updatedById: input.actorId }),
+          ...(signer !== null && { updatedById: signer }),
         },
       });
     }
@@ -2048,7 +2049,7 @@ export async function projectDocumentBlocks(
             position: index,
             direction: data.direction,
             plainText: data.plainText,
-            createdById,
+            createdById: input.signers?.get(block.id) ?? createdById,
           })),
           // The server's own copy of a row it could not turn into a node, exactly as it was stored.
           ...restores.map(({ block, index }) => ({

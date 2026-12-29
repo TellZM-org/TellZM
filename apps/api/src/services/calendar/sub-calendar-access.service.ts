@@ -11,12 +11,13 @@ import type {
   SubCalendarAccessWithSubject,
   SubCalendarScope,
 } from "@axon/shared-types";
-import { canManageAccess, aggregateCallerGrant, type CallerGrant } from "./permissions.js";
+import { canManageAccess, canViewSubCalendar, aggregateCallerGrant, type CallerGrant } from "./permissions.js";
 import {
   audienceFor,
   emitCalendarEvent,
 } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
+import { getVisiblePeople, withoutAddress, type VisiblePeople } from "../visible-people.service.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -63,6 +64,27 @@ export async function loadCallerGrant(
   return aggregateCallerGrant(callerUserId, teamIds, accessRows);
 }
 
+/** Of these calendars, the ones of the workspace that a person sees: the rule of the list of calendars, asked once for all. */
+export async function openCalendars(
+  prisma: PrismaClient,
+  { userId, workspaceId }: { userId: string; workspaceId: string },
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const [member, teams, calendars] = await Promise.all([
+    prisma.workspaceMember.findFirst({ where: { workspaceId, userId, isActive: true }, select: { role: true } }),
+    prisma.teamMember.findMany({ where: { userId, team: { workspaceId } }, select: { teamId: true } }),
+    prisma.subCalendar.findMany({
+      where: { id: { in: [...ids] }, workspaceId },
+      select: { id: true, scope: true, createdById: true, access: { select: { userId: true, teamId: true, level: true } } },
+    }),
+  ]);
+  const caller = { userId, role: member?.role ?? null };
+  const teamIds = teams.map((team) => team.teamId);
+  const open = calendars.filter((one) => canViewSubCalendar(caller, one, one.scope === "TEAMS_AND_USERS" ? aggregateCallerGrant(userId, teamIds, one.access) : null));
+  return new Set(open.map((one) => one.id));
+}
+
 // ---------------------------------------------------------------------------
 // Mappers
 // ---------------------------------------------------------------------------
@@ -91,6 +113,12 @@ function rowToAccess(row: {
 // CRUD
 // ---------------------------------------------------------------------------
 
+/** The name in a list of people; the address of somebody without one only for people who may see it. */
+function nameFor(visible: VisiblePeople, user: { id: string; name: string | null; email: string }): string {
+  const { name, email } = withoutAddress(visible, user);
+  return name ?? email;
+}
+
 export async function listAccess(
   prisma: PrismaClient,
   subCalendarId: string,
@@ -98,7 +126,7 @@ export async function listAccess(
 ): Promise<AccessResult<SubCalendarAccessWithSubject[]>> {
   const sc = await prisma.subCalendar.findUnique({
     where: { id: subCalendarId },
-    select: { id: true, scope: true, createdById: true, deletedAt: true },
+    select: { id: true, workspaceId: true, scope: true, createdById: true, deletedAt: true },
   });
   if (!sc || sc.deletedAt) {
     return { ok: false, error: { code: "NOT_FOUND", message: "Sub-calendar not found" } };
@@ -124,6 +152,7 @@ export async function listAccess(
     orderBy: { createdAt: "asc" },
   });
 
+  const visible = await getVisiblePeople(prisma, caller.userId, sc.workspaceId);
   return {
     ok: true,
     data: rows.map((r) => ({
@@ -131,7 +160,7 @@ export async function listAccess(
       subjectKind: (r.userId ? "user" : "team") as "user" | "team",
       subjectName:
         r.userId && r.user
-          ? r.user.name ?? r.user.email
+          ? nameFor(visible, r.user)
           : r.team?.name ?? "Unknown",
     })),
   };
@@ -252,7 +281,7 @@ export async function grantAccess(
       subjectKind: (row.userId ? "user" : "team") as "user" | "team",
       subjectName:
         row.userId && row.user
-          ? row.user.name ?? row.user.email
+          ? nameFor(await getVisiblePeople(prisma, caller.userId, sc.workspaceId), row.user)
           : row.team?.name ?? "Unknown",
     },
   };

@@ -134,6 +134,24 @@ describe("company-member.service", () => {
     expect(row).toBeNull();
   });
 
+  it("an administrator neither withdraws nor lowers the invitation of an owner; an owner does (spec 088)", async () => {
+    const admin = await prisma.user.create({ data: { clerkId: `c_${companyId}`, email: `admin-${companyId}@local` } });
+    await addActiveMember(admin.id, "ADMIN");
+    const invite = await svc.inviteMember(prisma, companyId, { email: `boss-${companyId}@local`, role: "OWNER" }, ownerId);
+    if (!("data" in invite)) throw new Error("not invited");
+    const invited = async (userId: string) => (await prisma.companyMember.findUnique({ where: { companyId_userId: { companyId, userId } } }))?.role;
+    expect(await svc.removeMember(prisma, companyId, invite.data.member.userId, admin.id)).toMatchObject({ error: "FORBIDDEN" });
+    expect(await invited(invite.data.member.userId)).toBe("OWNER");
+
+    await svc.addMember(prisma, companyId, { userId: otherUserId, role: "OWNER" }, ownerId);
+    const lower = (actorId: string) => svc.addMember(prisma, companyId, { userId: otherUserId, role: "MEMBER" }, actorId);
+    expect(await lower(admin.id)).toMatchObject({ error: "FORBIDDEN" });
+    expect(await invited(otherUserId)).toBe("OWNER");
+    expect(await lower(ownerId)).toHaveProperty("data");
+    expect(await invited(otherUserId)).toBe("MEMBER");
+    expect(await svc.removeMember(prisma, companyId, invite.data.member.userId, ownerId)).toEqual({ data: { ok: true } });
+  });
+
   it("LAST_OWNER guard — cannot remove the only OWNER", async () => {
     const r = await svc.removeMember(prisma, companyId, ownerId, ownerId);
     expect("error" in r && r.error).toBe("LAST_OWNER");

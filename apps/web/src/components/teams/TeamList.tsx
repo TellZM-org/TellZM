@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { personName } from "../../lib/person-name";
 import { useTeams, useCreateTeam, useDeleteTeam } from "../../hooks/useTeams";
 import {
   Plus,
@@ -12,6 +13,7 @@ import {
   X,
   UserCircle,
 } from "lucide-react";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { changeErrorText } from "../../lib/access-loss";
 
@@ -23,6 +25,8 @@ type TeamListProps = {
 export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) {
   const companySlug = useCompanySlug();
   const router = useRouter();
+  // The lead of a team changes it, but only this right makes and deletes teams.
+  const mayManageTeams = useMyCapabilities(workspaceId).hasCapability("manage_teams");
   const { data: teams, isLoading } = useTeams(workspaceId);
   const createMutation = useCreateTeam(workspaceId);
   const deleteMutation = useDeleteTeam(workspaceId);
@@ -76,13 +80,15 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
             </span>
           )}
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors"
-        >
-          <Plus size={14} />
-          New Team
-        </button>
+        {mayManageTeams && (
+          <button
+            onClick={() => setShowCreate(true)}
+            className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors"
+          >
+            <Plus size={14} />
+            New Team
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-6">
@@ -139,8 +145,9 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
               No teams yet
             </h2>
             <p className="text-sm text-text-muted mb-4">
-              Create a team to organize your workspace members and manage
-              permissions.
+              {mayManageTeams
+                ? "Create a team to organize your workspace members and manage permissions."
+                : "Somebody who manages teams can create one."}
             </p>
             {showCreate ? (
               <div className="flex items-center gap-2 w-full max-w-sm p-3 bg-surface border border-border rounded-lg">
@@ -169,7 +176,7 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
                   <X size={14} />
                 </button>
               </div>
-            ) : (
+            ) : mayManageTeams && (
               <button
                 onClick={() => setShowCreate(true)}
                 className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors"
@@ -180,7 +187,7 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
             )}
             {createMutation.isError && (
               <p className="mt-2 text-xs text-danger">
-                Failed to create team. Make sure you have admin permissions.
+                Failed to create the team.
               </p>
             )}
           </div>
@@ -211,7 +218,7 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
                   </div>
 
                   {/* Menu */}
-                  <div
+                  {mayManageTeams && <div
                     className="relative"
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -263,7 +270,7 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
                         )}
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Description */}
@@ -283,7 +290,7 @@ export default function TeamList({ workspaceId, workspaceSlug }: TeamListProps) 
                   {team.lead && (
                     <span className="flex items-center gap-1">
                       <UserCircle size={11} />
-                      {team.lead.name ?? team.lead.email}
+                      {personName(team.lead)}
                     </span>
                   )}
                 </div>

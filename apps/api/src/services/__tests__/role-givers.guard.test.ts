@@ -18,13 +18,15 @@ const PLACES: Record<string, string> = {
   "services/team.service.ts": ASKS,
   "services/workspace.service.ts": ASKS,
   "services/page/page-template-action.service.ts": ASKS,
+  "services/forget-member.ts": "an accepted invitation keeps the teams and roles that were given to its address",
   "services/personal-workspace.service.ts": "makes the person's own workspace, with them as its owner",
+  "services/leave-company.service.ts": "the owner of the company takes over a workspace whose only owner they remove",
   "services/account/account-closure.service.ts": "a closed account passes the ownership on",
   "services/workspace-duplication/cloners/members.cloner.ts": "a copy keeps the roles of the original",
   "services/workspace-duplication/cloners/roles.cloner.ts": "a copy keeps the roles of the original",
   "services/workspace-duplication/cloners/teams.cloner.ts": "a copy keeps the teams of the original",
   "cloud/demo/services/demo-session.service.ts": "a visitor's own demo workspace",
-  "ee/companies/company-access-grant.service.ts": "spec 088, story 7: a company administrator gives another company access",
+  "ee/companies/company-access-grant.service.ts": ASKS,
 };
 
 /** They write no role, and give one all the same: an invitation to another address, somebody who comes back. */
@@ -48,5 +50,6 @@ it("every place that gives a role asks, or says why not", () => {
     expect(names, `${name} writes no role any more: remove the line`).toContain(name);
     if (reason === ASKS) expect(readFileSync(path.join(SRC, name), "utf8")).toMatch(/refuseStronger(?:Role|Person)\(/);
   }
-  for (const name of ASK_ABOUT_PEOPLE) expect(readFileSync(path.join(SRC, name), "utf8"), name).toMatch(/refuseStrongerPerson\(/);
+  // `refuseManagingMember` in workspace.service.ts asks for the right to manage members too, and then the same.
+  for (const name of ASK_ABOUT_PEOPLE) expect(readFileSync(path.join(SRC, name), "utf8"), name).toMatch(/refuse(?:StrongerPerson|ManagingMember)\(/);
 });

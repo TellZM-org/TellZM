@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { decideScopedAccess } from "./permission-resolver.service.js";
 import type {
   CreateRoutineInput,
   UpdateRoutineInput,
@@ -11,6 +12,7 @@ import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver, BelongsFn } from "../lib/workspace-guard.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { createNotification } from "./notification.service.js";
+import { PERSON } from "../lib/person-select.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -33,6 +35,11 @@ async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, 
   return prisma.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
   });
+}
+
+/** The right to manage routines reaches this one: its maker, a teammate of theirs, or everybody's. */
+async function managesRoutine(prisma: PrismaClient, routine: { workspaceId: string; creatorId: string | null }, userId: string): Promise<boolean> {
+  return (await decideScopedAccess(prisma, userId, routine.workspaceId, "manage_routines", [routine.creatorId])) === "allowed";
 }
 
 async function verifyRoutineAccess(prisma: PrismaClient, routineId: string, userId: string) {
@@ -242,16 +249,16 @@ const routineInclude = {
   tasks: {
     orderBy: { sortOrder: "asc" as const },
     include: {
-      assignee: { select: { id: true, name: true, email: true } },
+      assignee: { select: PERSON },
       dependents: { select: { dependsOnId: true } },
     },
   },
   participants: {
     include: {
-      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+      user: { select: PERSON },
     },
   },
-  creator: { select: { id: true, name: true, email: true } },
+  creator: { select: PERSON },
   _count: { select: { runs: true } },
 };
 
@@ -268,7 +275,7 @@ export async function listRoutines(
   const routines = await prisma.routine.findMany({
     where: { workspaceId },
     include: {
-      creator: { select: { id: true, name: true, email: true } },
+      creator: { select: PERSON },
       _count: { select: { tasks: true, participants: true, runs: true } },
       // Identity and a label only. The list must not disclose more about people
       // than the viewer could already see, and filtering needs neither role,
@@ -440,18 +447,8 @@ export async function deleteRoutine(
   const access = await verifyRoutineAccess(prisma, routineId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Routine not found or access denied" };
 
-  // Only creator or workspace admin can delete
-  if (access.creatorId !== userId) {
-    const member = await prisma.workspaceMember.findUnique({
-      where: {
-        workspaceId_userId: { workspaceId: access.workspaceId, userId },
-        isActive: true,
-        workspace: { deletedAt: null },
-      },
-    });
-    if (!member || (member.role !== "OWNER" && member.role !== "ADMIN")) {
-      return { error: "FORBIDDEN", message: "Only the creator or admin can delete this routine" };
-    }
+  if (!(await managesRoutine(prisma, access, userId))) {
+    return { error: "FORBIDDEN", message: "Your role does not let you delete this routine" };
   }
 
   await prisma.routine.delete({ where: { id: routineId } });
@@ -493,7 +490,7 @@ export async function addTask(
       }),
     },
     include: {
-      assignee: { select: { id: true, name: true, email: true } },
+      assignee: { select: PERSON },
     },
   });
 
@@ -534,7 +531,7 @@ export async function updateTask(
       }),
     },
     include: {
-      assignee: { select: { id: true, name: true, email: true } },
+      assignee: { select: PERSON },
     },
   });
 
@@ -586,7 +583,7 @@ export async function inviteParticipant(
       role: data.role,
     },
     include: {
-      user: { select: { id: true, name: true, email: true, avatarUrl: true } },
+      user: { select: PERSON },
     },
   });
 
@@ -794,15 +791,8 @@ export async function toggleRunTask(
   if (completed) {
     // Check assignee restriction
     if (runTask.routineTask.assigneeId && runTask.routineTask.assigneeId !== userId) {
-      const member = await prisma.workspaceMember.findUnique({
-        where: {
-          workspaceId_userId: { workspaceId: access.workspaceId, userId },
-          isActive: true,
-          workspace: { deletedAt: null },
-        },
-      });
-      if (!member || (member.role !== "OWNER" && member.role !== "ADMIN")) {
-        return { error: "FORBIDDEN", message: "Only the assigned user or a workspace admin can complete this task" };
+      if (!(await managesRoutine(prisma, access, userId))) {
+        return { error: "FORBIDDEN", message: "Only the assigned person, or somebody who manages this routine, can complete this task" };
       }
     }
 

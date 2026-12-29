@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Search, Filter, User, X } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { api } from "../../lib/api-client";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useProjects } from "../../hooks/useProjects";
@@ -185,7 +186,7 @@ export function WorkspaceTasksView({ workspaceId, currentUserId }: Props) {
           <option value="_mine">Assigned to me</option>
           {members.map((m: { userId: string; user: { name: string | null; email: string } }) => (
             <option key={m.userId} value={m.userId}>
-              {m.user.name ?? m.user.email}
+              {personName(m.user)}
             </option>
           ))}
         </select>
@@ -269,7 +270,7 @@ export function WorkspaceTasksView({ workspaceId, currentUserId }: Props) {
                     <>
                       <User size={12} className="shrink-0" />
                       <span className="truncate">
-                        {task.assignee.name ?? task.assignee.email}
+                        {personName(task.assignee)}
                       </span>
                     </>
                   ) : (

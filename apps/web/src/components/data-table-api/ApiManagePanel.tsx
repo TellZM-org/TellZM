@@ -17,12 +17,15 @@ import type { DataTableApiDTO } from "@axon/shared-types";
 import {
   useUpdateDataTableApi,
   useDeleteDataTableApi,
+  useTakeOverDataTableApi,
   useDataTableApiKeys,
   useIssueApiKey,
   useRevokeApiKey,
   useDataTableApiUsage,
   usePurgeDataTableApiCache,
 } from "../../hooks/useDataTableApis";
+import { errorText } from "../../lib/api-client";
+import { ViewOnlyNotice } from "../ui/ViewOnlyNotice";
 import { useBaseTable } from "../../hooks/useBaseTables";
 import { EditApiModal } from "./EditApiModal";
 import { ApiInsightsSection } from "./ApiInsightsSection";
@@ -32,6 +35,10 @@ type ApiManagePanelProps = {
   /** Current caller's user id — used only to label "You" vs. the creator's name. */
   currentUserId?: string;
   onDeleted?: () => void;
+  /** Why this person may not change the endpoint; nothing = they may. */
+  refusal?: string;
+  /** An owner or admin takes over an endpoint that stopped. */
+  mayTakeOver?: boolean;
 };
 
 /**
@@ -42,7 +49,7 @@ type ApiManagePanelProps = {
  * table-accessor with neither role should never reach this panel in the
  * first place (the caller decides whether to render it).
  */
-export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanelProps) {
+export function ApiManagePanel({ api, currentUserId, onDeleted, refusal, mayTakeOver = false }: ApiManagePanelProps) {
   const [name, setName] = useState(api.name);
   const [description, setDescription] = useState(api.description ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -68,6 +75,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
   const [newAllowedIp, setNewAllowedIp] = useState("");
   const updateApi = useUpdateDataTableApi(api.tableId);
   const deleteApi = useDeleteDataTableApi(api.tableId);
+  const takeOver = useTakeOverDataTableApi();
   const purgeCache = usePurgeDataTableApiCache();
   const recordsUrl = api.endpointUrl; // already the full …/data-apis/<token>/records URL
 
@@ -85,8 +93,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
     setError(null);
     try {
       await purgeCache.mutateAsync(api.id);
-    } catch {
-      setError("Failed to purge cache. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to purge cache."));
     }
   }
 
@@ -103,8 +111,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
         id: api.id,
         data: { edgeCacheSeconds: n === 0 ? 0 : n },
       });
-    } catch {
-      setError("Failed to save edge cache — check the value and that you can manage this endpoint.");
+    } catch (err) {
+      setError(errorText(err, "Failed to save edge cache."));
     }
   }
 
@@ -129,8 +137,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
           rateLimitPerMin: trimmed === "" ? null : Number(trimmed),
         },
       });
-    } catch {
-      setError("Failed to save the rate limit — check the value and that you can manage this endpoint.");
+    } catch (err) {
+      setError(errorText(err, "Failed to save the rate limit."));
     }
   }
 
@@ -143,8 +151,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
           allowlistIps: allowedIps.length > 0 ? allowedIps : null,
         },
       });
-    } catch {
-      setError("Failed to update allowed IPs. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to update allowed IPs."));
     }
   }
 
@@ -166,7 +174,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
   const allowlistDirty =
     JSON.stringify(allowedIps) !== JSON.stringify(api.allowlistIps ?? []);
   const isAuthenticated = api.accessMode === "authenticated";
-  const activeKeys = useDataTableApiKeys(api.id, isAuthenticated);
+  const activeKeys = useDataTableApiKeys(api.id, isAuthenticated && refusal === undefined);
   const issueKey = useIssueApiKey(api.id);
   const revokeKey = useRevokeApiKey();
   const usage = useDataTableApiUsage(api.id);
@@ -189,8 +197,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
         id: api.id,
         data: { status: api.status === "active" ? "disabled" : "active" },
       });
-    } catch {
-      setError("Failed to update status. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to update status."));
     }
   }
 
@@ -204,8 +212,18 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
           ...(descriptionDirty ? { description: description.trim() } : {}),
         },
       });
-    } catch {
-      setError("Failed to save changes. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to save changes."));
+    }
+  }
+
+  async function handleTakeOver() {
+    if (!confirm(`Take over "${api.name}"?\n\nIt writes again, in your name.`)) return;
+    setError(null);
+    try {
+      await takeOver.mutateAsync(api.id);
+    } catch (err) {
+      setError(errorText(err, "Failed to take over the endpoint."));
     }
   }
 
@@ -214,8 +232,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
     try {
       await deleteApi.mutateAsync(api.id);
       onDeleted?.();
-    } catch {
-      setError("Failed to delete endpoint. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to delete endpoint."));
     }
   }
 
@@ -227,8 +245,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
       );
       setIssuedSecret({ keyId: result.keyId, secret: result.secret, name: result.name });
       setNewKeyName("");
-    } catch {
-      setError("Failed to issue a key. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to issue a key."));
     }
   }
 
@@ -238,8 +256,8 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
     try {
       await revokeKey.mutateAsync({ apiId: api.id, keyId });
       if (issuedSecret?.keyId === keyId) setIssuedSecret(null);
-    } catch {
-      setError("Failed to revoke the key. You may not have permission.");
+    } catch (err) {
+      setError(errorText(err, "Failed to revoke the key."));
     } finally {
       setRevokingKeyId(null);
     }
@@ -262,6 +280,24 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
         <p className="text-sm text-danger bg-danger/10 border border-danger/20 rounded-md px-3 py-2">
           {error}
         </p>
+      )}
+
+      {refusal !== undefined && <ViewOnlyNotice what="endpoint" reason={refusal} />}
+
+      {api.stopped && (
+        <div className="flex items-center justify-between gap-3 text-xs text-warning bg-warning/10 border border-warning/20 rounded-md px-3 py-2">
+          <p>{api.stopped.message} It writes nothing.</p>
+          {mayTakeOver && (
+            <button
+              type="button"
+              onClick={() => void handleTakeOver()}
+              disabled={takeOver.isPending}
+              className="shrink-0 px-2 py-1 text-xs text-text border border-border rounded-md hover:bg-surface-2 disabled:opacity-50 transition-colors"
+            >
+              Take over
+            </button>
+          )}
+        </div>
       )}
 
       <div className="flex items-center justify-between gap-3">
@@ -293,7 +329,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             Created by {api.createdBy.name} · {new Date(api.createdAt).toLocaleDateString()}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        {refusal === undefined && <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setEditOpen(true)}
@@ -311,7 +347,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             <Power size={14} />
             {api.status === "active" ? "Disable" : "Enable"}
           </button>
-        </div>
+        </div>}
       </div>
 
       <EditApiModal open={editOpen} onOpenChange={setEditOpen} api={api} />
@@ -358,7 +394,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
               ? ` · last purged ${new Date(api.cachePurgedAt).toLocaleString()}`
               : ""}
           </span>
-          {api.cacheTtlSeconds > 0 && (
+          {api.cacheTtlSeconds > 0 && refusal === undefined && (
             <button
               type="button"
               onClick={handlePurgeCache}
@@ -369,6 +405,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             </button>
           )}
         </div>
+        <fieldset disabled={refusal !== undefined} className="m-0 min-w-0 space-y-2 border-0 p-0">
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
           <label htmlFor="dtam-rate-limit" className="text-xs text-text-muted">
             Rate limit (reads/min)
@@ -487,9 +524,10 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             </button>
           </div>
         </div>
+        </fieldset>
       </div>
 
-      <div className="space-y-3">
+      <fieldset disabled={refusal !== undefined} className="m-0 min-w-0 space-y-3 border-0 p-0">
         <div>
           <label htmlFor="dtam-name" className="block text-sm font-medium text-text mb-1.5">
             Name
@@ -536,7 +574,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             </button>
           </div>
         )}
-      </div>
+      </fieldset>
 
       <div className="border-t border-border pt-4 space-y-2">
         <div className="flex items-center gap-1.5 text-sm font-medium text-text">
@@ -594,9 +632,9 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
         )}
       </div>
 
-      <ApiInsightsSection apiId={api.id} />
+      {refusal === undefined && <ApiInsightsSection apiId={api.id} />}
 
-      {isAuthenticated && (
+      {isAuthenticated && refusal === undefined && (
         <div className="border-t border-border pt-4 space-y-3">
           <div className="flex items-center gap-1.5 text-sm font-medium text-text">
             <KeyRound size={14} />
@@ -690,7 +728,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
         </div>
       )}
 
-      <div className="border-t border-border pt-4">
+      {refusal === undefined && <div className="border-t border-border pt-4">
         {confirmDelete ? (
           <div className="flex items-center gap-2">
             <span className="text-sm text-text">Delete this endpoint permanently?</span>
@@ -720,7 +758,7 @@ export function ApiManagePanel({ api, currentUserId, onDeleted }: ApiManagePanel
             Delete endpoint
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

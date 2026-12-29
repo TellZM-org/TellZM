@@ -28,20 +28,6 @@ export async function isWorkspaceMember(
   return !!member && member.isActive !== false && member.workspace.deletedAt === null;
 }
 
-/** True if the user holds OWNER or ADMIN role in the workspace. */
-export async function isWorkspaceAdmin(
-  prisma: PrismaClient,
-  workspaceId: string,
-  userId: string,
-): Promise<boolean> {
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId } },
-    select: { role: true, isActive: true, workspace: { select: { deletedAt: true } } },
-  });
-  if (!member || member.isActive === false || member.workspace.deletedAt !== null) return false;
-  return member.role === "OWNER" || member.role === "ADMIN";
-}
-
 /**
  * True if the user belongs to the given Team (any team role) — and (R5) is an
  * ACTIVE member of the team's LIVE workspace. Team membership alone must not
@@ -62,8 +48,8 @@ export async function isTeamMember(
 
 /**
  * FR-016a / template-write: who can edit a Process Template's metadata
- * (cadence, owner team, responsible user, SLA, archive): owner team members
- * and workspace admins. Whether the process is open to them is asked before
+ * (cadence, owner team, responsible user, SLA, archive) without the right to
+ * manage processes: the members of its owner team. Whether the process is open to them is asked before
  * (`openProcess`).
  */
 export async function canEditProcessTemplate(
@@ -73,9 +59,8 @@ export async function canEditProcessTemplate(
 ): Promise<boolean> {
   const template = await prisma.processTemplate.findUnique({
     where: { id: processTemplateId },
-    select: { workspaceId: true, ownerTeamId: true },
+    select: { ownerTeamId: true },
   });
   if (!template) return false;
-  if (await isWorkspaceAdmin(prisma, template.workspaceId, userId)) return true;
   return isTeamMember(prisma, template.ownerTeamId, userId);
 }

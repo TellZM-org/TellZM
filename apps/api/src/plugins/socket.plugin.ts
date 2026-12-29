@@ -5,7 +5,7 @@ import { Server } from "socket.io";
 import { isConfigured as authIsConfigured, verifySessionToken as authVerifySessionToken } from "../edition/auth.js";
 import { SocketService } from "../lib/socket-service.js";
 import { setRealtimeIo } from "../lib/realtime-io-slot.js";
-import { assertCallerIsDraftMember } from "../routes/process-instance-drafts.route.js";
+import { openDraft } from "../services/form-process/draft-access.js";
 import { registerPageRoom, startPageRooms, type PageRoomOptions } from "./socket-page-room.js";
 import { startProjectRooms } from "./socket-project-rooms.js";
 import { setBoardAccessHook } from "../services/page/live/access-notify.js";
@@ -25,6 +25,7 @@ import {
   createWhiteboardRoomAccessCache,
   resolveWhiteboardRoomAccess,
 } from "../lib/whiteboard-room-access.js";
+import { PERSON } from "../lib/person-select.js";
 
 /**
  * Spec 079 T070 — demo sessions on the live connection, UAT only. A demo
@@ -45,9 +46,9 @@ const DEMO_REFUSED_ACKS: Readonly<Record<string, (data: unknown) => unknown>> = 
 /** setTimeout's ceiling; a demo session lasts 24 h, far below it. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-/** The name shown for a person in a live page: their name, else their email, as the web client shows it (spec 079 T104). */
-function displayName(user: { name: string | null; email: string }): string {
-  return user.name?.trim() || user.email || "Someone";
+/** The name shown for a person in a live page: the page is live for all its readers, so never the address (spec 088). */
+function displayName(user: { name: string | null }): string {
+  return user.name?.trim() || "Someone";
 }
 
 function whiteboardIdOf(data: unknown): unknown {
@@ -146,9 +147,9 @@ function payloadBytes(data: unknown): number {
 /**
  * Review R3 (spec 078 T076, F3): a draft room is reachable only when
  *   1. the draft belongs to the workspace this socket connected for, AND
- *   2. the user passes the same ACL the REST draft routes use
- *      (`assertCallerIsDraftMember` — draft exists + ACTIVE membership of the
- *      draft's workspace; the rule is reused, not duplicated).
+ *   2. the user passes the same rule as the REST draft routes (`openDraft`:
+ *      the draft exists and they may start processes in its workspace).
+ * Who loses that right leaves the room (socket-project-rooms.ts, spec 088).
  * Both refusal kinds (missing draft, foreign draft, non-member) answer the
  * same generic ack(false)/silence — a probe learns nothing.
  */
@@ -158,7 +159,7 @@ async function draftRoomAllowed(
   userId: string,
   socketWorkspaceId: string,
 ): Promise<boolean> {
-  const acl = await assertCallerIsDraftMember(fastify, draftId, userId);
+  const acl = await openDraft(fastify.prisma, draftId, userId);
   return acl.ok && acl.workspaceId === socketWorkspaceId;
 }
 
@@ -303,11 +304,11 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     // Resolve the session subject id to our internal User.id (same lookup shape
     // auth.plugin.ts uses). WorkspaceMember.userId / the draft:typing load all
     // key on User.id, not the Clerk subject — see 067.
-    let user: { id: string; name: string | null; email: string } | null;
+    let user: { id: string; name: string | null } | null;
     try {
       user = await fastify.prisma.user.findFirst({
         where: { clerkId: verified.sub, deletedAt: null },
-        select: { id: true, name: true, email: true },
+        select: PERSON,
       });
     } catch {
       // The person could not be looked up (the database): not a refusal of their sign-in (T084, fourth round). A
@@ -481,7 +482,7 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
     // Client joins `draft:{draftId}` after fetching the draft. Review R3
     // (spec 078 T076, F3): the workspace room alone is NOT the ACL gate — the
     // draft must belong to THIS socket's workspace and the user must pass the
-    // same assertCallerIsDraftMember rule the REST draft routes use. A refused
+    // same openDraft rule the REST draft routes use. A refused
     // join acks false only: no difference between a missing and a foreign
     // draft. After joining, the client receives `draft:updated`,
     // `draft:submitted`, `draft:discarded`, `draft:revision_restored`, and
@@ -871,9 +872,9 @@ export default fp<SocketPluginOptions>(async function socketPlugin(fastify: Fast
       // every other user load this feature touches.
       fireAndForget(fastify.prisma.user.findFirst({
         where: { id: userId, deletedAt: null },
-        select: { name: true, email: true },
+        select: PERSON,
       }).then((u) => {
-        const name = u?.name ?? u?.email ?? null;
+        const name = u?.name ?? null;
         socket.to(`draft:${data.draftId}`).emit("draft:typing", {
           draftId: data.draftId,
           stageRef: data.stageRef,

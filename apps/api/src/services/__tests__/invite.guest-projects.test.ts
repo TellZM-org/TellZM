@@ -111,7 +111,7 @@ it("declined, withdrawn or run out, the list is gone; a new invitation brings it
   const account = await prisma.user.create({ data: { clerkId: `c_${email}`, email, name: "Gina" } });
   const endings = [
     async ({ token }: Awaited<ReturnType<typeof invite>>) => declineInvite(prisma, token, account),
-    async ({ member }: Awaited<ReturnType<typeof invite>>) => withdrawWorkspaceInvite(prisma, w.workspaceId, member.id),
+    async ({ member }: Awaited<ReturnType<typeof invite>>) => withdrawWorkspaceInvite(prisma, w.workspaceId, member.id, w.owner),
     async ({ member }: Awaited<ReturnType<typeof invite>>) => {
       await prisma.workspaceMember.update({ where: { id: member.id }, data: { inviteExpiresAt: new Date(Date.now() - 1000) } });
       await runInviteExpirySweep();

@@ -20,14 +20,15 @@ import { generateThumbnailSvg } from "./thumbnail.service.js";
 import { writeThumbnail } from "./thumbnail-storage.service.js";
 import { thumbnailUrlFor } from "./thumbnail-url.service.js";
 import { boardPageIsOpen, getWhiteboardAccess } from "../../lib/whiteboard-permissions.js";
-import { getPageAccess, pageWhere } from "../project-access/index.js";
+import { isAdministrator, refuseWithoutRight } from "../administrators.js";
+import { getPageAccess, openProject, pageWhere } from "../project-access/index.js";
 import { checkPageAccess } from "../page/page-permission.service.js";
 import { PAGE_WRITE_PENDING } from "@axon/shared-types";
 import { deleteBlock, insertBlock } from "../page/page-block.service.js";
 import { newServerBlockId } from "../page/live/projection.js";
 import { currentLiveDeps, whenBlockSettled } from "../page/live/registry.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
-import { GUEST_REFUSED } from "../../lib/workspace-guard.js";
+import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
 
 export type ServiceErr = { ok: false; error: { code: string; message: string } };
 export type ServiceOk<T> = { ok: true; data: T };
@@ -457,14 +458,7 @@ export async function softDeleteWhiteboard(
     return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
   }
 
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: wb.workspaceId, userId: ctx.userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  const isAdmin = member && (member.role === "OWNER" || member.role === "ADMIN");
+  const isAdmin = await isAdministrator(prisma, { workspaceId: wb.workspaceId, userId: ctx.userId });
   const access = await getWhiteboardAccess(prisma, ctx.userId, whiteboardId);
   if (!isAdmin && access !== "EDIT") {
     return { ok: false, error: { code: "FORBIDDEN", message: "Only the owner or workspace admin can delete" } };
@@ -480,7 +474,17 @@ export async function softDeleteWhiteboard(
   return { ok: true, data: { id: updated.id, deletedAt: updated.deletedAt!.toISOString(), affectedEmbeds } };
 }
 
-// ─── Restore (admin only) ────────────────────────────────────────
+// ─── Restore ─────────────────────────────────────────────────────
+
+/** Its owner brings a board back, and whoever looks after the bin, when the board was open to them. Administrators delete any board, so they restore any. */
+async function refuseRestoringBoard(prisma: PrismaClient, userId: string, board: { id: string; workspaceId: string; ownerId: string }) {
+  const person = { workspaceId: board.workspaceId, userId };
+  if (board.ownerId === userId && (await mayChangeWorkspace(prisma, board.workspaceId, userId))) return null;
+  const refused = await refuseWithoutRight(prisma, person, "manage_deleted_items");
+  if (refused) return refused;
+  if ((await isAdministrator(prisma, person)) || (await getWhiteboardAccess(prisma, userId, board.id, { withDeleted: true })) !== "NONE") return null;
+  return { error: "NOT_FOUND", message: "Whiteboard not found" };
+}
 
 export async function restoreWhiteboard(
   prisma: PrismaClient,
@@ -493,16 +497,8 @@ export async function restoreWhiteboard(
   }
   if (!wb.deletedAt) return { ok: false, error: { code: "VALIDATION_ERROR", message: "Whiteboard is not deleted" } };
 
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId: wb.workspaceId, userId: ctx.userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  if (!member || (member.role !== "OWNER" && member.role !== "ADMIN")) {
-    return { ok: false, error: { code: "FORBIDDEN", message: "Only workspace admins can restore deleted whiteboards" } };
-  }
+  const refused = await refuseRestoringBoard(prisma, ctx.userId, wb);
+  if (refused) return { ok: false, error: { code: refused.error, message: refused.message } };
 
   const updated = await prisma.whiteboard.update({ where: { id: whiteboardId }, data: { deletedAt: null } });
   return { ok: true, data: rowToWire(updated, "EDIT") };
@@ -654,6 +650,12 @@ export async function promoteWhiteboardToLibrary(
   if (!wb || wb.deletedAt) return { ok: false, error: { code: "NOT_FOUND", message: "Whiteboard not found" } };
   if (!wb.homePageId || !wb.homeBlockId) {
     return { ok: false, error: { code: "VALIDATION_ERROR", message: "Whiteboard is already in the library" } };
+  }
+  // In the library the project does not count any more: taking the board out of it is a change of the project (spec 088).
+  const page = await prisma.page.findUnique({ where: { id: wb.homePageId }, select: { projectId: true } });
+  if (page?.projectId) {
+    const opened = await openProject(prisma, page.projectId, ctx.userId, "edit_projects", { withDeleted: true });
+    if ("error" in opened) return { ok: false, error: { code: opened.error, message: opened.message } };
   }
 
   // Seed permissions from the home page's effective access.

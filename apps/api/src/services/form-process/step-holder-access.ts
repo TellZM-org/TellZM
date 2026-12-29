@@ -28,10 +28,15 @@ async function formsOfHeldSteps(prisma: PrismaClient, userId: string, workspaceI
   return forms;
 }
 
+/** All forms with `view_forms`; without it the forms of the steps the person holds. */
+export async function readableForms(prisma: PrismaClient, userId: string, workspaceId: string): Promise<"all" | Set<string>> {
+  return (await hasCapability(prisma, userId, workspaceId, "view_forms")) ? "all" : formsOfHeldSteps(prisma, userId, workspaceId);
+}
+
 /** `view_forms`, or holding a step whose form this is. */
 export async function mayReadForm(prisma: PrismaClient, userId: string, workspaceId: string, formId: string): Promise<boolean> {
-  if (await hasCapability(prisma, userId, workspaceId, "view_forms")) return true;
-  return (await formsOfHeldSteps(prisma, userId, workspaceId)).has(formId);
+  const forms = await readableForms(prisma, userId, workspaceId);
+  return forms === "all" || forms.has(formId);
 }
 
 function namesSource(value: unknown, sourceId: string): boolean {

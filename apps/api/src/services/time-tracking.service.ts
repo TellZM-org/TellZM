@@ -81,7 +81,7 @@ export async function createTimeEntry(
   userId: string,
   data: CreateTimeEntryInput,
 ): Promise<ServiceResult<TimeEntryDTO>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "take_part");
   if ("error" in access) return access;
 
   const entry = await prisma.timeEntry.create({
@@ -110,7 +110,7 @@ export async function deleteTimeEntry(
     where: { id: entryId },
   });
   if (!entry) return { error: "NOT_FOUND", message: "Time entry not found" };
-  const access = await openTask(prisma, entry.taskId, userId, "change");
+  const access = await openTask(prisma, entry.taskId, userId, "take_part");
   if ("error" in access) return asMissing(access, "Time entry not found");
 
   if (entry.userId !== userId) {

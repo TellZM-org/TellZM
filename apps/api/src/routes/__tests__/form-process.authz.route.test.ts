@@ -2006,14 +2006,6 @@ describe("rights — a guest and a member without edit_processes are refused wit
     });
   });
 
-  it("[form-process.route.ts] POST /form-process-instances/:instanceId/comments — limited write forbidden", async () => {
-    await expectRightsForbidden(world.a.limited, {
-      method: "POST",
-      url: `/form-process-instances/${fx.instMain.id}/comments`,
-      payload: { content: { type: "doc", content: [{ type: "text", text: "limited comment" }] } },
-    });
-  });
-
   it("[process-attachments.route.ts] POST /form-process-instances/:instanceId/attachments — guest write forbidden", async () => {
     await expectRightsForbidden(world.a.guest, {
       method: "POST", url: `/form-process-instances/${fx.instMain.id}/attachments`, payload: attachmentPostBody("guest.txt"),
@@ -2024,6 +2016,40 @@ describe("rights — a guest and a member without edit_processes are refused wit
     await expectRightsForbidden(world.a.limited, {
       method: "POST", url: `/form-process-instances/${fx.instMain.id}/attachments`, payload: attachmentPostBody("limited.txt"),
     });
+  });
+
+  // Notes and files belong to the run and its steps, not to "Edit Processes" (spec 088).
+  it("[form-process.route.ts] POST /form-process-instances/:instanceId/comments — whoever may open the run may write a note", async () => {
+    const res = await fire(world.a.limited, {
+      method: "POST",
+      url: `/form-process-instances/${fx.instMain.id}/comments`,
+      payload: { content: { type: "doc", content: [{ type: "text", text: "limited comment" }] } },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+  });
+
+  it("[process-attachments.route.ts] POST /form-process-instances/:instanceId/attachments — only on a step the person may act on", async () => {
+    const add = (user: UserRow, instanceId: string) =>
+      fire(user, { method: "POST", url: `/form-process-instances/${instanceId}/attachments`, payload: attachmentPostBody("step.txt") });
+    const others = await prisma.formProcessInstance.findUniqueOrThrow({ where: { id: fx.instRejectOwner.id } });
+    const count = (instanceId: string) => prisma.processAttachmentEvent.count({ where: { instanceId } });
+
+    expectForbidden(await add(world.a.member, others.id));
+    expect(await count(others.id)).toBe(0);
+
+    // The step is given to the person whose role does not include editing processes.
+    await prisma.formProcessInstance.update({
+      where: { id: others.id },
+      data: { nodeStates: json([stateTrigger(world.a.owner.id), stateActive(STAGE_A, world.a.limited.id), statePending(TERMINAL)]) },
+    });
+    const own = await add(world.a.limited, others.id);
+    expect(own.statusCode, own.body).toBe(201);
+  });
+
+  it("[form-process.route.ts] POST /form-process-templates/:templateId/simulate — guest forbidden, member not", async () => {
+    const req: Req = { method: "POST", url: `/form-process-templates/${fx.tplMain.id}/simulate`, payload: { steps: [] } };
+    await expectRightsForbidden(world.a.guest, req);
+    expect((await fire(world.a.member, req)).statusCode).toBeLessThan(400);
   });
 
   // ── create = create_processes (neither guest nor limited member has it) ──

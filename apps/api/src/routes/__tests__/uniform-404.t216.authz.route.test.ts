@@ -587,7 +587,7 @@ describe("T216 — foreign id and missing id return identical 404 bodies", () =>
       });
       expect(gMissing).toEqual({ ok: false, code: "NOT_FOUND" });
 
-      const subMissing = await deleteWebhookSubscription(prisma, world.b.workspace.id, missingId);
+      const subMissing = await deleteWebhookSubscription(prisma, world.b.workspace.id, world.b.owner.id, missingId);
       expect(subMissing).toEqual({ error: "NOT_FOUND", message: "Subscription not found" });
     } finally {
       await app.close();

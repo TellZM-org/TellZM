@@ -28,7 +28,9 @@ import * as workspaceService from "../workspace.service.js";
 import * as members from "../company-member.service.js";
 import {
   acceptInvite,
+  acceptInviteWithPassword,
   acceptPendingInvitesForUser,
+  declineInvite,
   resendCompanyInvite,
   resendWorkspaceInvite,
   withdrawWorkspaceInvite,
@@ -221,7 +223,7 @@ describe("H5 member list and invite result", () => {
     if (!("data" in listed) || !listed.data) throw new Error("list failed");
     const row = listed.data.find((m) => m.userId === existing.id);
     expect(row?.status).toBe("pending");
-    expect(row?.inviteExpiresAt).toBeInstanceOf(Date);
+    expect(row).toMatchObject({ inviteExpiresAt: expect.any(Date) });
     expect(JSON.stringify(listed.data)).not.toContain("inviteTokenHash");
 
     await prisma.workspaceMember.update({ where: { id: invited.member.id }, data: { inviteExpiresAt: new Date(Date.now() - DAY_MS) } });
@@ -278,7 +280,7 @@ describe.skipIf(!HAS_CLOUD_TREE)("H8 rows from before invite tokens", () => {
     if (!("data" in listed) || !listed.data) throw new Error("list failed");
     expect(listed.data.find((m) => m.userId === veteran.id)?.status).toBe("active");
 
-    expect(await withdrawWorkspaceInvite(prisma, workspaceId, row.id)).toMatchObject({ error: "NOT_PENDING" });
+    expect(await withdrawWorkspaceInvite(prisma, workspaceId, row.id, ownerId)).toMatchObject({ error: "NOT_PENDING" });
     expect(await resendWorkspaceInvite(prisma, workspaceId, row.id)).toMatchObject({ error: "NOT_PENDING" });
     expect(await prisma.workspaceMember.findUnique({ where: { id: row.id } })).not.toBeNull();
 
@@ -316,7 +318,7 @@ describe.skipIf(!HAS_CLOUD_TREE)("H8 rows from before invite tokens", () => {
     expect(resent).toMatchObject({ ok: true });
     expect((await prisma.workspaceMember.findUniqueOrThrow({ where: { id: row.id } })).inviteExpiresAt).not.toBeNull();
 
-    expect(await withdrawWorkspaceInvite(prisma, workspaceId, row.id)).toMatchObject({ ok: true });
+    expect(await withdrawWorkspaceInvite(prisma, workspaceId, row.id, ownerId)).toMatchObject({ ok: true });
     expect(await prisma.user.findUnique({ where: { id: ghost.id } })).toBeNull();
   });
 
@@ -332,5 +334,133 @@ describe.skipIf(!HAS_CLOUD_TREE)("H8 rows from before invite tokens", () => {
     const after = await prisma.workspaceMember.findUniqueOrThrow({ where: { id: row.id } });
     expect(after.isActive).toBe(false);
     expect(after.invitedAt).toBeNull();
+  });
+});
+
+/** What can be prepared for somebody before they answer: a team, its lead, a project, a role besides, a permission, a role in a space. */
+async function prepare(workspaceId: string, ownerId: string, userId: string) {
+  const tag = userId.slice(-8);
+  const role = await prisma.workspaceRole.create({ data: { workspaceId, name: `Extra ${tag}`, capabilities: {} } });
+  const team = await prisma.team.create({ data: { workspaceId, name: `Team ${tag}`, leadId: userId, members: { create: { userId, role: "LEAD" } } } });
+  const project = await prisma.project.create({ data: { workspaceId, name: `P ${tag}`, slug: `p-${tag}`, members: { create: { userId } } } });
+  await prisma.workspaceRoleMember.create({ data: { workspaceId, roleId: role.id, userId } });
+  await prisma.permission.create({
+    data: { workspaceId, subjectType: "USER", subjectId: userId, resourceType: "PROJECT", resourceId: null, level: "VIEW", grantedBy: ownerId },
+  });
+  const table = await prisma.baseTable.create({ data: { workspaceId, name: "Ideas", createdById: ownerId } });
+  const space = await prisma.space.create({ data: { workspaceId, tableId: table.id, name: "Ideas", slug: `ideas-${tag}`, createdById: ownerId } });
+  await prisma.spaceRole.create({ data: { spaceId: space.id, subjectType: "user", subjectId: userId, role: "contributor" } });
+  return { teamId: team.id, projectId: project.id, spaceId: space.id };
+}
+
+/** The kinds of things that `userId` still has in the workspace. */
+async function has(workspaceId: string, userId: string): Promise<string[]> {
+  const counts = {
+    membership: await prisma.workspaceMember.count({ where: { workspaceId, userId } }),
+    team: await prisma.teamMember.count({ where: { userId, team: { workspaceId } } }),
+    lead: await prisma.team.count({ where: { workspaceId, leadId: userId } }),
+    project: await prisma.projectMember.count({ where: { userId, project: { workspaceId } } }),
+    role: await prisma.workspaceRoleMember.count({ where: { workspaceId, userId } }),
+    permission: await prisma.permission.count({ where: { workspaceId, subjectId: userId } }),
+    space: await prisma.spaceRole.count({ where: { subjectId: userId, space: { workspaceId } } }),
+  };
+  return Object.entries(counts).flatMap(([kind, count]) => (count > 0 ? [kind] : []));
+}
+const EVERYTHING = ["membership", "team", "lead", "project", "role", "permission", "space"];
+
+const ranOut = (id: string) => prisma.workspaceMember.update({ where: { id }, data: { inviteExpiresAt: new Date(Date.now() - DAY_MS) } });
+
+describe("H9 an invitation ends for somebody who is in a team already (spec 088)", () => {
+  type Invited = Awaited<ReturnType<typeof inviteWs>>;
+  const endings: Record<string, (invited: Invited, where: { workspaceId: string; ownerId: string }) => Promise<unknown>> = {
+    withdrawn: ({ member }, { workspaceId, ownerId }) => withdrawWorkspaceInvite(prisma, workspaceId, member.id, ownerId),
+    declined: ({ member, token }) => declineInvite(prisma, token, { id: member.userId, email: member.user.email }),
+    "run out, found by the daily job": async ({ member }) => {
+      await ranOut(member.id);
+      await runInviteExpirySweep();
+    },
+  };
+  for (const [how, end] of Object.entries(endings)) {
+    it(`${how}: everything prepared for them goes, and so does the placeholder`, async () => {
+      const world = await seed(`h9-${how.length}`);
+      const invited = await inviteWs(world.workspaceId, world.ownerId, "h9@harden.test");
+      await prepare(world.workspaceId, world.ownerId, invited.member.userId);
+      expect(await has(world.workspaceId, invited.member.userId)).toEqual(EVERYTHING);
+
+      await end(invited, world);
+
+      expect(await has(world.workspaceId, invited.member.userId)).toEqual([]);
+      expect(await prisma.user.findUnique({ where: { id: invited.member.userId } })).toBeNull();
+    });
+  }
+
+  it("run out before the first sign-in: the account is there and has nothing in the workspace", async () => {
+    const { workspaceId, ownerId } = await seed("h9-signin");
+    const { member } = await inviteWs(workspaceId, ownerId, "h9-signin@harden.test");
+    await prepare(workspaceId, ownerId, member.userId);
+    await ranOut(member.id);
+    await prisma.user.update({ where: { id: member.userId }, data: { clerkId: "clerk_h9" } });
+
+    await prisma.$transaction((tx) => acceptPendingInvitesForUser(tx, member.userId));
+
+    expect(await has(workspaceId, member.userId)).toEqual([]);
+  });
+
+  it("run out when the link of another invitation is used: the first workspace keeps nothing of them", async () => {
+    const first = await seed("h9-first");
+    const second = await seed("h9-second");
+    const old = await inviteWs(first.workspaceId, first.ownerId, "h9-two@harden.test");
+    await prepare(first.workspaceId, first.ownerId, old.member.userId);
+    await ranOut(old.member.id);
+    const { token } = await inviteWs(second.workspaceId, second.ownerId, "h9-two@harden.test");
+
+    const accepted = await acceptInviteWithPassword(prisma, null, {
+      token, name: "Nina", password: "a long enough passphrase 42", sessionCookie: null, ipAddress: "127.0.0.1", userAgent: null,
+    });
+
+    expect(accepted).toMatchObject({ ok: true });
+    expect(await has(first.workspaceId, old.member.userId)).toEqual([]);
+    expect(await has(second.workspaceId, old.member.userId)).toEqual(["membership"]);
+  });
+
+  it("accepted with an account that is there already: it takes over what was prepared, and keeps its own", async () => {
+    const { workspaceId, ownerId } = await seed("h9-accept");
+    const { member, token } = await inviteWs(workspaceId, ownerId, "h9-accept@harden.test");
+    const { spaceId } = await prepare(workspaceId, ownerId, member.userId);
+    const account = await prisma.user.create({ data: { clerkId: "clerk_h9a", email: "H9-Accept@harden.test", name: "Nina" } });
+    await prisma.spaceRole.create({ data: { spaceId, subjectType: "user", subjectId: account.id, role: "viewer" } });
+
+    expect(await acceptInvite(prisma, token, account)).toMatchObject({ ok: true });
+
+    expect(await has(workspaceId, account.id)).toEqual(EVERYTHING);
+    expect(await prisma.spaceRole.findMany({ where: { subjectId: account.id }, select: { role: true } })).toEqual([{ role: "viewer" }]);
+    expect(await has(workspaceId, member.userId)).toEqual([]);
+    expect(await prisma.user.findUnique({ where: { id: member.userId } })).toBeNull();
+  });
+
+  it("somebody named in a routine stays as a name without access, and the invitation still ends", async () => {
+    const { workspaceId, ownerId } = await seed("h9-routine");
+    const { member } = await inviteWs(workspaceId, ownerId, "h9-routine@harden.test");
+    const routine = await prisma.routine.create({
+      data: { workspaceId, name: "Weekly", creatorId: ownerId, startDate: new Date(), frequency: "WEEKLY", participants: { create: { userId: member.userId } } },
+    });
+
+    expect(await withdrawWorkspaceInvite(prisma, workspaceId, member.id, ownerId)).toEqual({ ok: true });
+
+    expect(await has(workspaceId, member.userId)).toEqual([]);
+    expect(await prisma.routineParticipant.count({ where: { routineId: routine.id } })).toBe(1);
+  });
+
+  it("a helper from outside who declines to become a member stays a helper", async () => {
+    const { workspaceId, ownerId } = await seed("h9-helper");
+    const helper = await realUser("h9-helper");
+    const table = await prisma.baseTable.create({ data: { workspaceId, name: "Ideas", createdById: ownerId } });
+    const space = await prisma.space.create({ data: { workspaceId, tableId: table.id, name: "Ideas", slug: "ideas-h9", createdById: ownerId } });
+    await prisma.spaceRole.create({ data: { spaceId: space.id, subjectType: "user", subjectId: helper.id, role: "contributor", createdAt: new Date(Date.now() - DAY_MS) } });
+    const { token } = await inviteWs(workspaceId, ownerId, helper.email);
+
+    expect(await declineInvite(prisma, token, helper)).toMatchObject({ ok: true });
+
+    expect(await has(workspaceId, helper.id)).toEqual(["space"]);
   });
 });

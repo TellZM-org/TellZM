@@ -87,6 +87,9 @@ export default function PermissionMatrix({
 
   return (
     <div className="overflow-x-auto">
+      <p className="mb-3 text-sm text-text-muted">
+        What people may change comes from their role. A permission here opens an area to a team, and does not add rights to change it.
+      </p>
       <table className="w-full border-collapse">
         <thead>
           <tr>

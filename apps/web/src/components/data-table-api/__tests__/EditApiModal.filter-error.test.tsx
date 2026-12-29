@@ -18,6 +18,7 @@ vi.mock("../../../hooks/useDataTableApis", () => ({
 }));
 
 const api: DataTableApiDTO = {
+  stopped: null,
   id: "a1",
   workspaceId: "ws1",
   tableId: "t1",

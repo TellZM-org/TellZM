@@ -2,12 +2,13 @@ import { prisma } from "@axon/db";
 import type { PrismaClient } from "@prisma/client";
 import type { PageSchedule } from "@prisma/client";
 import { createWorker } from "../lib/worker-factory.js";
-import { triggerSchedule } from "../services/page/page-schedule.service.js";
+import { makerIsHere, nextRunOf, triggerSchedule } from "../services/page/page-schedule.service.js";
 import { isServiceError, isPlanError } from "../lib/service-result.js";
 import { checkCapabilityRunPause, notifyAutomationPausedOnce } from "../edition/entitlements.js";
 import { notifyLimitRefusalFromError } from "../services/automation-limit-notice.service.js";
 import { resolveRefusalRecipients } from "../services/notification-recipients.service.js";
 import { createNotification } from "../services/notification.service.js";
+import { administratorWhere } from "../services/administrators.js";
 
 /**
  * The tick pages through ALL due schedules in batches of this size (finding
@@ -20,6 +21,7 @@ const SCHEDULE_BATCH_SIZE = 50;
 export type ScheduleRunOutcome =
   | { outcome: "plan_paused" }
   | { outcome: "plan_refused"; message: string }
+  | { outcome: "maker_left" }
   | { outcome: "failed"; message: string }
   | { outcome: "ran" };
 
@@ -34,6 +36,10 @@ export type ScheduleRunOutcome =
  * the page limit inside instantiateTemplate) is treated the same way: no
  * failure counted, the schedule stays active, and the creator gets the
  * once-a-day limit notice.
+ *
+ * The page is made with the rights of the person who made the schedule. When
+ * they left the workspace or became a guest, the schedule stops and an owner or
+ * an admin can take it over (spec 088).
  */
 export async function processSchedule(
   prisma: PrismaClient,
@@ -53,10 +59,11 @@ export async function processSchedule(
   }
 
   try {
-    // System run: the schedule belongs to the workspace, so it keeps
-    // firing even when its creator has been deactivated, removed or
-    // demoted — instantiateTemplate skips only the caller-standing checks.
-    const result = await triggerSchedule(prisma, schedule.id, schedule.createdById, { system: true });
+    if (!(await makerIsHere(prisma, schedule))) {
+      await stopWithoutMaker(prisma, schedule);
+      return { outcome: "maker_left" };
+    }
+    const result = await triggerSchedule(prisma, schedule.id, schedule.createdById);
     if (isServiceError(result)) {
       if (isPlanError(result)) {
         // Numeric plan limit — like a pause, not a failure (finding 4).
@@ -88,6 +95,20 @@ export async function processSchedule(
   }
 }
 
+/** The notice goes out once: a schedule that is off is not looked at again. */
+async function stopWithoutMaker(prisma: PrismaClient, { id, workspaceId, name }: PageSchedule): Promise<void> {
+  await prisma.pageSchedule.update({ where: { id }, data: { isActive: false } });
+  const administrators = await prisma.workspaceMember.findMany({ where: administratorWhere(workspaceId), select: { userId: true } });
+  await createNotification(prisma, {
+    userIds: administrators.map(({ userId }) => userId),
+    type: "scheduled_page",
+    title: `Schedule "${name}" stopped`,
+    body: "The person who made it has left. An owner or an admin can take it over.",
+    data: { scheduleId: id },
+    about: { workspaceId },
+  });
+}
+
 /**
  * One tick: pages through ALL due schedules (id asc, batches of
  * SCHEDULE_BATCH_SIZE) so a block of plan-paused never-run schedules cannot
@@ -100,11 +121,10 @@ export async function runScheduleTick(client: PrismaClient): Promise<void> {
     const dueSchedules: PageSchedule[] = await client.pageSchedule.findMany({
       where: {
         isActive: true,
+        workspace: { deletedAt: null },
         ...(lastSeenId !== null ? { id: { gt: lastSeenId } } : {}),
-        OR: [
-          { nextRunAt: { lte: now } },
-          { nextRunAt: null, lastRunAt: null },
-        ],
+        // Without a planned time: from before the times were planned.
+        OR: [{ nextRunAt: { lte: now } }, { nextRunAt: null }],
       },
       orderBy: { id: "asc" },
       take: SCHEDULE_BATCH_SIZE,
@@ -112,12 +132,23 @@ export async function runScheduleTick(client: PrismaClient): Promise<void> {
     if (dueSchedules.length === 0) break;
 
     for (const schedule of dueSchedules) {
+      const planned = { id: schedule.id, isActive: true, nextRunAt: schedule.nextRunAt };
+      const nextRunAt = nextRunOf(schedule.cronExpression, schedule.timezone, now);
+      if (nextRunAt === null) {
+        await pauseSchedule(client, schedule, "Its plan has no next time, or runs more than once an hour");
+        continue;
+      }
+      // Planned before the run: neither a second worker nor a restart in the middle makes a second page.
+      const taken = await client.pageSchedule.updateMany({ where: planned, data: { nextRunAt } });
+      if (taken.count === 0 || schedule.nextRunAt === null) continue;
+
       const res = await processSchedule(client, schedule);
       if (res.outcome === "failed") {
-        await handleFailure(client, schedule.id, schedule.consecutiveFailures + 1);
+        await handleFailure(client, schedule, schedule.consecutiveFailures + 1);
+      } else if (res.outcome === "plan_paused" || res.outcome === "plan_refused") {
+        // Definition kept, not a failure, still due: it runs as soon as the plan allows it.
+        await client.pageSchedule.updateMany({ where: { ...planned, nextRunAt }, data: { nextRunAt: schedule.nextRunAt } });
       }
-      // plan_paused / plan_refused: definition kept, not a failure —
-      // nothing written (no nextRunAt / lastRunAt, no failure counted).
     }
 
     lastSeenId = dueSchedules[dueSchedules.length - 1]!.id;
@@ -132,29 +163,21 @@ const worker = createWorker(
   },
 );
 
-async function handleFailure(client: PrismaClient, scheduleId: string, failures: number) {
-  if (failures >= 3) {
-    await client.pageSchedule.update({
-      where: { id: scheduleId },
-      data: { isActive: false, consecutiveFailures: failures },
-    });
-    const schedule = await client.pageSchedule.findUnique({ where: { id: scheduleId } });
-    if (schedule) {
-      await createNotification(client, {
-        userIds: [schedule.createdById],
-        type: "schedule_error",
-        title: `Schedule "${schedule.name}" paused`,
-        body: `Paused after ${failures} consecutive failures`,
-        data: { scheduleId },
-        about: { workspaceId: schedule.workspaceId },
-      });
-    }
-  } else {
-    await client.pageSchedule.update({
-      where: { id: scheduleId },
-      data: { consecutiveFailures: failures },
-    });
-  }
+async function handleFailure(client: PrismaClient, schedule: PageSchedule, failures: number) {
+  await client.pageSchedule.update({ where: { id: schedule.id }, data: { consecutiveFailures: failures } });
+  if (failures >= 3) await pauseSchedule(client, schedule, `Paused after ${failures} consecutive failures`);
+}
+
+async function pauseSchedule(client: PrismaClient, schedule: PageSchedule, reason: string) {
+  await client.pageSchedule.update({ where: { id: schedule.id }, data: { isActive: false } });
+  await createNotification(client, {
+    userIds: [schedule.createdById],
+    type: "schedule_error",
+    title: `Schedule "${schedule.name}" paused`,
+    body: reason,
+    data: { scheduleId: schedule.id },
+    about: { workspaceId: schedule.workspaceId },
+  });
 }
 
 // The schedule stands in lib/schedules.ts.

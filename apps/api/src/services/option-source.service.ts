@@ -2,7 +2,7 @@ import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
 import { getProjectAccess, projectWhere } from "./project-access/index.js";
-import { getVisiblePeople, seesPerson, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
+import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 
 type OptionItem = {
   value: string;
@@ -215,12 +215,36 @@ export async function deleteOptionSource(
   return { data: { deleted: true } };
 }
 
+// ─── Lists that a form names ────────────────────────────────
+
+/** The ids of all lists that these fields take their choices from, also in the columns of a table. */
+export function namedSources(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(namedSources);
+  if (!value || typeof value !== "object") return [];
+  const { optionSourceId, ...rest } = value as Record<string, unknown>;
+  return [...(typeof optionSourceId === "string" && optionSourceId ? [optionSourceId] : []), ...Object.values(rest).flatMap(namedSources)];
+}
+
+/** Refuses fields that name a list of another workspace. What the form names already may stay: it gives no choices. */
+export async function refuseForeignSources(
+  prisma: PrismaClient,
+  workspaceId: string,
+  fields: unknown,
+  before: unknown = [],
+): Promise<{ error: "VALIDATION"; message: string } | null> {
+  const known = new Set(namedSources(before));
+  const ids = [...new Set(namedSources(fields))].filter((id) => !known.has(id));
+  if (ids.length === 0) return null;
+  const own = await prisma.optionSource.count({ where: { id: { in: ids }, workspaceId } });
+  return own === ids.length ? null : { error: "VALIDATION", message: "Option source not found" };
+}
+
 // ─── Resolve Options (the critical function) ─────────────────
 // Returns the actual options a dropdown should show, resolved from
 // the source type (static list, base table query, or entity list).
 // Projects and sections are those the person who fills in the form can
 // open. `viewerId` is null in a public form: nobody is signed in, and
-// these two lists are empty (spec 086).
+// the lists of the workspace are empty (spec 086, spec 088).
 
 export async function resolveOptions(
   prisma: PrismaClient,
@@ -233,7 +257,8 @@ export async function resolveOptions(
     where: { id: sourceId },
     include: { table: { include: { fields: { where: { deletedAt: null }, orderBy: { position: "asc" } } } } },
   }) as any;
-  if (!source || source.deletedAt) return { error: "NOT_FOUND", message: "Option source not found" };
+  // A form can name a list of another workspace since earlier; it gives nothing away.
+  if (!source || source.deletedAt || source.workspaceId !== workspaceId) return { error: "NOT_FOUND", message: "Option source not found" };
 
   switch (source.type) {
     case "static": {
@@ -319,11 +344,12 @@ async function resolveEntityList(
 ): Promise<OptionItem[]> {
   switch (entityType) {
     case "members": {
+      if (viewerId === null) return [];
       const members = await prisma.workspaceMember.findMany({
         where: { workspaceId, isActive: true },
         include: { user: { select: { id: true, name: true, email: true } } },
       });
-      const visible: VisiblePeople = viewerId === null ? { all: true } : await getVisiblePeople(prisma, viewerId, workspaceId);
+      const visible = await getVisiblePeople(prisma, viewerId, workspaceId);
       return members
         .filter((m) => seesPerson(visible, m.userId))
         .map((m) => withoutAddress(visible, m.user))
@@ -339,6 +365,7 @@ async function resolveEntityList(
       return projects.map((p) => ({ value: p.id, label: p.name, active: true }));
     }
     case "tags": {
+      if (viewerId === null) return [];
       const tags = await prisma.tag.findMany({
         where: { workspaceId },
         select: { id: true, name: true },

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ListRadarItem, RoutineRadarStatus } from "@axon/shared-types";
 import { formatDistanceToNow } from "date-fns";
+import { Refused } from "../access/ViewOnly";
 import { RecentRunsStrip } from "./RadarCellStates";
 import { OwnerAvatar } from "./OwnerAvatar";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
@@ -25,6 +26,8 @@ type Props = {
   onToggleSelection?: (id: string) => void;
   onSelectAll?: () => void;
   onRename?: (routineId: string, newName: string) => Promise<void>;
+  /** Why the person may not change the routine of this owner, or undefined (spec 088). */
+  refusalFor?: (ownerId: string | null) => string | undefined;
   showArchived?: boolean;
 };
 
@@ -152,6 +155,7 @@ export function RoutineListSection({
   onToggleSelection,
   onSelectAll,
   onRename,
+  refusalFor,
   showArchived,
 }: Props) {
   const companySlug = useCompanySlug();
@@ -257,14 +261,16 @@ export function RoutineListSection({
                   >
                     {/* Checkbox */}
                     {hasSelection && (
-                      <input
+                      <Refused reason={refusalFor?.(item.routine.ownerId)}><input
                         type="checkbox"
+                        aria-label={`Select ${item.routine.name}`}
+                        disabled={refusalFor?.(item.routine.ownerId) !== undefined}
                         checked={!!isSelected}
                         onChange={() =>
                           onToggleSelection(item.routine.id)
                         }
-                        className="w-3.5 h-3.5 rounded border-border accent-accent cursor-pointer shrink-0"
-                      />
+                        className="w-3.5 h-3.5 rounded border-border accent-accent cursor-pointer shrink-0 disabled:cursor-default disabled:opacity-50"
+                      /></Refused>
                     )}
 
                     {/* Row number */}
@@ -283,7 +289,7 @@ export function RoutineListSection({
                         name={item.routine.name}
                         routineId={item.routine.id}
                         workspaceSlug={workspaceSlug}
-                        onRename={onRename}
+                        onRename={refusalFor?.(item.routine.ownerId) === undefined ? onRename : undefined}
                         isArchived={isArchived}
                         hasProcessTemplate={
                           !!item.routine.processTemplateId

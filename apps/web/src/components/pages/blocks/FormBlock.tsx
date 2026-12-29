@@ -29,10 +29,10 @@ import {
 import { AnswerCell } from "../../forms/AnswerCell";
 import { FormConfigPanel } from "../embed/FormConfigPanel";
 import { useSubmitForm, useFormSubmissions, useDeleteSubmission } from "../../../hooks/useFormSubmissions";
-import { useForm, useSubmitStandaloneForm, useForms } from "../../../hooks/useForms";
+import { useFillRefusal, useForm, useSubmitStandaloneForm, useForms } from "../../../hooks/useForms";
 import { FormRenderer } from "../../forms/FormRenderer";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../../lib/api-client";
+import { api, errorText } from "../../../lib/api-client";
 import { usePathname } from "next/navigation";
 import { parseRoute } from "../../../lib/route-segments";
 
@@ -113,6 +113,7 @@ function StandaloneFormEmbed({
 }) {
   const { data: formData, isLoading } = useForm(formId);
   const submitMutation = useSubmitStandaloneForm(formId);
+  const refused = useFillRefusal(formData as { workspaceId?: string; status?: string } | undefined);
 
   if (isLoading) {
     return (
@@ -168,7 +169,9 @@ function StandaloneFormEmbed({
 
       {/* Render the full standalone form */}
       <div className="p-1">
+        {refused !== undefined && <p role="note" className="px-4 pt-3 text-xs text-text-muted">{refused}</p>}
         <FormRenderer
+          submitDisabled={refused !== undefined}
           fields={(form.fields ?? []) as FormFieldDef[]}
           layout={(form.layout ?? []) as any[]}
           settings={form.settings ?? {}}
@@ -251,6 +254,7 @@ function FormPicker({
 function InlineFormBlock({ blockId, pageId, props, onPropsChange, isEditor, nested, unsaved = false }: Props) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
+  const [submitError, setSubmitError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showConfig, setShowConfig] = useState(false);
   const [showFormPicker, setShowFormPicker] = useState(false);
@@ -301,7 +305,8 @@ function InlineFormBlock({ blockId, pageId, props, onPropsChange, isEditor, nest
       await submitMutation.mutateAsync(values);
       setStatus("success");
       setValues({});
-    } catch {
+    } catch (err) {
+      setSubmitError(errorText(err, "Submission failed. Please try again."));
       setStatus("error");
     }
   };
@@ -518,7 +523,7 @@ function InlineFormBlock({ blockId, pageId, props, onPropsChange, isEditor, nest
             {status === "error" && (
               <div className="flex items-center gap-2 mt-4 px-3 py-2 bg-danger/10 border border-danger/20 rounded-lg">
                 <AlertCircle size={14} className="text-danger" />
-                <span className="text-xs text-danger">Submission failed. Please try again.</span>
+                <span role="alert" className="text-xs text-danger">{submitError}</span>
               </div>
             )}
 
@@ -637,13 +642,17 @@ function ResponsesTable({
   const { data } = useFormSubmissions(pageId, blockId);
   const deleteMutation = useDeleteSubmission(pageId, blockId);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const items = (data as { items?: unknown[] })?.items as { id: string; values: Record<string, unknown>; submitterName?: string; createdAt: string }[] ?? [];
 
   const handleDelete = async (id: string) => {
     setDeleting(id);
+    setDeleteError(null);
     try {
       await deleteMutation.mutateAsync(id);
+    } catch (err) {
+      setDeleteError(errorText(err, "The answer could not be deleted. Try again."));
     } finally {
       setDeleting(null);
     }
@@ -684,6 +693,7 @@ function ResponsesTable({
           <Download size={12} /> Export CSV
         </button>
       </div>
+      {deleteError && <p role="alert" className="mb-2 text-xs text-danger">{deleteError}</p>}
       <div className="overflow-x-auto border border-border rounded-lg">
         <table className="w-full text-xs">
           <thead>
@@ -711,9 +721,9 @@ function ResponsesTable({
                   {item.submitterName ?? "Anonymous"}
                 </td>
                 <td className="px-2">
-                  <button type="button" onClick={() => handleDelete(item.id)}
+                  <button type="button" aria-label="Delete this answer" onClick={() => handleDelete(item.id)}
                     disabled={deleting === item.id}
-                    className="opacity-0 group-hover:opacity-100 p-1 text-text-muted hover:text-danger rounded">
+                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 text-text-muted hover:text-danger rounded">
                     {deleting === item.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
                   </button>
                 </td>

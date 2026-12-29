@@ -5,10 +5,13 @@
  * "blocked" until its dependencies (and parent's first eligible activation)
  * complete; on becoming "ready" the assignee is notified once.
  */
+import { capabilityName } from "@axon/shared-types";
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { decideScopedAccess } from "./permission-resolver.service.js";
+import { PERSON } from "../lib/person-select.js";
 
 // ─── Types ───────────────────────────────────────────────────
 
@@ -55,9 +58,9 @@ type AuthError = { error: "FORBIDDEN"; message: string };
 export const resolveChecklistTemplate: WorkspaceResolver = async (prisma, id) => {
   const row = await prisma.processChecklistTemplate.findUnique({
     where: { id },
-    select: { workspaceId: true },
+    select: { workspaceId: true, createdById: true },
   });
-  return row ? { workspaceId: row.workspaceId } : null;
+  return row ? { workspaceId: row.workspaceId, ownerId: row.createdById } : null;
 };
 
 export const resolveChecklistRun: WorkspaceResolver = async (prisma, id) => {
@@ -99,35 +102,29 @@ async function requireItemInScope(
   userId: string,
   ownerIds: Array<string | null>,
 ): Promise<AuthError | null> {
-  const m = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId } },
-    select: { role: true },
-  });
-  if (m?.role === "OWNER" || m?.role === "ADMIN") return null;
   const decision = await decideScopedAccess(prisma, userId, workspaceId, "act_on_process_stages", ownerIds);
   if (decision === "allowed") return null;
   return {
     error: "FORBIDDEN",
     message:
       decision === "no_capability"
-        ? "Missing capability: act_on_process_stages"
+        ? `Your role does not include "${capabilityName("act_on_process_stages")}".`
         : "Your role allows acting only on items that are yours or your team's",
   };
 }
 
-async function requireAdminOrOwner(
+/** The right to change (or delete) processes; for a checklist that exists it has to reach the person who made it. */
+async function refuseChecklistChange(
   prisma: PrismaClient,
   workspaceId: string,
   userId: string,
+  maker?: { createdById: string | null },
+  right: "edit_processes" | "delete_processes" = "edit_processes",
 ): Promise<AuthError | null> {
-  const m = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-  });
-  if (!m) return { error: "FORBIDDEN", message: "Not a workspace member" };
-  if (m.role !== "OWNER" && m.role !== "ADMIN") {
-    return { error: "FORBIDDEN", message: "Admin or owner required" };
-  }
-  return null;
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, right);
+  if (refused || maker === undefined) return refused;
+  if ((await decideScopedAccess(prisma, userId, workspaceId, right, [maker.createdById])) === "allowed") return null;
+  return { error: "FORBIDDEN", message: "Your role allows changing only checklists that are yours or your team's" };
 }
 
 // ─── Template CRUD ───────────────────────────────────────────
@@ -145,7 +142,7 @@ export async function listTemplates(
     orderBy: { createdAt: "desc" },
     include: {
       _count: { select: { items: true, runs: true } },
-      createdBy: { select: { id: true, name: true, email: true } },
+      createdBy: { select: PERSON },
     },
   });
   return { data: rows };
@@ -162,7 +159,7 @@ export async function getTemplate(
       items: {
         orderBy: [{ position: "asc" }],
         include: {
-          assignee: { select: { id: true, name: true, email: true } },
+          assignee: { select: PERSON },
           outgoingDeps: { select: { dependsOnId: true } },
         },
       },
@@ -178,7 +175,7 @@ export async function createTemplate(
   prisma: PrismaClient,
   input: CreateTemplateInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  const authErr = await requireAdminOrOwner(prisma, input.workspaceId, input.createdById);
+  const authErr = await refuseChecklistChange(prisma, input.workspaceId, input.createdById);
   if (authErr) return authErr;
   const created = await prisma.$transaction(async (tx) => {
     const t = await tx.processChecklistTemplate.create({
@@ -202,7 +199,7 @@ export async function updateTemplate(
 ): Promise<ServiceResult<{ id: string }>> {
   const t = await prisma.processChecklistTemplate.findUnique({ where: { id: patch.templateId } });
   if (!t) return { error: "NOT_FOUND" as const, message: "Template not found" };
-  const authErr = await requireAdminOrOwner(prisma, t.workspaceId, userId);
+  const authErr = await refuseChecklistChange(prisma, t.workspaceId, userId, t);
   if (authErr) return authErr;
 
   await prisma.$transaction(async (tx) => {
@@ -230,7 +227,7 @@ export async function deleteTemplate(
 ): Promise<ServiceResult<{ deleted: true }>> {
   const t = await prisma.processChecklistTemplate.findUnique({ where: { id: templateId } });
   if (!t) return { error: "NOT_FOUND" as const, message: "Template not found" };
-  const authErr = await requireAdminOrOwner(prisma, t.workspaceId, userId);
+  const authErr = await refuseChecklistChange(prisma, t.workspaceId, userId, t, "delete_processes");
   if (authErr) return authErr;
   await prisma.processChecklistTemplate.delete({ where: { id: templateId } });
   return { data: { deleted: true } };
@@ -363,10 +360,10 @@ export async function getRun(
           item: {
             include: { outgoingDeps: { select: { dependsOnId: true } } },
           },
-          assignee: { select: { id: true, name: true, email: true } },
+          assignee: { select: PERSON },
         },
       },
-      startedBy: { select: { id: true, name: true, email: true } },
+      startedBy: { select: PERSON },
     },
   });
   if (!run) return { error: "NOT_FOUND" as const, message: "Run not found" };
@@ -392,7 +389,7 @@ export async function listRuns(
     orderBy: { startedAt: "desc" },
     include: {
       template: { select: { id: true, name: true } },
-      startedBy: { select: { id: true, name: true, email: true } },
+      startedBy: { select: PERSON },
       items: { select: { status: true } },
     },
   });

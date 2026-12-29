@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("../../../../../../src/hooks/useWorkspace", () => ({ useWorkspaceBySlug: () => ({ data: { id: "w1" } }) }));
 const right = vi.hoisted(() => ({ mayEdit: true }));
-vi.mock("../../../../../../src/hooks/useCapabilities", () => ({ useMayChange: () => right.mayEdit }));
+vi.mock("../../../../../../src/hooks/useCapabilities", () => ({ useReach: () => () => (right.mayEdit ? undefined : "Not yours.") }));
 vi.mock("../../../../../../src/hooks/useCompanySlug", () => ({ useCompanySlug: () => "acme" }));
 vi.mock("../../../../../../src/components/assignments/AssignedToCard", () => ({ AssignedToCard: () => null }));
 

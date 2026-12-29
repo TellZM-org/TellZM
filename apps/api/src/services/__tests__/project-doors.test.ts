@@ -29,23 +29,28 @@ const seen = async (userId: string) => {
 };
 
 describe("a page template that adds people", () => {
+  const colleague = async (name: string) => {
+    const userId = await w.user(name);
+    await prisma.companyMember.create({ data: { companyId: w.company.id, userId } });
+    return userId;
+  };
   const run = (actorId: string, userId: string) =>
     executeTemplateActions(prisma, [{ type: "add_members", config: { userIds: [userId] }, order: 0 }], {}, actorId, w.workspaceId);
 
   it("needs the right to invite or to manage members", async () => {
     await w.role("own", { name: "Member", isBuiltIn: true });
-    const [lena, second] = [await w.person("Lena", { view: "own" }), await w.user("Second account")];
+    const [lena, second] = [await w.person("Lena", { view: "own" }), await colleague("Second account")];
     expect(await run(lena, second)).toMatchObject([{ status: "error" }]);
     expect(await prisma.workspaceMember.count({ where: { userId: second } })).toBe(0);
     for (const right of ["invite_members", "manage_members"]) {
       await allow(lena, "own", right);
-      expect(await run(lena, await w.user(right))).toMatchObject([{ status: "ok", output: { addedCount: 1 } }]);
+      expect(await run(lena, await colleague(right))).toMatchObject([{ status: "ok", output: { addedCount: 1 } }]);
     }
   });
 
   it("gives them the role Member with its setting", async () => {
     const memberRole = await w.role("own", { name: "Member", isBuiltIn: true });
-    const nora = await w.user("Nora");
+    const nora = await colleague("Nora");
     await allow(w.owner, "workspace", "manage_members");
     await run(w.owner, nora);
     expect(await membership(nora)).toMatchObject({ role: "MEMBER", roleId: memberRole });
@@ -65,7 +70,7 @@ it("somebody removed and invited again as a guest sees only the chosen project",
   const elsewhere = await accessWorld();
   const kept = await elsewhere.project([tarek]);
 
-  await removeWorkspaceMember(prisma, { workspaceId: w.workspaceId, memberId: (await membership(tarek)).id, userId: tarek });
+  await removeWorkspaceMember(prisma, { workspaceId: w.workspaceId, memberId: (await membership(tarek)).id, userId: tarek, actorId: w.owner });
   const { email } = await prisma.user.findUniqueOrThrow({ where: { id: tarek } });
   const invited = await inviteWorkspaceMember(prisma, w.workspaceId, { email, role: "GUEST", projectIds: [chosen] }, w.owner);
   if (!("data" in invited)) throw new Error(JSON.stringify(invited));

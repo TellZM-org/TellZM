@@ -80,13 +80,45 @@ describe("a run about something closed to the reader", () => {
     expect(olafs.data.find((row) => row.item.id === task)?.item).toMatchObject({ title: "ZZCLOSED task", projectId: w.closed });
   });
 
+  it("an answer to a form and an entry of a private calendar are closed like a closed project, also to somebody who sees every project (spec 088)", async () => {
+    const place = { workspaceId: w.workspaceId, createdById: w.owner };
+    const table = await prisma.baseTable.create({ data: { ...place, name: "Table" } });
+    const form = await prisma.form.create({ data: { ...place, name: "Form", slug: "answers", tableId: table.id, fields: [], fieldMappings: {} } });
+    const answer = await prisma.formSubmission.create({ data: { formId: form.id, values: {}, targetType: "none", targetId: "" } });
+    const record = await prisma.baseRecord.create({ data: { tableId: table.id, values: {}, createdById: w.owner } });
+    const calendar = await prisma.subCalendar.create({ data: { ...place, name: "Private", color: "#112233", scope: "PERSONAL" } });
+    const entry = await prisma.calendarEvent.create({
+      data: { subCalendarId: calendar.id, title: "ZZCLOSED entry", allDay: true, startDate: new Date(), createdById: w.owner },
+    });
+    const closed = [
+      await run({ kind: "submission", id: answer.id }, null),
+      await run({ kind: "event", id: entry.id }, null),
+      await run({ kind: "form_submission", id: "a kind nobody knows" }, null),
+    ];
+    const open = await run({ kind: "record", id: record.id }, null, { eventId: entry.id, subCalendarId: calendar.id });
+    const mia = await w.person("Mia", { view: "workspace" });
+    await prisma.workspaceRole.updateMany({
+      where: { members: { some: { userId: mia } } },
+      data: { capabilities: { view_projects: "workspace", manage_workflows: true } },
+    });
+    for (const reader of [w.lena, mia]) {
+      for (const id of closed) expect(await detail(id, reader)).toMatchObject({ item: { closed: true, id: null }, conditionResults: [] });
+      const one = await detail(open, reader);
+      expect(one.item.closed).toBeUndefined();
+      expect(one.steps[0]?.details, "a step that made an entry in a private calendar").toBeNull();
+    }
+    const olafs = await list(w.owner);
+    expect(olafs.data.filter((row) => row.item.closed === true)).toHaveLength(1);
+    expect((await detail(open, w.owner)).steps[0]?.details).toEqual({ eventId: entry.id, subCalendarId: calendar.id });
+  });
+
   it("an open item, an assigned task and an item without a project keep everything", async () => {
     const open = await run({ kind: "task", id: await w.task(w.open, { title: "Open task" }) }, w.open);
     const assigned = await run({ kind: "task", id: await w.task(w.closed, { title: "My task", assigneeId: w.lena }) }, w.closed);
-    const form = await run({ kind: "form_submission", id: "answer" }, null);
+    const schedule = await run({ kind: "none", id: null }, null);
     expect((await detail(open, w.lena)).item).toMatchObject({ title: "Open task", projectId: w.open });
     expect((await detail(assigned, w.lena)).item).toMatchObject({ title: "My task" });
-    for (const id of [open, assigned, form]) {
+    for (const id of [open, assigned, schedule]) {
       const one = await detail(id, w.lena);
       expect(one.item.closed).toBeUndefined();
       expect(one.conditionResults).toHaveLength(1);

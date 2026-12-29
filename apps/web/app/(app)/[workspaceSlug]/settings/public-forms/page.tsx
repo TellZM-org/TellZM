@@ -5,8 +5,10 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { Loader2, Globe, Copy, Check } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
-import { usePublishedForms, useUnpublishForm } from "../../../../../src/hooks/usePublishedForms";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { errorText } from "../../../../../src/lib/api-client";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
+import { usePublishedForms, usePublishForm, useUnpublishForm } from "../../../../../src/hooks/usePublishedForms";
 
 export default function PublicFormsSettingsPage() {
   const params = useParams<{ workspaceSlug: string }>();
@@ -15,6 +17,10 @@ export default function PublicFormsSettingsPage() {
   const workspaceId = workspace?.id;
   const forms = usePublishedForms(workspaceId);
   const unpublish = useUnpublishForm(workspaceId);
+  const takeOver = usePublishForm(workspaceId);
+  const { administrator } = useMyCapabilities(workspaceId);
+  const isGuest = useIsGuest(workspaceId);
+  const failure = takeOver.error ?? unpublish.error;
   const [copied, setCopied] = useState<string | null>(null);
 
   if (forms.isLoading) {
@@ -41,6 +47,10 @@ export default function PublicFormsSettingsPage() {
         </p>
       </div>
 
+      {failure && (
+        <p role="alert" className="text-sm text-danger">{errorText(failure, "That did not work. Try again.")}</p>
+      )}
+
       {rows.length === 0 ? (
         <div className="border border-border rounded-lg p-8 text-center">
           <p className="text-sm text-text-muted">No public forms are live in this workspace.</p>
@@ -60,6 +70,7 @@ export default function PublicFormsSettingsPage() {
                       <> · published {formatDistanceToNow(new Date(f.publishedAt), { addSuffix: true })}</>
                     )}
                   </div>
+                  {f.stopped && <p className="text-xs text-warning mt-1">{f.stopped.message} It takes no answers.</p>}
                   <div className="flex items-center gap-2 mt-1.5">
                     <code className="text-[11px] text-text-muted break-all">{f.url}</code>
                     <button
@@ -76,7 +87,19 @@ export default function PublicFormsSettingsPage() {
                     </button>
                   </div>
                 </div>
-                <button
+                {f.stopped && administrator && (
+                  <button
+                    type="button"
+                    disabled={takeOver.isPending}
+                    onClick={() => {
+                      if (confirm(`Take over "${f.viewName}"?\n\nIt takes answers again, in your name. The link stays the same.`)) takeOver.mutate(f.viewId);
+                    }}
+                    className="shrink-0 px-2 py-1 text-xs rounded border border-border text-text hover:bg-surface-2 disabled:opacity-50"
+                  >
+                    Take over
+                  </button>
+                )}
+                {!isGuest && <button
                   type="button"
                   disabled={unpublish.isPending}
                   onClick={() => {
@@ -90,7 +113,7 @@ export default function PublicFormsSettingsPage() {
                   className="shrink-0 px-2 py-1 text-xs rounded border border-danger/40 text-danger hover:bg-danger/10 disabled:opacity-50"
                 >
                   Unpublish
-                </button>
+                </button>}
               </div>
             </li>
           ))}

@@ -6,7 +6,7 @@ import type { EventOrigin, WorkflowJobEvent } from "./events.js";
 import { editableWorkflow, listStatusOf, workflowForViewer, type ServiceFailure } from "./workflow.service.js";
 import { CANCELLED_BY_PREFIX, runReasonOf } from "./run-reasons.js";
 import { publishWorkflowUpdated } from "./socket-emit.js";
-import { canOpen, getPageAccess, getProjectAccess, pageWhere, taskWhere, type ProjectAccess } from "../project-access/index.js";
+import { itemOf, openItems, textIn, type Item } from "./item-access.js";
 
 // Run records (spec 080, T025, R8, R12). The runner writes a run through these
 // functions and nothing else touches `WorkflowRun` for a run in progress.
@@ -854,12 +854,10 @@ function eventProjectOf(row: WorkflowRun): string | null {
   return typeof projectId === "string" ? projectId : null;
 }
 
-/** Of these pages, the ones a person can open. */
-async function openPagesOf(prisma: PrismaClient, reader: Reader, pageIds: readonly string[]): Promise<Set<string>> {
-  if (pageIds.length === 0) return new Set();
-  const access = await getPageAccess(prisma, reader.userId, reader.workspaceId);
-  const rows = await prisma.page.findMany({ where: pageWhere(access, { id: { in: [...pageIds] } }), select: { id: true } });
-  return new Set(rows.map((row) => row.id));
+/** What a run is about. */
+function itemOfRun(row: WorkflowRun): Item {
+  const data = isRecord(row.input) ? row.input["data"] : undefined;
+  return itemOf({ projectId: eventProjectOf(row), item: { kind: row.itemKind ?? "none", id: row.itemId }, data });
 }
 
 /**
@@ -870,9 +868,9 @@ async function describeRuns(
   prisma: PrismaClient,
   rows: readonly WorkflowRun[],
   reader: Reader,
-  access: ProjectAccess,
 ): Promise<workflowV2.RunListItem[]> {
-  const [rules, users, workflows, tasks, openPages] = await Promise.all([
+  const items = new Map(rows.map((row) => [row.id, itemOfRun(row)] as const));
+  const [rules, users, workflows, tasks, openOnes] = await Promise.all([
     prisma.workflowRule.findMany({
       where: { id: { in: uniqueStrings(rows.map((row) => row.ruleId)) } },
       select: { id: true, trigger: true },
@@ -889,7 +887,7 @@ async function describeRuns(
       where: { id: { in: uniqueStrings(rows.map((row) => (row.itemKind === "task" ? row.itemId : null))) } },
       select: { id: true, title: true, projectId: true, deletedAt: true },
     }),
-    openPagesOf(prisma, reader, uniqueStrings(rows.map((row) => (row.itemKind === "page" ? row.itemId : null)))),
+    openItems(prisma, reader.userId, reader.workspaceId, [...items.values()]),
   ]);
   const projects = await prisma.project.findMany({
     where: { id: { in: uniqueStrings(tasks.map((task) => task.projectId)) } },
@@ -902,14 +900,8 @@ async function describeRuns(
   const projectSlugById = new Map(projects.map((project) => [project.id, project.slug] as const));
 
   const isOpen = (row: WorkflowRun): boolean => {
-    if (access.all) return true;
-    const { itemKind: kind, itemId: id } = row;
-    if (kind === "page" && id !== null) return openPages.has(id);
-    if (kind === "project") return canOpen(access, { projectId: id });
-    const taskId = kind === "task" ? id : null;
-    // The task may have moved since; a task deleted for good counts with the project of its event.
-    const projectId = (taskId === null ? undefined : taskById.get(taskId)?.projectId) ?? eventProjectOf(row);
-    return canOpen(access, { projectId, taskId });
+    const item = items.get(row.id);
+    return item !== undefined && openOnes.has(item);
   };
 
   return rows.map((row): workflowV2.RunListItem => {
@@ -944,6 +936,18 @@ async function describeRuns(
   });
 }
 
+/** What the details of a step name: the key, the kind of thing, and the key of the place it is in. */
+const NAMED_IN_DETAILS = [
+  ["taskId", "task", "projectId"],
+  ["projectId", "project", null],
+  ["pageId", "page", null],
+  ["submissionId", "submission", "formId"],
+  ["recordId", "record", "tableId"],
+  ["entryId", "entry", "tableId"],
+  ["eventId", "event", "subCalendarId"],
+  ["instanceId", "process", null],
+] as const;
+
 /**
  * The details of a run's steps as one person may see them: none for a run they cannot open, and none for a step that
  * made or moved something into a place they cannot open.
@@ -951,25 +955,21 @@ async function describeRuns(
 async function openDetailsOf(
   prisma: PrismaClient,
   reader: Reader,
-  access: ProjectAccess,
   steps: readonly StoredStep[],
 ): Promise<(step: StoredStep) => StoredStep["details"]> {
-  const textIn = (step: StoredStep, key: string): string | null => {
-    const value = step.details?.[key];
-    return typeof value === "string" ? value : null;
-  };
-  if (access.all) return (step) => step.details;
-  const idsOf = (key: string) => uniqueStrings(steps.map((step) => textIn(step, key)));
-  const [openPages, tasks] = await Promise.all([
-    openPagesOf(prisma, reader, idsOf("pageId")),
-    prisma.task.findMany({ where: taskWhere(access, { assigned: true }, { id: { in: idsOf("taskId") } }), select: { id: true } }),
-  ]);
-  const openTasks = new Set(tasks.map((task) => task.id));
-  return (step) => {
-    const [pageId, taskId] = [textIn(step, "pageId"), textIn(step, "taskId")];
-    if ((pageId !== null && !openPages.has(pageId)) || (taskId !== null && !openTasks.has(taskId))) return null;
-    return canOpen(access, { projectId: textIn(step, "projectId") }) ? step.details : null;
-  };
+  const named = new Map(
+    steps.map((step) => [
+      step,
+      NAMED_IN_DETAILS.flatMap(([key, kind, placeKey]): Item[] => {
+        const id = textIn(step.details, key);
+        if (id === undefined) return [];
+        const place = placeKey === null ? undefined : textIn(step.details, placeKey);
+        return [{ kind, id, ...(kind === "task" ? { projectId: place } : { sourceId: place }) }];
+      }),
+    ]),
+  );
+  const open = await openItems(prisma, reader.userId, reader.workspaceId, [...named.values()].flat());
+  return (step) => ((named.get(step) ?? []).every((item) => open.has(item)) ? step.details : null);
 }
 
 /** The run list of a workflow, newest first, filtered and paged (viewer). */
@@ -997,9 +997,8 @@ export async function listWorkflowRuns(
     }),
   ]);
   const reader = { userId, workspaceId: viewer.workflow.workspaceId };
-  const access = await getProjectAccess(prisma, userId, reader.workspaceId);
   return {
-    data: await describeRuns(prisma, rows, reader, access),
+    data: await describeRuns(prisma, rows, reader),
     meta: { page: filter.page, pageSize: filter.pageSize, total },
   };
 }
@@ -1019,12 +1018,11 @@ export async function getWorkflowRunDetail(
   if ("error" in viewer) return viewer;
 
   const reader = { userId, workspaceId: viewer.workflow.workspaceId };
-  const access = await getProjectAccess(prisma, userId, reader.workspaceId);
-  const [item] = await describeRuns(prisma, [row], reader, access);
+  const [item] = await describeRuns(prisma, [row], reader);
   if (item === undefined) return { error: "NOT_FOUND", message: "Run not found" };
   const closed = item.item.closed === true;
   const steps = readSteps(row.steps);
-  const detailsOf = await openDetailsOf(prisma, reader, access, closed ? [] : steps);
+  const detailsOf = await openDetailsOf(prisma, reader, closed ? [] : steps);
   const rule =
     row.ruleId === null ? null : await prisma.workflowRule.findUnique({ where: { id: row.ruleId }, select: { trigger: true } });
   const fields = conditionFieldsOf(rule?.trigger ?? null);

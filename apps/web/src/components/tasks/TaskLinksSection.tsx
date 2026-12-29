@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { X, Plus, Link as LinkIcon } from "lucide-react";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
 import type { TaskLinkEntry } from "../../hooks/useTasks";
 import { useViewOnly } from "../access/ViewOnly";
 
@@ -25,6 +26,7 @@ const LINK_TYPE_LABELS: Record<string, string> = {
 
 export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRefresh }: TaskLinksSectionProps) {
   const isViewOnly = useViewOnly();
+  const { toast } = useToast();
   const [showAddForm, setShowAddForm] = useState(false);
   const [targetTaskId, setTargetTaskId] = useState("");
   const [linkType, setLinkType] = useState("RELATED");
@@ -36,8 +38,8 @@ export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRef
       setTargetTaskId("");
       setShowAddForm(false);
       onRefresh();
-    } catch {
-      // TODO: show toast on error
+    } catch (err) {
+      toast("error", errorText(err, "The relation could not be changed. Try again."));
     }
   };
 
@@ -45,8 +47,8 @@ export function TaskLinksSection({ taskId, outgoing, incoming, onOpenTask, onRef
     try {
       await api.delete(`/tasks/${taskId}/links/${linkId}`);
       onRefresh();
-    } catch {
-      // TODO: show toast on error
+    } catch (err) {
+      toast("error", errorText(err, "The relation could not be changed. Try again."));
     }
   };
 

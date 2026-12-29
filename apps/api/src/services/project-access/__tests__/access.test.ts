@@ -169,14 +169,14 @@ describe("one project", () => {
   });
 
   it("open ones say who asks; guests read and do not change", async () => {
-    expect(await openProject(prisma, a!, lena, "change")).toEqual({
+    expect(await openProject(prisma, a!, lena, "take_part")).toEqual({
       project: { id: a, workspaceId: w.workspaceId },
       member: { userId: lena, role: "MEMBER" },
     });
     expect(await openProject(prisma, a!, gina, "read")).toMatchObject({ member: { role: "GUEST" } });
-    expect(await openProject(prisma, a!, gina, "change")).toMatchObject({ error: "FORBIDDEN" });
+    expect(await openProject(prisma, a!, gina, "take_part")).toMatchObject({ error: "FORBIDDEN" });
     // A closed project never says "forbidden", also not to a guest who wants to change it.
-    expect(await openProject(prisma, b!, gina, "change")).toMatchObject({ error: "NOT_FOUND" });
+    expect(await openProject(prisma, b!, gina, "take_part")).toMatchObject({ error: "NOT_FOUND" });
   });
 
   it("the bin may ask for a deleted one", async () => {
@@ -216,8 +216,8 @@ describe("one task", () => {
 
   it("guests read and do not change", async () => {
     expect(await openTask(prisma, ids.inA, gina, "read")).toMatchObject({ via: "project" });
-    expect(await openTask(prisma, ids.inA, gina, "change")).toMatchObject({ error: "FORBIDDEN" });
-    expect(await openTask(prisma, ids.mine, gina, "change")).toMatchObject({ error: "NOT_FOUND" });
+    expect(await openTask(prisma, ids.inA, gina, "take_part")).toMatchObject({ error: "FORBIDDEN" });
+    expect(await openTask(prisma, ids.mine, gina, "take_part")).toMatchObject({ error: "NOT_FOUND" });
   });
 });
 

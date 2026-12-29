@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
+import { personName } from "../../lib/person-name";
 import { useProjectPeople } from "../../hooks/useProjectPeople";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { personNote } from "../access/PersonSees";
@@ -75,7 +76,7 @@ export function TaskCommentInput({
       .slice(0, 6);
   }, [members, mention]);
 
-  const displayName = (m: Member) => m.user.name ?? m.user.email;
+  const displayName = (m: Member) => personName(m.user);
 
   const insertMention = (m: Member) => {
     if (!mention) return;

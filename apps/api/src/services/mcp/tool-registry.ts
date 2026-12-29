@@ -136,7 +136,7 @@ export function metaToolDefinitions(): ToolDefinition[] {
     {
       name: "describe_tools",
       description:
-        "Discover MCP tools the connection is entitled to. Optional `module` (catalogue module id) and `query` (substring match on name/description). Returns name, description, requiredScope, and inputSchema sufficient to build a batch/query op. Never returns a scope-forbidden tool.",
+        "Discover MCP tools the connection is entitled to. Optional `module` (catalogue module id) and `query` (substring match on name/description). Returns name, description, requiredScope, and inputSchema sufficient to build a batch/query op. Never returns a scope-forbidden tool; one that the user's role does not allow has `allowed: false` and the reason.",
       requiredScope: null,
       inputSchema: {
         type: "object",

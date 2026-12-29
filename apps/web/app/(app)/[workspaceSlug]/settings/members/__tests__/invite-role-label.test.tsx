@@ -24,6 +24,9 @@ vi.mock("../../../../../../src/hooks/useWorkspace", () => ({
   useMe: () => ({ data: { id: "u1" } }),
   useTransferWorkspaceOwnership: () => ({ mutateAsync: vi.fn() }),
 }));
+vi.mock("../../../../../../src/hooks/useCapabilities", () => ({
+  useMyCapabilities: () => ({ hasCapability: () => true }),
+}));
 vi.mock("../../../../../../src/hooks/useCompanies", () => ({
   useCompany: () => ({ data: { id: "c1" } }),
 }));

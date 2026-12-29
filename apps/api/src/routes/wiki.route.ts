@@ -108,7 +108,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.deleteWiki(fastify.prisma, request.params.wikiId);
+      const result = await wikiService.deleteWiki(fastify.prisma, request.params.wikiId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -133,7 +133,7 @@ export default async function wikiRoute(fastify: FastifyInstance) {
     "/wikis/:wikiId/pages/:pageId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await wikiService.removePage(fastify.prisma, request.params.wikiId, request.params.pageId);
+      const result = await wikiService.removePage(fastify.prisma, request.params.wikiId, request.params.pageId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

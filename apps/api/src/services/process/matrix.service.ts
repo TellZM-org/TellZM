@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { getProjectAccess, projectWhere, taskWhere } from "../project-access/index.js";
+import { PERSON } from "../../lib/person-select.js";
 
 async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -24,7 +25,7 @@ export async function getResponsibilityMatrix(
     include: {
       project: { select: { id: true, name: true, slug: true } },
       ownerTeam: { select: { id: true, name: true, color: true } },
-      responsibleUser: { select: { id: true, name: true, email: true } },
+      responsibleUser: { select: PERSON },
     },
     orderBy: { updatedAt: "desc" },
   });

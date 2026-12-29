@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../../__tests__/setup.js";
 import { getDay, getTileHistory, listDays } from "../read.service.js";
 import { saveSnapshot } from "../save.service.js";
@@ -67,6 +68,23 @@ describe("who sees which saved figure (FR-001)", () => {
     expect(new Set(Object.values(await statuses(w.partial.id) as object))).toEqual(new Set(["ok"]));
     await prisma.permission.delete({ where: { id: grant.id } });
     expect(await statuses(w.partial.id)).toEqual(HIDDEN_FOR_PARTIAL);
+  });
+
+  it("a figure of routines or processes is hidden without the right to view them, also inside a formula (spec 088)", async () => {
+    await prisma.routine.create({ data: { workspaceId: w.workspace.id, creatorId: w.owner.id, name: "Load", frequency: "DAILY", startDate: new Date() } });
+    const add = (title: string, config: object) => tile(w.report.id, "NUMBER_TILE", config, { title });
+    const routines = await add("routines", { sourceKind: "routines", metric: "runs_completed", timeRange: {} });
+    await add("processes", { sourceKind: "processes", metric: "queue_depth", timeRange: {} });
+    await tile(w.report.id, "CALCULATED", { ...projectTile("calculated"), formula: `$${routines.id} + 1` }, { title: "formula" });
+    await save();
+    const role = await prisma.workspaceRole.findFirstOrThrow({ where: { workspaceId: w.workspace.id, name: "Member" } });
+    const withRights = async (rights: Prisma.JsonObject) => {
+      await prisma.workspaceRole.update({ where: { id: role.id }, data: { capabilities: { ...(role.capabilities as Prisma.JsonObject), view_projects: "workspace", ...rights } } });
+      return statuses(w.partial.id);
+    };
+    expect(await withRights({})).toEqual({ routines: "ok", processes: "ok", formula: "ok" });
+    expect(await withRights({ view_routines: "none" })).toEqual({ routines: "hidden", processes: "ok", formula: "hidden" });
+    expect(await withRights({ view_processes: "none" })).toEqual({ routines: "ok", processes: "hidden", formula: "ok" });
   });
 
   it("a figure with a deleted project stays visible only to people who see all projects", async () => {

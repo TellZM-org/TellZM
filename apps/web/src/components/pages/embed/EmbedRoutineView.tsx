@@ -2,7 +2,10 @@
 
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { Check, Circle, Clock, RefreshCw, ChevronDown, ChevronRight, CheckCircle, AlertTriangle, SkipForward } from "lucide-react";
-import { api } from "../../../lib/api-client";
+import { useParams } from "next/navigation";
+import { useStepRefusal } from "../../../hooks/useRoutines";
+import { useWorkspaceBySlug } from "../../../hooks/useWorkspace";
+import { api, errorText } from "../../../lib/api-client";
 import { apiPath } from "../../../lib/api-path";
 
 type RunTask = {
@@ -23,11 +26,12 @@ type Run = {
   progress: { total: number; completed: number };
 };
 
-type RoutineTask = { id: string; title: string; description?: unknown; sortOrder: number };
+type RoutineTask = { id: string; title: string; description?: unknown; sortOrder: number; assigneeId?: string | null };
 
 type RoutineInfo = {
   id: string;
   name: string;
+  creatorId: string | undefined;
   frequency: string;
   priority: string;
   isActive: boolean;
@@ -80,6 +84,7 @@ function parseRoutine(data: unknown): RoutineInfo | null {
   return {
     id: d.id as string,
     name: d.name as string,
+    creatorId: d.creatorId as string | undefined,
     frequency: d.frequency as string,
     priority: d.priority as string,
     isActive: d.isActive as boolean,
@@ -91,6 +96,17 @@ function parseRoutine(data: unknown): RoutineInfo | null {
   };
 }
 
+function StepToggle({ title, isCompleted, assigneeId, creatorId, size, onToggle }: { title: string; isCompleted: boolean; assigneeId: string | null | undefined; creatorId: string | undefined; size: number; onToggle: () => void }) {
+  const params = useParams<{ workspaceSlug?: string }>();
+  const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
+  const refused = useStepRefusal(workspace?.id, creatorId)(assigneeId);
+  return (
+    <button type="button" role="checkbox" aria-checked={isCompleted} aria-label={title} onClick={onToggle} disabled={refused !== undefined} title={refused} className="flex-shrink-0">
+      {isCompleted ? <CheckCircle size={size} className="text-success" /> : <Circle size={size} className={`text-text-muted ${refused === undefined ? "hover:text-accent" : ""}`} />}
+    </button>
+  );
+}
+
 export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, editMode = "readonly", layout = "checklist" }: Props) {
   const routine = useMemo(() => parseRoutine(rawRoutine), [rawRoutine]);
   const initialRuns = useMemo(() => parseRuns(records), [records]);
@@ -98,6 +114,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
   const [localRuns, setLocalRuns] = useState<Run[]>(initialRuns);
+  const [error, setError] = useState<string | null>(null);
   const editable = editMode !== "readonly";
 
   useEffect(() => { setLocalRuns(initialRuns); }, [initialRuns]);
@@ -122,6 +139,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
     const task = run.runTasks.find(t => t.id === runTaskId);
     if (!task) return;
     const newCompleted = !task.isCompleted;
+    setError(null);
 
     setLocalRuns(prev => prev.map(r => r.id === runId ? {
       ...r,
@@ -130,8 +148,9 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
     } : r));
 
     try {
-      await api.patch(apiPath`/routines/${run.routineId}/runs/${runId}/tasks/${runTaskId}`, { isCompleted: newCompleted });
-    } catch {
+      await api.patch(apiPath`/routines/${run.routineId}/runs/${runId}/tasks/${runTaskId}`, { completed: newCompleted });
+    } catch (err) {
+      setError(errorText(err, "The step could not be saved. Try again."));
       setLocalRuns(prev => prev.map(r => r.id === runId ? {
         ...r,
         runTasks: r.runTasks.map(t => t.id === runTaskId ? { ...t, isCompleted: !newCompleted } : t),
@@ -211,6 +230,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
           </div>
         </div>
 
+        {error && <p role="alert" className="mb-2 text-xs text-danger">{error}</p>}
         {!currentRun ? (
           <div className="text-center py-6">
             <Circle size={24} className="mx-auto text-text-muted/30 mb-2" />
@@ -245,9 +265,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
                 return (
                   <div key={task.id} className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-surface-2 transition-colors">
                     {editable ? (
-                      <button type="button" onClick={() => toggleTask(currentRun.id, task.id)} className="flex-shrink-0">
-                        {task.isCompleted ? <CheckCircle size={16} className="text-success" /> : <Circle size={16} className="text-text-muted hover:text-accent" />}
-                      </button>
+                      <StepToggle title={meta?.title ?? "Step"} isCompleted={task.isCompleted} assigneeId={task.isCompleted ? null : meta?.assigneeId} creatorId={routine.creatorId} size={16} onToggle={() => toggleTask(currentRun.id, task.id)} />
                     ) : (
                       task.isCompleted ? <CheckCircle size={16} className="text-success flex-shrink-0" /> : <Circle size={16} className="text-text-muted flex-shrink-0" />
                     )}
@@ -283,6 +301,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
         </div>
         <span className="text-[10px] text-text-muted">{filteredRuns.length} runs</span>
       </div>
+      {error && <p role="alert" className="px-3 py-2 text-xs text-danger">{error}</p>}
 
       <div className="flex-1 overflow-y-auto">
         {filteredRuns.length === 0 ? (
@@ -312,9 +331,7 @@ export function EmbedRoutineView({ records, routine: rawRoutine, aggregations, e
                     return (
                       <div key={task.id} className="flex items-center gap-2 py-1">
                         {editable && (run.status === "PENDING" || run.status === "IN_PROGRESS") ? (
-                          <button type="button" onClick={() => toggleTask(run.id, task.id)} className="flex-shrink-0">
-                            {task.isCompleted ? <CheckCircle size={14} className="text-success" /> : <Circle size={14} className="text-text-muted hover:text-accent" />}
-                          </button>
+                          <StepToggle title={meta?.title ?? "Step"} isCompleted={task.isCompleted} assigneeId={task.isCompleted ? null : meta?.assigneeId} creatorId={routine.creatorId} size={14} onToggle={() => toggleTask(run.id, task.id)} />
                         ) : (
                           task.isCompleted ? <CheckCircle size={14} className="text-success flex-shrink-0" /> : <Circle size={14} className="text-text-muted flex-shrink-0" />
                         )}

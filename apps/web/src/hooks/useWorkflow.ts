@@ -46,6 +46,8 @@ export type ElevatedStep = {
   reason: string;
 };
 
+export type WaitingAddress = { endpointId: string; name: string; url: string | null };
+
 /** The approval state shown in the builder (data-model.md, derived values). */
 export type WorkflowApprovalState = "not_needed" | "approved" | "pending" | "rejected" | "never_approved";
 
@@ -86,6 +88,8 @@ export type WorkflowDetailView = {
   lastEditedAt: string | null;
   rules: RuleView[];
   approval: WorkflowApprovalView;
+  /** New addresses to which nothing is sent until the owner or an admin confirms them. `url` only for those who may. */
+  waitingAddresses: WaitingAddress[];
   permissions: WorkflowPermissionsView;
 };
 

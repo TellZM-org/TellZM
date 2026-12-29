@@ -21,7 +21,7 @@ export function countInSources(pattern: RegExp, skip: (file: string) => boolean 
  * What differs between the places found and a list of allowed ones, in words. The public copy is without the private
  * folders and without some scripts: there, an entry for a missing file is no difference.
  */
-export function differences(found: Record<string, number>, allowed: Record<string, readonly [sites: number, how: string]>): string[] {
+export function differences(found: Record<string, number>, allowed: Record<string, readonly [sites: number, ...how: string[]]>): string[] {
   const out: string[] = [];
   for (const [file, sites] of Object.entries(found)) {
     const entry = allowed[file];

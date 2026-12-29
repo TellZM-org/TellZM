@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "../../../lib/api-client";
+import { ToastProvider } from "../../ui/Toast";
 import { InstanceProcessView } from "../instance/InstanceProcessView";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn() }));
@@ -19,12 +20,17 @@ const form = { id: "f1", name: "Check", layout: [], fields: [{ key: "note", type
 /** The requests that changed something, in their order. */
 let sent: unknown[];
 let capabilities: Record<string, string>;
+let tasks: unknown[];
 
 beforeEach(() => {
   sent = [];
   capabilities = {};
+  tasks = [];
   api.get.mockReset().mockImplementation(async (path: string) => {
     if (path.startsWith("/forms/")) return form;
+    if (path === "/users/me") return { id: "olga" };
+    if (path === "/projects/p1/tasks") return tasks;
+    if (path === "/projects/p1") return { id: "p1", name: "Launch", slug: "launch" };
     if (path.endsWith("/my-capabilities")) return { capabilities, personalRole: null, teamRoles: [] };
     return [];
   });
@@ -127,4 +133,30 @@ it.each([
   });
   expect(await screen.findByText(shown)).toBeInTheDocument();
   expect(screen.queryByText(absent)).toBeNull();
+});
+
+it("a task of the stage's project is completed by who may change it, and a refusal is said (spec 088)", async () => {
+  capabilities = { edit_tasks: "own" };
+  const task = (id: string, creatorId: string) => ({ id, title: `Task ${id}`, status: "todo", priority: "NONE", assigneeId: null, creatorId, parentTaskId: null, dueDate: null });
+  tasks = [task("mine", "olga"), task("theirs", "ben")];
+  api.patch.mockRejectedValue(new ApiError("FORBIDDEN", "Not today", 403));
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ToastProvider>
+        <InstanceProcessView
+          instance={{
+            ...instance,
+            nodes: [{ ref: "check", label: "Check", nodeType: "project_step" }] as never,
+            nodeStates: [{ ref: "check", status: "active", assigneeId: "olga", currentRevision: 1, spawnedProjectId: "p1" }] as never,
+          }}
+          currentUserId="olga"
+        />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText("Task theirs");
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Complete" })).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Complete" }));
+  expect(await screen.findByText("Not today")).toBeInTheDocument();
+  expect(api.patch).toHaveBeenCalledWith("/tasks/mine", { status: "done" });
 });

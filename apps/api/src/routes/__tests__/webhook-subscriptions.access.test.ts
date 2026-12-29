@@ -226,4 +226,29 @@ describe("webhook-subscription access gate (T224)", () => {
       await prisma.webhookEndpoint.count({ where: { id: ep.id, workspaceId: conn.workspaceId } }),
     ).toBe(1);
   });
+
+  it("only the person who made a subscription, or somebody with the right to integrations, deletes it (spec 088)", async () => {
+    const seed = await seedConnection({ scopes: ["tasks.write"], useMcpCapability: true });
+    const { userId, roleId } = await prisma.workspaceMember.findFirstOrThrow({ where: { workspaceId: seed.workspaceId } });
+    const other = await prisma.user.create({ data: { clerkId: `c_ws_other_${sfx()}`, email: `${sfx()}@local`, name: "Other" } });
+    const subscriptionOf = async (createdById: string | null) =>
+      (
+        await prisma.webhookEndpoint.create({
+          data: { workspaceId: seed.workspaceId, createdById, name: "S", secret: "s", events: [], isInbound: false, subscriptionEventType: "task.created" },
+        })
+      ).id;
+    const remove = (id: string) =>
+      app.inject({ method: "DELETE", url: `/webhook-subscriptions/${id}`, headers: { authorization: `Bearer ${seed.accessToken}` } });
+
+    for (const foreign of [await subscriptionOf(other.id), await subscriptionOf(null)]) {
+      const refused = await remove(foreign);
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(refused.json()).toMatchObject({ error: { code: "FORBIDDEN" } });
+      expect(await prisma.webhookEndpoint.count({ where: { id: foreign } })).toBe(1);
+    }
+    expect((await remove(await subscriptionOf(userId))).statusCode).toBeLessThan(300);
+
+    await prisma.workspaceRole.update({ where: { id: roleId! }, data: { capabilities: { use_mcp_tools: true, manage_integrations: true } } });
+    expect((await remove(await subscriptionOf(other.id))).statusCode).toBeLessThan(300);
+  });
 });

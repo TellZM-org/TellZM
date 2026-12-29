@@ -1,3 +1,4 @@
+import { personName } from "./person-name";
 type TaskRecord = Record<string, unknown>;
 
 export type GroupColumn = {
@@ -84,7 +85,7 @@ export function getGroupByConfig(
     members.forEach((m, i) => {
       memberColumns.push({
         key: m.userId,
-        label: m.user.name ?? m.user.email,
+        label: personName(m.user),
         color: hashColor(m.userId),
         order: i + 1,
       });

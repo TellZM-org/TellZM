@@ -218,6 +218,19 @@ describe("DELETE /companies/:companyId", () => {
     }
   });
 
+  it("ends the access that the company holds to workspaces of others (spec 088)", async () => {
+    const { owner, company } = await seedOwnerCompany();
+    const client = await seedOwnerCompany();
+    const { id } = await prisma.companyAccessGrant.create({
+      data: { clientCompanyId: client.company.id, agencyCompanyId: company.id, workspaceId: client.ws.id, roleMappings: {} },
+    });
+    actingUserId = owner.id;
+    const res = await app.inject({ method: "DELETE", url: `/companies/${company.id}`, payload: { confirmSlug: company.slug } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await prisma.companyAccessGrant.findUniqueOrThrow({ where: { id } })).revokedAt).not.toBeNull();
+    expect((await prisma.workspace.findUniqueOrThrow({ where: { id: client.ws.id } })).deletedAt).toBeNull();
+  });
+
   it("404 for someone who is not a member of the company", async () => {
     const { company } = await seedOwnerCompany();
     const stranger = await prisma.user.create({

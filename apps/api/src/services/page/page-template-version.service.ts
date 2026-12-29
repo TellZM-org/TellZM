@@ -3,7 +3,8 @@ import { deepEqual } from "@axon/page-doc";
 import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
 import { readTemplateBlocks } from "./template-blocks.js";
 import { BlockContentError, refuseLargeInterpretedContent } from "./page-block-row.js";
-import { actionProjectRefusal } from "./page-place.js";
+import { actionProjectRefusal, actionTableRefusal } from "./page-place.js";
+import { refusePublishing, refuseTemplateChange } from "./page-template.service.js";
 
 /**
  * Both URL version ids must belong to the URL's template (spec 078 §2 item 4).
@@ -39,9 +40,16 @@ export async function publishVersion(
     include: { versions: { orderBy: { version: "desc" }, take: 1, select: { actions: true } } },
   });
   if (!template) return { error: "NOT_FOUND", message: "Template not found" };
+  const refusal =
+    (await refuseTemplateChange(prisma, template, userId)) ??
+    (template.visibility === "public" ? await refusePublishing(prisma, template.workspaceId, userId) : null);
+  if (refusal) return refusal;
 
   if (template.workspaceId !== null) {
-    const closed = await actionProjectRefusal(prisma, { workspaceId: template.workspaceId, userId }, input.actions, template.versions[0]?.actions);
+    const saver = { workspaceId: template.workspaceId, userId };
+    const stored = template.versions[0]?.actions;
+    const closed =
+      (await actionProjectRefusal(prisma, saver, input.actions, stored)) ?? (await actionTableRefusal(prisma, saver, input.actions, stored));
     if (closed) return closed;
   }
 

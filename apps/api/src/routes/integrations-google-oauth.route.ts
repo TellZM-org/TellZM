@@ -3,7 +3,8 @@ import { success, error } from "../lib/response.js";
 import { appUrl } from "../lib/public-urls.js";
 import { isPlanError } from "../lib/service-result.js";
 import {
-  buildAuthorizeUrl,
+  mayConnectGoogleSheets,
+  startGoogleSheetsConnection,
   exchangeCodeForTokens,
   encryptCredentials,
   verifyState,
@@ -31,41 +32,16 @@ export default async function integrationsGoogleOauthRoute(fastify: FastifyInsta
       if (!workspaceId) {
         return reply.status(400).send(error("VALIDATION", "workspaceId required"));
       }
-      // Membership check
-      const member = await fastify.prisma.workspaceMember.findFirst({
-        where: {
-          workspaceId,
-          userId: request.user.id,
-          isActive: true,
-          workspace: { deletedAt: null },
-          user: { deletedAt: null },
-        },
-      });
-      if (!member) return reply.status(404).send(error("NOT_FOUND", "Not found"));
-
-      // Check for existing active integration for this user
-      const existing = await fastify.prisma.integration.findFirst({
-        where: {
-          workspaceId,
-          provider: "GOOGLE_SHEETS",
-          createdById: request.user.id,
-          isActive: true,
-        },
-      });
-      if (existing) {
-        return reply.status(409).send(
-          error("DUPLICATE_INTEGRATION", "You already have a Google Sheets integration", {
-            existingIntegrationId: existing.id,
-          }),
-        );
-      }
-
-      const authorizeUrl = buildAuthorizeUrl({
+      const result = await startGoogleSheetsConnection(fastify.prisma, {
         workspaceId,
         userId: request.user.id,
         direction: direction === "pull" || direction === "push" ? direction : undefined,
       });
-      return reply.send(success({ authorizeUrl }));
+      if ("error" in result) {
+        const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 409;
+        return reply.status(status).send(error(result.error, result.message, result.details));
+      }
+      return reply.send(success(result.data));
     },
   );
 
@@ -91,6 +67,10 @@ export default async function integrationsGoogleOauthRoute(fastify: FastifyInsta
         return reply.status(400).send(
           error("INVALID_STATE", e instanceof Error ? e.message : "State invalid"),
         );
+      }
+      // The state was signed up to ten minutes ago: the right may be gone since (spec 088).
+      if (await mayConnectGoogleSheets(fastify.prisma, decoded.workspaceId, request.user.id)) {
+        return reply.redirect(`${appUrl()}/integrations?googleError=FORBIDDEN`);
       }
       const tokens = await exchangeCodeForTokens(code);
       const encrypted = encryptCredentials(tokens);

@@ -11,6 +11,8 @@ export type DeletedItemDTO = {
   deletedBy?: { id: string; name: string | null; email: string } | null;
   createdBy?: { id: string; name: string | null; email: string } | null;
   parentInfo?: { id: string; title: string; entityType: string } | null;
+  /** False when the role does not let the person bring it back (spec 088). */
+  mayRestore: boolean;
 };
 
 export type DeletedItemsResponse = {

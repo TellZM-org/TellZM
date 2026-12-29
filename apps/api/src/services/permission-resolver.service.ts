@@ -3,11 +3,13 @@ import {
   BUILT_IN_ROLE_DEFAULTS,
   type CapabilityScope,
   type CapabilityValue,
+  type ReachCapability,
   SCOPE_ORDER,
   SCOPED_CAPABILITIES,
   capabilityToBool,
   capabilityToScope,
 } from "@axon/shared-types";
+import { noteRightAsked } from "../lib/right-asked.js";
 
 type CapabilitiesMap = Record<string, CapabilityValue>;
 
@@ -30,11 +32,20 @@ function mergeCapValue(existing: CapabilityValue | undefined, incoming: Capabili
   return maxScope(eScope, iScope);
 }
 
+async function rightsOfType(prisma: PrismaClient, workspaceId: string, type: "ADMIN" | "MEMBER" | "GUEST"): Promise<unknown> {
+  const standard = BUILT_IN_ROLE_DEFAULTS[type];
+  const stored = await prisma.workspaceRole.findFirst({
+    where: { workspaceId, isBuiltIn: true, name: standard.name },
+    select: { capabilities: true },
+  });
+  return stored?.capabilities ?? standard.capabilities;
+}
+
 export async function getEffectiveCapabilities(
   prisma: PrismaClient,
   userId: string,
   workspaceId: string,
-): Promise<{ capabilities: CapabilitiesMap; personalRole: { id: string; name: string } | null; teamRoles: Array<{ teamId: string; teamName: string; roleId: string; roleName: string }> }> {
+): Promise<{ capabilities: CapabilitiesMap; /** Changes nothing, whatever a team adds (spec 086). */ isGuest: boolean; personalRole: { id: string; name: string } | null; teamRoles: Array<{ teamId: string; teamName: string; roleId: string; roleName: string }> }> {
   // ─── Layer 1: direct WorkspaceMember (personal role) ────────────────────
   // Membership means ACTIVE membership (R5): the row must have isActive true,
   // the workspace must not be soft-deleted, and the user must not be
@@ -49,6 +60,7 @@ export async function getEffectiveCapabilities(
       user: { select: { deletedAt: true } },
     },
   });
+  // Somebody without a role record holds the built-in role of their type, as in project-access/facts.ts (spec 088).
   const activeMember =
     member !== null &&
     member.isActive &&
@@ -59,7 +71,7 @@ export async function getEffectiveCapabilities(
     ? {}
     : member.role === "OWNER"
       ? BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities
-      : ((member.workspaceRole?.capabilities ?? {}) as CapabilitiesMap);
+      : ((member.workspaceRole?.capabilities ?? (await rightsOfType(prisma, workspaceId, member.role))) as CapabilitiesMap);
   const personalRole =
     activeMember && member?.workspaceRole
       ? { id: member.workspaceRole.id, name: member.workspaceRole.name }
@@ -105,7 +117,7 @@ export async function getEffectiveCapabilities(
   });
   if (wsRow?.companyId) {
     const userAgencyMemberships = await prisma.companyMember.findMany({
-      where: { userId, isActive: true, companyId: { not: wsRow.companyId } },
+      where: { userId, isActive: true, companyId: { not: wsRow.companyId }, company: { deletedAt: null } },
       select: { companyId: true },
     });
     if (userAgencyMemberships.length > 0) {
@@ -145,7 +157,7 @@ export async function getEffectiveCapabilities(
     }
   }
 
-  return { capabilities: allCaps, personalRole, teamRoles };
+  return { capabilities: allCaps, isGuest: member?.role === "GUEST", personalRole, teamRoles };
 }
 
 export async function hasCapability(
@@ -154,6 +166,7 @@ export async function hasCapability(
   workspaceId: string,
   capability: string,
 ): Promise<boolean> {
+  noteRightAsked(capability);
   const { capabilities } = await getEffectiveCapabilities(prisma, userId, workspaceId);
   return capabilityToBool(capabilities[capability] ?? false);
 }
@@ -170,6 +183,7 @@ export async function hasCapabilityAtScope(
   capability: string,
   requiredScope: CapabilityScope,
 ): Promise<boolean> {
+  noteRightAsked(capability);
   const { capabilities } = await getEffectiveCapabilities(prisma, userId, workspaceId);
   const val = capabilities[capability];
   if (val === undefined) return false;
@@ -187,50 +201,11 @@ export async function getCapabilityScope(
   workspaceId: string,
   capability: string,
 ): Promise<CapabilityScope> {
+  noteRightAsked(capability);
   const { capabilities } = await getEffectiveCapabilities(prisma, userId, workspaceId);
   const val = capabilities[capability];
   if (val === undefined) return "none";
   return capabilityToScope(val);
-}
-
-/**
- * Check if a user can act on a specific resource given scope constraints.
- * - "workspace" scope: always allowed
- * - "team" scope: allowed if the resource belongs to one of the user's teams
- * - "own" scope: allowed only if the user owns/created the resource
- * - "none": never allowed
- */
-export async function checkScopedAccess(
-  prisma: PrismaClient,
-  userId: string,
-  workspaceId: string,
-  capability: string,
-  context: {
-    ownerId?: string | null;
-    teamIds?: string[];
-  },
-): Promise<boolean> {
-  const scope = await getCapabilityScope(prisma, userId, workspaceId, capability);
-
-  switch (scope) {
-    case "workspace":
-      return true;
-    case "team": {
-      if (context.ownerId === userId) return true;
-      if (!context.teamIds?.length) return false;
-      const userTeams = await prisma.teamMember.findMany({
-        where: { userId, team: { workspaceId } },
-        select: { teamId: true },
-      });
-      const userTeamSet = new Set(userTeams.map((t) => t.teamId));
-      return context.teamIds.some((tid) => userTeamSet.has(tid));
-    }
-    case "own":
-      return context.ownerId === userId;
-    case "none":
-    default:
-      return false;
-  }
 }
 
 /**
@@ -281,4 +256,22 @@ export async function decideScopedAccess(
   });
   const mateIds = new Set(mates.map((m) => m.userId));
   return others.every((id) => mateIds.has(id)) ? "allowed" : "out_of_scope";
+}
+
+/**
+ * The same for something that belongs to several people, each of whom is enough: a run belongs to its starter and to the
+ * maker of its process (spec 088). `decideScopedAccess` asks that every one is covered.
+ */
+export async function reachesAnyOf(
+  prisma: PrismaClient,
+  userId: string,
+  workspaceId: string,
+  capability: ReachCapability,
+  ownerIds: Array<string | null | undefined>,
+): Promise<boolean> {
+  const people = [...new Set(ownerIds.filter((id): id is string => Boolean(id)))];
+  const decisions = await Promise.all(
+    (people.length === 0 ? [[]] : people.map((id) => [id])).map((one) => decideScopedAccess(prisma, userId, workspaceId, capability, one)),
+  );
+  return decisions.includes("allowed");
 }

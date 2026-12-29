@@ -7,8 +7,8 @@
 //     is as missing as an invented one (spec 086).
 //   - To set memberships: caller needs edit permission on the entity
 //     (project / process instance / GTD record) AND view permission on each
-//     sub-calendar being added. Removing a membership only requires entity
-//     edit permission (you can always detach).
+//     sub-calendar being added or removed. A calendar the caller cannot view
+//     is neither listed nor touched (spec 088).
 //   - GUESTs cannot mutate memberships.
 //
 // We don't add an integrity FK to the polymorphic `entityId` — the unique
@@ -23,6 +23,8 @@ import type {
 } from "@axon/shared-types";
 import { canViewSubCalendar } from "./permissions.js";
 import { aggregateCallerGrant } from "./permissions.js";
+import { requireInstanceReader } from "../form-process/engine.service.js";
+import { hasCapability } from "../permission-resolver.service.js";
 import { openProject } from "../project-access/index.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
@@ -62,6 +64,9 @@ async function openEntity(
     select: { role: true },
   });
   if (member === null) return null;
+  // A routine and a run are open to whoever may open them on their own pages.
+  if (entityType === "ROUTINE" && !(await hasCapability(prisma, userId, found.workspaceId, "view_routines"))) return null;
+  if (entityType === "PROCESS_INSTANCE" && (await requireInstanceReader(prisma, entityId, userId))) return null;
   // Somebody else's GTD item is read-only; the other kinds belong to the workspace.
   const canEdit = found.onlyFor === null || found.onlyFor === userId;
   return { workspaceId: found.workspaceId, caller: { userId, role: member.role }, canEdit };
@@ -97,13 +102,16 @@ export async function listMembershipsForEntity(
   entityId: string,
   userId: string,
 ): Promise<MembershipResult<SubCalendarMembershipWithCalendar[]>> {
-  if ((await openEntity(prisma, entityType, entityId, userId)) === null) return NOT_FOUND;
+  const entity = await openEntity(prisma, entityType, entityId, userId);
+  if (entity === null) return NOT_FOUND;
   const rows = await prisma.subCalendarMembership.findMany({
     where: { entityType, entityId },
     include: { subCalendar: { select: { id: true, name: true, color: true } } },
     orderBy: { createdAt: "asc" },
   });
-  const data = rows.map((r) => ({
+  // A calendar that is closed to the person is not mentioned: its name can tell something too.
+  const viewable = await viewableSubCalendarIds(prisma, entity.workspaceId, rows.map((r) => r.subCalendarId), entity.caller);
+  const data = rows.filter((r) => viewable.has(r.subCalendarId)).map((r) => ({
     id: r.id,
     subCalendarId: r.subCalendarId,
     entityType: r.entityType as SubCalendarEntityType,
@@ -144,12 +152,13 @@ export async function entityIdsInSubCalendars(
  */
 export async function entitiesHiddenByCalendarFilter(
   prisma: PrismaClient,
+  workspaceId: string,
   entityType: SubCalendarEntityType,
   visibleSubCalendarIds: ReadonlyArray<string>,
 ): Promise<Set<string>> {
   // All entities of this type that have any membership row.
   const haveAny = await prisma.subCalendarMembership.findMany({
-    where: { entityType },
+    where: { entityType, subCalendar: { workspaceId } },
     select: { entityId: true },
     distinct: ["entityId"],
   });
@@ -169,25 +178,18 @@ export async function entitiesHiddenByCalendarFilter(
 // Write — replace the entity's full membership set in one transaction.
 // ---------------------------------------------------------------------------
 
-/**
- * Authorise the caller to view each sub-calendar in `subCalendarIds`.
- * Returns the IDs the caller cannot view (so the route can 403 on those).
- * Empty array means "all OK".
- */
-async function rejectInaccessibleSubCalendars(
+/** Which of these calendars of the workspace the caller may view. */
+async function viewableSubCalendarIds(
   prisma: PrismaClient,
   workspaceId: string,
   subCalendarIds: ReadonlyArray<string>,
   caller: CallerCtx,
-): Promise<string[]> {
-  if (subCalendarIds.length === 0) return [];
+): Promise<Set<string>> {
+  if (subCalendarIds.length === 0) return new Set();
   const subs = await prisma.subCalendar.findMany({
     where: { id: { in: [...subCalendarIds] }, workspaceId },
     select: { id: true, scope: true, createdById: true },
   });
-  if (subs.length !== subCalendarIds.length) {
-    return subCalendarIds.filter((id) => !subs.find((s) => s.id === id));
-  }
 
   // For TEAMS_AND_USERS, resolve grants in bulk
   const restricted = subs.filter((s) => s.scope === "TEAMS_AND_USERS").map((s) => s.id);
@@ -215,20 +217,19 @@ async function rejectInaccessibleSubCalendars(
     );
   }
 
-  const blocked: string[] = [];
-  for (const s of subs) {
-    const ok = canViewSubCalendar(
+  const viewable = subs.filter((s) =>
+    canViewSubCalendar(
       { userId: caller.userId, role: caller.role },
       { scope: s.scope as SubCalendarScope, createdById: s.createdById },
       grantBySubId.get(s.id) ?? null,
-    );
-    if (!ok) blocked.push(s.id);
-  }
-  return blocked;
+    ),
+  );
+  return new Set(viewable.map((s) => s.id));
 }
 
 /**
- * Replace the entity's full membership set with the supplied sub-calendar ids.
+ * Replace the calendars the entity stands in with the supplied ones, among those the person can view. In the others it
+ * stays, and they are not mentioned.
  */
 export async function setMembershipsForEntity(
   prisma: PrismaClient,
@@ -249,7 +250,8 @@ export async function setMembershipsForEntity(
   const dedup = Array.from(new Set(subCalendarIds.filter((id) => typeof id === "string" && id.length > 0)));
 
   // Authorise view on every sub-calendar being attached.
-  const blocked = await rejectInaccessibleSubCalendars(prisma, workspaceId, dedup, caller);
+  const attachable = await viewableSubCalendarIds(prisma, workspaceId, dedup, caller);
+  const blocked = dedup.filter((id) => !attachable.has(id));
   if (blocked.length > 0) {
     return {
       ok: false,
@@ -260,10 +262,14 @@ export async function setMembershipsForEntity(
     };
   }
 
+  const before = await prisma.subCalendarMembership.findMany({ where: { entityType, entityId }, select: { subCalendarId: true } });
+  const viewable = await viewableSubCalendarIds(prisma, workspaceId, before.map((m) => m.subCalendarId), caller);
+  const mine = [...new Set([...viewable, ...dedup])];
+
   // Replace set in one transaction
   const finalRows = await prisma.$transaction(async (tx) => {
     const existing = await tx.subCalendarMembership.findMany({
-      where: { entityType, entityId },
+      where: { entityType, entityId, subCalendarId: { in: mine } },
       select: { id: true, subCalendarId: true },
     });
     const have = new Set(existing.map((e) => e.subCalendarId));
@@ -286,7 +292,7 @@ export async function setMembershipsForEntity(
       });
     }
     return tx.subCalendarMembership.findMany({
-      where: { entityType, entityId },
+      where: { entityType, entityId, subCalendarId: { in: mine } },
       orderBy: { createdAt: "asc" },
     });
   });

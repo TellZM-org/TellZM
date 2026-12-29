@@ -2,11 +2,21 @@
 
 import { useEffect, useState } from "react";
 import type { App, AppComponent, AppEditScope, AppUseScope } from "@axon/shared-types";
-import { useDeleteApp, useUpdateApp } from "../../../hooks/useApps";
+import { useAppDeletionPreview, useDeleteApp, useUpdateApp, type DeleteCascade } from "../../../hooks/useApps";
 import { useRouter } from "next/navigation";
 import { useCompanySlug } from "../../../hooks/useCompanySlug";
-import { componentText, keptText } from "../../../lib/closed-app-parts";
+import { useMe } from "../../../hooks/useWorkspace";
+import { errorText } from "../../../lib/api-client";
+import { componentText, keptText, namesOfComponents } from "../../../lib/closed-app-parts";
+import { DeletionPreview } from "../DeletionPreview";
 import { useToast } from "../../ui/Toast";
+
+const CREATOR_DECIDES = "Only the person who made this app can change who may edit and use it.";
+const CASCADES: { value: DeleteCascade; label: string }[] = [
+  { value: "none", label: "Delete only the app. Its forms, projects and other parts stay." },
+  { value: "created-by-app", label: "Also delete the parts that were made inside this app." },
+  { value: "all", label: "Also delete every part of this app, as far as you may delete it." },
+];
 
 const PALETTE = [
   "#7C6FF7", "#FBBF24", "#34D399", "#FB923C", "#60A5FA",
@@ -17,10 +27,12 @@ export function AppSettingsPanel({
   app,
   components,
   workspaceSlug,
+  canEdit,
 }: {
   app: App;
   components: AppComponent[];
   workspaceSlug: string;
+  canEdit: boolean;
 }) {
   const companySlug = useCompanySlug();
   const [name, setName] = useState(app.name);
@@ -30,14 +42,17 @@ export function AppSettingsPanel({
   const [useScope, setUseScope] = useState<AppUseScope>(app.useScope);
   const [primaryActionComponentId, setPrimaryActionComponentId] = useState<string | null>(app.primaryActionComponentId);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleteCascade, setDeleteCascade] = useState<"none" | "created-by-app" | "all">("none");
+  const [deleteCascade, setDeleteCascade] = useState<DeleteCascade>("none");
   const [error, setError] = useState<string | null>(null);
 
   const router = useRouter();
   const updateApp = useUpdateApp(app.workspaceId);
   const deleteApp = useDeleteApp(app.workspaceId);
   const { toast } = useToast();
-  const closedCount = components.filter((c) => c.closed && (deleteCascade === "all" || c.createdByApp)).length;
+  const { data: me } = useMe();
+  const scopeReason = canEdit && me !== undefined && me.id !== app.createdById ? CREATOR_DECIDES : undefined;
+  const preview = useAppDeletionPreview(app.id, deleteCascade, canEdit && confirmDelete);
+  const nameOf = namesOfComponents(components);
 
   useEffect(() => {
     setName(app.name);
@@ -71,28 +86,30 @@ export function AppSettingsPanel({
         },
       });
     } catch (e) {
-      setError((e as Error).message ?? "Save failed");
+      setError(errorText(e, "Save failed"));
     }
   };
 
   const doDelete = async () => {
     try {
       const deleted = await deleteApp.mutateAsync({ id: app.id, cascadePrimitives: deleteCascade });
-      const kept = keptText(deleted.keptPrimitives, components);
+      const kept = keptText(deleted.keptPrimitives, nameOf);
       if (kept !== null) toast("info", `The app was deleted. ${kept}`);
       router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/apps`);
     } catch (e) {
-      setError((e as Error).message ?? "Delete failed");
+      setError(errorText(e, "Delete failed"));
     }
   };
 
   return (
-    <div className="flex flex-col h-full overflow-auto p-4 gap-4">
+    <fieldset disabled={!canEdit} className="flex flex-col h-full min-w-0 overflow-auto p-4 gap-4">
       <h4 className="text-xs uppercase tracking-wide text-[var(--color-text-muted)]">Settings</h4>
+      {!canEdit && <p className="text-xs text-text-muted">You may not edit this app, so you can only read its settings.</p>}
 
       <div>
-        <label className="text-xs text-[var(--color-text-muted)]">Name</label>
+        <label htmlFor="app-name" className="text-xs text-[var(--color-text-muted)]">Name</label>
         <input
+          id="app-name"
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -148,8 +165,11 @@ export function AppSettingsPanel({
       </div>
 
       <div>
-        <label className="text-xs text-[var(--color-text-muted)]">Edit permission</label>
+        <label htmlFor="app-edit-scope" className="text-xs text-[var(--color-text-muted)]">Edit permission</label>
         <select
+          id="app-edit-scope"
+          disabled={scopeReason !== undefined}
+          aria-describedby={scopeReason && "app-scope-reason"}
           value={editScope}
           onChange={(e) => setEditScope(e.target.value as AppEditScope)}
           className="w-full mt-1 px-3 py-2 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded"
@@ -161,8 +181,11 @@ export function AppSettingsPanel({
       </div>
 
       <div>
-        <label className="text-xs text-[var(--color-text-muted)]">Use permission</label>
+        <label htmlFor="app-use-scope" className="text-xs text-[var(--color-text-muted)]">Use permission</label>
         <select
+          id="app-use-scope"
+          disabled={scopeReason !== undefined}
+          aria-describedby={scopeReason && "app-scope-reason"}
           value={useScope}
           onChange={(e) => setUseScope(e.target.value as AppUseScope)}
           className="w-full mt-1 px-3 py-2 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded"
@@ -170,20 +193,21 @@ export function AppSettingsPanel({
           <option value="MEMBERS">Workspace members only</option>
           <option value="MEMBERS_AND_GUESTS">Members + GUESTs</option>
         </select>
+        {scopeReason && <p id="app-scope-reason" className="mt-1 text-[11px] text-text-muted">{scopeReason}</p>}
       </div>
 
-      {error && <div className="text-sm text-[var(--color-danger)]">{error}</div>}
+      {error && <div role="alert" className="text-sm text-[var(--color-danger)]">{error}</div>}
 
-      <button
+      {canEdit && <button
         type="button"
         onClick={save}
         disabled={!dirty || updateApp.isPending}
         className="px-4 py-2 text-sm bg-[var(--color-accent)] text-white rounded hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
       >
         {updateApp.isPending ? "Saving…" : dirty ? "Save changes" : "No changes"}
-      </button>
+      </button>}
 
-      <div className="border-t border-[var(--color-border)] pt-4 mt-2">
+      {canEdit && <div className="border-t border-[var(--color-border)] pt-4 mt-2">
         <h4 className="text-xs uppercase tracking-wide text-[var(--color-danger)] mb-2">Danger zone</h4>
         {!confirmDelete ? (
           <button
@@ -196,28 +220,20 @@ export function AppSettingsPanel({
         ) : (
           <div className="p-3 rounded border border-[var(--color-danger)] bg-[var(--color-danger)]/10">
             <div className="text-sm font-medium mb-2">Delete "{app.name}"?</div>
-            <label className="flex items-start gap-2 cursor-pointer mb-1">
-              <input type="radio" checked={deleteCascade === "none"} onChange={() => setDeleteCascade("none")} className="mt-0.5" />
-              <span className="text-xs">Keep all components (default — safe; the underlying forms / projects / etc. survive)</span>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer mb-1">
-              <input type="radio" checked={deleteCascade === "created-by-app"} onChange={() => setDeleteCascade("created-by-app")} className="mt-0.5" />
-              <span className="text-xs">Delete components created from inside this app (referenced primitives stay)</span>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer mb-2">
-              <input type="radio" checked={deleteCascade === "all"} onChange={() => setDeleteCascade("all")} className="mt-0.5" />
-              <span className="text-xs"><strong>Delete every primitive</strong> this app references — destructive (admin override)</span>
-            </label>
-            {deleteCascade !== "none" && closedCount > 0 && (
-              <p className="mb-2 text-xs">
-                {closedCount === 1 ? "1 project or page is" : `${closedCount} projects or pages are`} closed to you and will stay.
-              </p>
-            )}
+            {CASCADES.map(({ value, label }) => (
+              <label key={value} className="flex items-start gap-2 cursor-pointer mb-1">
+                <input type="radio" name="delete-app" checked={deleteCascade === value} onChange={() => setDeleteCascade(value)} className="mt-0.5" />
+                <span className="text-xs">{label}</span>
+              </label>
+            ))}
+            <div className="mt-3">
+              <DeletionPreview preview={preview} nameOf={nameOf} />
+            </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={doDelete}
-                disabled={deleteApp.isPending}
+                disabled={deleteApp.isPending || !preview.isSuccess}
                 className="px-3 py-1 text-sm bg-[var(--color-danger)] text-white rounded hover:opacity-90 disabled:opacity-50"
               >
                 {deleteApp.isPending ? "Deleting…" : "Delete app"}
@@ -232,7 +248,7 @@ export function AppSettingsPanel({
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </div>}
+    </fieldset>
   );
 }

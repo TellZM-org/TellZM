@@ -48,6 +48,8 @@ async function seed(): Promise<Fx> {
   const ws = await prisma.workspace.create({
     data: { name: "WS", slug: `ws-${rnd()}`, companyId: company.id, updatedAt: new Date() },
   });
+  // The publisher is an active member: a public form stops when its maker leaves (spec 088), and only members are told about an answer.
+  await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: user.id, role: "MEMBER", isActive: true } });
 
   // A table owned by a Space — the subject of this feature.
   const spaceTable = await prisma.baseTable.create({

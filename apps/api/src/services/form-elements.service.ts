@@ -7,6 +7,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import { evaluateRule } from "../lib/form-conditions.js";
+import { refuseForeignSources } from "./option-source.service.js";
 
 // ─── Shared helpers ─────────────────────────────────────────
 
@@ -556,6 +557,8 @@ export async function addTableGroupSubfield(
   if (group.tableGroupConfig.subFields.some(sf => sf.key === subfield.key)) {
     return { error: "BAD_REQUEST", message: `Subfield key '${subfield.key}' already exists` };
   }
+  const foreign = await refuseForeignSources(prisma, form.workspaceId, subfield, fields);
+  if (foreign) return foreign;
 
   group.tableGroupConfig.subFields.push(subfield);
   await saveFormFields(prisma, formId, fields);

@@ -99,6 +99,9 @@ export const PAGE_CLIENT_OUTDATED = "PAGE_CLIENT_OUTDATED";
 /** The change would close projects to people; `details` is an `AccessLoss`. Send it again with `confirmAccessLoss`. */
 export const ACCESS_LOSS = "ACCESS_LOSS";
 
+/** Leaving the company ends memberships in its workspaces; `details` is a `LeavesWorkspaces`. Send it again with `confirmWorkspaces`. */
+export const LEAVES_WORKSPACES = "LEAVES_WORKSPACES";
+
 /** The person cannot be given this task: no active member, or a role that shows no projects. */
 export const ASSIGNEE_CANNOT_SEE = "ASSIGNEE_CANNOT_SEE";
 

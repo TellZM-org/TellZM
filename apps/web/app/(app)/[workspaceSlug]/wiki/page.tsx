@@ -3,9 +3,10 @@
 import { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, BookOpen, FileText, Search, X } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useWikis, useCreateWiki } from "../../../../src/hooks/useWiki";
 import { usePages } from "../../../../src/hooks/usePages";
+import { errorText } from "../../../../src/lib/api-client";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 import type { WikiDTO } from "@axon/shared-types";
 
@@ -19,6 +20,7 @@ export default function WikiListPage(props: { params: Promise<{ workspaceSlug: s
   };
   const createWiki = useCreateWiki(workspace?.id ?? "");
   const { data: pages = [] } = usePages(workspace?.id, { includeChildren: true });
+  const isGuest = useIsGuest(workspace?.id);
   const [search, setSearch] = useState("");
   const [showDialog, setShowDialog] = useState(false);
   const [newName, setNewName] = useState("");
@@ -44,15 +46,15 @@ export default function WikiListPage(props: { params: Promise<{ workspaceSlug: s
           <BookOpen size={20} className="text-accent" />
           <h1 className="text-lg font-semibold text-text">Wiki</h1>
         </div>
-        <button
+        {!isGuest && <button
           type="button"
-          onClick={() => setShowDialog(true)}
+          onClick={() => { createWiki.reset(); setShowDialog(true); }}
           disabled={!workspace?.id}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
           <Plus size={14} />
           Create Wiki
-        </button>
+        </button>}
       </div>
 
       <div className="px-6 pt-4">
@@ -167,6 +169,7 @@ export default function WikiListPage(props: { params: Promise<{ workspaceSlug: s
                 )}
               </div>
             </div>
+            {createWiki.error && <p role="alert" className="mt-4 text-sm text-danger">{errorText(createWiki.error, "The wiki was not created. Try again.")}</p>}
             <div className="flex items-center justify-end gap-2 mt-6">
               <button type="button" onClick={() => setShowDialog(false)} className="px-3 py-1.5 text-sm text-text-muted hover:text-text">
                 Cancel

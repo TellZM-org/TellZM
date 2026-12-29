@@ -1,23 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { useParams } from "next/navigation";
-import { MoreHorizontal, Copy, Trash2, FolderInput, CopyPlus, Lock, Clock, Tag, X } from "lucide-react";
+import { Lock, Clock, Tag, X } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { DatePicker } from "../ui/DatePicker";
 import { MemberPicker } from "../ui/MemberPicker";
 import { BucketPicker } from "../buckets/BucketPicker";
 import { TeamPicker } from "../teams/TeamPicker";
-import { taskPath } from "@axon/shared-types";
-import { useUpdateTask, useDeleteTask, type TaskDetailData } from "../../hooks/useTasks";
-import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { useUpdateTask, type TaskDetailData } from "../../hooks/useTasks";
 import { useSections } from "../../hooks/useProjects";
 import { useReopenTask } from "../../hooks/useProcessTemplates";
-import { useToast } from "../ui/Toast";
 import { ApiError, api } from "../../lib/api-client";
 import { ErrorReasonModal } from "../process/ErrorReasonModal";
 import { STATUS_COLUMNS } from "../../lib/group-by";
+import { TaskMenu } from "./TaskMenu";
 
 type ChecklistBlockedDetails = {
   blockingItems: Array<{ id: string; title: string; sortOrder: number }>;
@@ -48,56 +45,12 @@ export function TaskHeader({ task, members, onOpenTask, onClose }: TaskHeaderPro
   // The project is closed to the person: nothing that needs more of it than this task.
   const taskOnly = task.access === "assignment";
   const statuses = task.project?.statuses ?? STANDARD_STATUSES;
-  const params = useParams<{ workspaceSlug?: string }>();
-  const companySlug = useCompanySlug();
   const [title, setTitle] = useState(task.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [blockedItems, setBlockedItems] = useState<ChecklistBlockedDetails["blockingItems"] | null>(null);
   const [reopenPrompt, setReopenPrompt] = useState<{ targetStatus: string } | null>(null);
   const updateTask = useUpdateTask();
-  const deleteTask = useDeleteTask();
   const reopenTask = useReopenTask();
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-
-  const handleDeleteTask = () => {
-    if (!window.confirm(`Delete "${task.title}"? Subtasks, comments, checklist items and attachments will be deleted with it. You can restore from Trash within 30 days.`)) {
-      return;
-    }
-    deleteTask.mutate(taskId, {
-      onSuccess: () => {
-        toast("success", "Task deleted — restore from Trash within 30 days");
-        onClose();
-      },
-      onError: (err: unknown) => {
-        const msg = err instanceof ApiError ? err.message : "Failed to delete task";
-        toast("error", msg);
-      },
-    });
-  };
-
-  const handleDuplicateTask = async () => {
-    try {
-      const dupe = await api.post<{ id: string }>(`/tasks/${taskId}/duplicate`, {});
-      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      toast("success", "Task duplicated");
-      // Open the new task so the user lands in its detail panel.
-      if (dupe?.id) onOpenTask(dupe.id);
-    } catch (err) {
-      const msg = err instanceof ApiError ? err.message : "Failed to duplicate";
-      toast("error", msg);
-    }
-  };
-
-  const handleCopyLink = async () => {
-    try {
-      const path = params?.workspaceSlug ? taskPath(params.workspaceSlug, taskId, companySlug) : window.location.pathname;
-      await navigator.clipboard.writeText(`${window.location.origin}${path}`);
-      toast("success", "Link copied to clipboard");
-    } catch {
-      toast("error", "Could not copy link");
-    }
-  };
 
   const currentStatus = task.status;
   // Whether this task belongs to a process template instance — used to decide
@@ -115,7 +68,8 @@ export function TaskHeader({ task, members, onOpenTask, onClose }: TaskHeaderPro
   const saveTitle = () => {
     setIsEditingTitle(false);
     if (title.trim() && title !== task.title) {
-      updateTask.mutate({ taskId, data: { title: title.trim() } });
+      // Refused: the old title stands there again.
+      updateTask.mutate({ taskId, data: { title: title.trim() } }, { onError: () => setTitle(task.title) });
     }
   };
 
@@ -302,40 +256,7 @@ export function TaskHeader({ task, members, onOpenTask, onClose }: TaskHeaderPro
           currentTags={task.tags ?? []}
         />
 
-        {/* Overflow menu */}
-        {/* (placeholder anchor) */}
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <button className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 ml-auto">
-              <MoreHorizontal size={16} />
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content className="bg-surface border border-border rounded-lg shadow-lg p-1 z-50 w-48" sideOffset={4} align="end">
-              {!taskOnly && (
-                <DropdownMenu.Item
-                  onSelect={() => { void handleDuplicateTask(); }}
-                  className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
-                >
-                  <CopyPlus size={14} /> Duplicate
-                </DropdownMenu.Item>
-              )}
-              <DropdownMenu.Item
-                onSelect={() => { void handleCopyLink(); }}
-                className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
-              >
-                <Copy size={14} /> Copy link
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator className="h-px bg-border my-1" />
-              <DropdownMenu.Item
-                onSelect={handleDeleteTask}
-                className="flex items-center gap-2 px-2 py-1.5 text-sm text-danger rounded-md hover:bg-surface-2 cursor-pointer outline-none"
-              >
-                <Trash2 size={14} /> Delete
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+        <TaskMenu task={task} onOpenTask={onOpenTask} onClose={onClose} />
       </div>
 
       {blockedItems && blockedItems.length > 0 && (

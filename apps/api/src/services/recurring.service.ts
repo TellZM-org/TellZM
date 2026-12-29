@@ -33,6 +33,9 @@ type RecurringRuleWithTask = {
     title: string;
     projectId: string;
     status: string;
+    creatorId: string;
+    assigneeId: string | null;
+    parentTaskId: string | null;
   }>;
 };
 
@@ -40,7 +43,7 @@ type RecurringRuleWithTask = {
 function openTasksOf(access: ProjectAccess) {
   return {
     where: taskWhere(access, { assigned: true }),
-    select: { id: true, title: true, projectId: true, status: true },
+    select: { id: true, title: true, projectId: true, status: true, creatorId: true, assigneeId: true, parentTaskId: true },
   } satisfies Prisma.RecurringRule$tasksArgs;
 }
 
@@ -50,7 +53,7 @@ export async function createRule(
   userId: string,
   data: CreateRecurringRuleInput,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   // Check if task already has a recurring rule
@@ -97,7 +100,7 @@ export async function createRule(
     },
     include: {
       tasks: {
-        select: { id: true, title: true, projectId: true, status: true },
+        select: { id: true, title: true, projectId: true, status: true, creatorId: true, assigneeId: true, parentTaskId: true },
       },
     },
   });
@@ -118,7 +121,7 @@ export async function updateRule(
   userId: string,
   data: UpdateRecurringRuleInput,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
@@ -198,7 +201,7 @@ export async function deleteRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<{ deleted: true }>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
@@ -228,7 +231,7 @@ export async function pauseRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<{ paused: true }>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
@@ -249,7 +252,7 @@ export async function resumeRule(
   taskId: string,
   userId: string,
 ): Promise<ServiceResult<RecurringRuleWithTask>> {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({

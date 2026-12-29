@@ -1,10 +1,12 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { DeletedItemDTO } from "@axon/shared-types";
+import { mayWork, type DeletedItemDTO } from "@axon/shared-types";
 import { isServiceError } from "../lib/service-result.js";
 import { daysUntilPurge, readPurgeCutOver } from "../lib/soft-delete-retention.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { checkPageAccess } from "./page/page-permission.service.js";
 import { restorePage } from "./page/page.service.js";
-import { getPageAccess, getProjectAccess, pageWhere, projectWhere, taskWhere } from "./project-access/index.js";
+import { getPageAccess, getProjectAccess, getWorkPerson, pageWhere, projectWhere, taskWhere } from "./project-access/index.js";
+import { getVisiblePeople, withoutAddress } from "./visible-people.service.js";
 
 /** A page deleted with the page above it comes back with that one: on its own it would stand nowhere. */
 const WITHOUT_ITS_PARENT = { OR: [{ parentPageId: null }, { parentPage: { deletedAt: null } }] };
@@ -22,6 +24,33 @@ async function openInBin(prisma: PrismaClient, userId: string, workspaceId: stri
   };
 }
 
+type ListedItem = Omit<DeletedItemDTO, "mayRestore"> & { creatorId?: string };
+
+/** Bringing a task or project back needs the right to delete it, as in `restoreEntity` (spec 088). */
+async function withMayRestore(prisma: PrismaClient, userId: string, items: ListedItem[]): Promise<DeletedItemDTO[]> {
+  const personIn = async (kind: string, right: "delete_tasks" | "delete_projects") => {
+    const ids = [...new Set(items.filter((item) => item.entityType === kind).map((item) => item.workspaceId))];
+    return new Map(await Promise.all(ids.map(async (id) => [id, await getWorkPerson(prisma, userId, id, right)] as const)));
+  };
+  const [forTasks, forProjects] = [await personIn("task", "delete_tasks"), await personIn("project", "delete_projects")];
+  const owners = await prisma.projectMember.findMany({
+    where: { projectId: { in: items.filter((item) => item.entityType === "project").map((item) => item.id) }, role: "OWNER" },
+    select: { projectId: true, userId: true },
+  });
+  return items.map(({ creatorId, ...item }) => {
+    if (item.entityType === "task") {
+      const person = forTasks.get(item.workspaceId);
+      return { ...item, mayRestore: person != null && mayWork(person, "delete_tasks", [creatorId]) };
+    }
+    if (item.entityType === "project") {
+      const person = forProjects.get(item.workspaceId);
+      const ofIt = owners.filter((owner) => owner.projectId === item.id).map((owner) => owner.userId);
+      return { ...item, mayRestore: person != null && mayWork(person, "delete_projects", ofIt) };
+    }
+    return { ...item, mayRestore: true };
+  });
+}
+
 type Filters = {
   type?: string;
   search?: string;
@@ -34,7 +63,7 @@ export async function listMyDeletedItems(
   userId: string,
   filters: Filters = {},
 ): Promise<{ data: { items: DeletedItemDTO[]; total: number } }> {
-  const items: DeletedItemDTO[] = [];
+  const items: ListedItem[] = [];
   const cutOver = await readPurgeCutOver(prisma);
   const limit = filters.limit ?? 50;
   const offset = filters.offset ?? 0;
@@ -64,7 +93,7 @@ export async function listMyDeletedItems(
         ),
       },
       select: {
-        id: true, title: true, deletedAt: true, workspaceId: true,
+        id: true, title: true, deletedAt: true, workspaceId: true, creatorId: true,
         project: { select: { id: true, name: true, workspace: { select: { name: true } } } },
       },
       orderBy: { deletedAt: "desc" },
@@ -72,7 +101,7 @@ export async function listMyDeletedItems(
     });
     for (const t of tasks) {
       items.push({
-        id: t.id, entityType: "task", title: t.title,
+        id: t.id, entityType: "task", title: t.title, creatorId: t.creatorId,
         workspaceId: t.workspaceId, workspaceName: t.project.workspace.name,
         deletedAt: t.deletedAt!.toISOString(), daysUntilPurge: daysUntilPurge(t.deletedAt!, cutOver),
         parentInfo: { id: t.project.id, title: t.project.name, entityType: "project" },
@@ -185,7 +214,7 @@ export async function listMyDeletedItems(
   const total = items.length;
   const paged = items.slice(offset, offset + limit);
 
-  return { data: { items: paged, total } };
+  return { data: { items: await withMayRestore(prisma, userId, paged), total } };
 }
 
 export async function listWorkspaceDeletedItems(
@@ -198,12 +227,11 @@ export async function listWorkspaceDeletedItems(
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
-  if (member.role !== "OWNER" && member.role !== "ADMIN") {
-    return { error: "FORBIDDEN", message: "Only workspace admins can view all deleted items" };
-  }
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_deleted_items");
+  if (refused) return refused;
   const open = await openInBin(prisma, userId, workspaceId);
 
-  const items: DeletedItemDTO[] = [];
+  const items: ListedItem[] = [];
   const cutOver = await readPurgeCutOver(prisma);
   const limit = filters.limit ?? 50;
   const search = filters.search?.toLowerCase();
@@ -215,7 +243,7 @@ export async function listWorkspaceDeletedItems(
         ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
       }),
       select: {
-        id: true, title: true, deletedAt: true, workspaceId: true,
+        id: true, title: true, deletedAt: true, workspaceId: true, creatorId: true,
         deletedBy: { select: { id: true, name: true, email: true } },
         creator: { select: { id: true, name: true, email: true } },
         project: { select: { id: true, name: true, workspace: { select: { name: true } } } },
@@ -225,7 +253,7 @@ export async function listWorkspaceDeletedItems(
     });
     for (const t of tasks) {
       items.push({
-        id: t.id, entityType: "task", title: t.title,
+        id: t.id, entityType: "task", title: t.title, creatorId: t.creatorId,
         workspaceId: t.workspaceId, workspaceName: t.project.workspace.name,
         deletedAt: t.deletedAt!.toISOString(), daysUntilPurge: daysUntilPurge(t.deletedAt!, cutOver),
         deletedBy: t.deletedBy, createdBy: t.creator,
@@ -334,9 +362,14 @@ export async function listWorkspaceDeletedItems(
   items.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
   const total = items.length;
   const offset = filters.offset ?? 0;
-  const paged = items.slice(offset, offset + limit);
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
+  const paged = items.slice(offset, offset + limit).map((item) => ({
+    ...item,
+    ...(item.deletedBy ? { deletedBy: withoutAddress(visible, item.deletedBy) } : {}),
+    ...(item.createdBy ? { createdBy: withoutAddress(visible, item.createdBy) } : {}),
+  }));
 
-  return { data: { items: paged, total } };
+  return { data: { items: await withMayRestore(prisma, userId, paged), total } };
 }
 
 export async function restoreDeletedPage(
@@ -363,9 +396,12 @@ export async function restoreDeletedPage(
   }
   if (member.role === "GUEST") return { error: "FORBIDDEN", message: "Insufficient permissions" };
 
-  const isAdmin = member.role === "OWNER" || member.role === "ADMIN";
-  if (!isAdmin && page.deletedById !== userId) {
-    return { error: "FORBIDDEN", message: "Only the person who deleted this item or a workspace admin can restore it" };
+  if (page.deletedById !== userId) {
+    const refused = await refuseWithoutRight(prisma, { workspaceId: page.workspaceId, userId }, "manage_deleted_items");
+    if (refused) return refused;
+  }
+  if (!(await checkPageAccess(prisma, pageId, userId, "edit", { allowDeleted: true }))) {
+    return { error: "FORBIDDEN", message: "You need the right to edit this page to restore it" };
   }
 
   const restored = await restorePage(prisma, pageId, userId);

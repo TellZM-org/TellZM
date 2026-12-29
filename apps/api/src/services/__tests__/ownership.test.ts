@@ -164,6 +164,19 @@ describe("transferWorkspaceOwnership (T146, R35)", () => {
     expect(ownerRow?.roleId).toBe(adminRoleId);
   });
 
+  it("without a role Admin the former owner keeps no role record, and with it none of the owner's rights", async () => {
+    const owner = await makeUser("owner");
+    const target = await makeUser("target");
+    const company = await makeCompany("Old Co", owner.id);
+    const { ws, ownerRoleId, adminRoleId } = await makeWorkspace(company.id, owner.id);
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: ws.id }, data: { roleId: ownerRoleId } });
+    await prisma.workspaceRole.delete({ where: { id: adminRoleId } });
+    await addWorkspaceMember(ws.id, target.id, "MEMBER", new Date());
+
+    expect(await transferWorkspaceOwnership(prisma, ws.id, owner.id, target.id)).toEqual({ data: { ok: true } });
+    expect(await memberRow(ws.id, owner.id)).toMatchObject({ role: "ADMIN", roleId: null });
+  });
+
   it("exactly one OWNER exists in the workspace after a transfer", async () => {
     const owner = await makeUser("owner");
     const target = await makeUser("target");

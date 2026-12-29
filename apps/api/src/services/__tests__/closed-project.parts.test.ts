@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../../__tests__/setup.js";
 import { accessWorld, type AccessWorld } from "../project-access/__tests__/world.js";
 import { createSection, listSections, updateSection } from "../section.service.js";
+import { createProject, updateProject } from "../project.service.js";
 import { createTimeEntry, deleteTimeEntry, getTaskTimeEntries } from "../time-tracking.service.js";
 import { getColumns, saveUserColumns } from "../view-config.service.js";
 import { createView, listViews, updateView } from "../project-view.service.js";
@@ -15,12 +16,28 @@ let mine: string;
 let closed: string;
 beforeEach(async () => {
   w = await accessWorld();
-  lena = await w.person("Lena", { view: "own" });
+  lena = await w.person("Lena", { view: "own", rights: { manage_sections: "workspace", edit_projects: "workspace" } });
   gina = await w.person("Gina", { type: "GUEST", view: "own" });
   mine = await w.project([lena, gina]);
   closed = await w.project([w.owner]);
 });
 const missing = (thing: string) => ({ error: "NOT_FOUND", message: `${thing} not found` });
+
+describe("a team of another workspace", () => {
+  it("gets no project and no section, and nothing is written", async () => {
+    const other = await accessWorld();
+    const teamId = await other.team([other.owner]);
+    const projects = await prisma.project.count();
+
+    expect(await createProject(prisma, w.workspaceId, w.owner, { name: "New", teamId })).toEqual(missing("Team"));
+    expect(await prisma.project.count()).toBe(projects);
+    expect(await updateProject(prisma, mine, w.owner, { teamId })).toEqual(missing("Team"));
+    expect(await createSection(prisma, mine, w.owner, { name: "New", teamId })).toEqual(missing("Team"));
+    const section = await prisma.section.create({ data: { projectId: mine, name: "S", sortOrder: 0 } });
+    expect(await updateSection(prisma, section.id, w.owner, { teamId })).toEqual(missing("Team"));
+    expect(await prisma.section.count({ where: { teamId } })).toBe(0);
+  });
+});
 
 describe("sections", () => {
   const section = (projectId: string) => prisma.section.create({ data: { projectId, name: "S", sortOrder: 0 } });

@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useCallback, use } from "react";
 import { useRouter } from "next/navigation";
-import { useWorkspaces, useWorkspaceMembers } from "../../../../../src/hooks/useWorkspace";
-import { useMayChange } from "../../../../../src/hooks/useCapabilities";
+import { personName } from "../../../../../src/lib/person-name";
+import { useIsGuest, useMemberNames, useWorkspaces, useWorkspaceMembers } from "../../../../../src/hooks/useWorkspace";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { useReach } from "../../../../../src/hooks/useCapabilities";
 import { ViewOnlyNotice } from "../../../../../src/components/ui/ViewOnlyNotice";
 import {
   useRoutine,
@@ -18,6 +20,7 @@ import {
   useDeleteRunStep,
   useStartRun,
   useCompleteRunTask,
+  useStepRefusal,
   useReorderRoutineTasks,
 } from "../../../../../src/hooks/useRoutines";
 import type { UpdateRoutineInput } from "@axon/shared-types";
@@ -125,6 +128,7 @@ function flattenTree(tasks: RoutineTaskDTO[]): TaskNode[] {
 }
 
 type SortableTaskRowProps = {
+  mayEdit: boolean;
   task: RoutineTaskDTO;
   depth: number;
   isEditing: boolean;
@@ -146,7 +150,7 @@ type SortableTaskRowProps = {
   canOutdent: boolean;
   participants: Array<{
     userId: string;
-    user: { id: string; name: string | null; email: string };
+    user: { id: string; name: string | null };
   }>;
   siblingTasks: Array<{ id: string; title: string; taskType: string }>;
   descriptionExpanded: boolean;
@@ -350,6 +354,7 @@ function ConditionalEditor({
 }
 
 function SortableTaskRow({
+  mayEdit,
   task,
   depth,
   isEditing,
@@ -376,7 +381,7 @@ function SortableTaskRow({
 }: SortableTaskRowProps) {
   const [showConditional, setShowConditional] = useState(false);
   const isActive = task.isActive !== false;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: !mayEdit });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -401,7 +406,7 @@ function SortableTaskRow({
         isActive ? "" : "opacity-50"
       }`}
     >
-      <div className="flex items-center gap-2 pr-2 py-1.5">
+      <fieldset disabled={!mayEdit} className="min-w-0 m-0 border-0 p-0 flex items-center gap-2 pr-2 py-1.5">
         <button
           type="button"
           className="text-text-muted/40 opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing touch-none"
@@ -426,7 +431,7 @@ function SortableTaskRow({
             className="flex-1 bg-transparent text-sm text-text outline-none"
           />
         ) : (
-          <span onClick={onStartEdit} className="flex-1 text-sm text-text cursor-text">
+          <span onClick={mayEdit ? onStartEdit : undefined} className={`flex-1 text-sm text-text ${mayEdit ? "cursor-text" : ""}`}>
             {task.title}
           </span>
         )}
@@ -461,7 +466,7 @@ function SortableTaskRow({
         <option value="">Unassigned</option>
         {participants.map((p) => (
           <option key={p.userId} value={p.userId}>
-            {p.user.name ?? p.user.email}
+            {personName(p.user)}
           </option>
         ))}
       </select>
@@ -542,7 +547,7 @@ function SortableTaskRow({
       >
         <Trash2 size={12} />
       </button>
-      </div>
+      </fieldset>
 
       {showConditional && (
         <ConditionalEditor
@@ -601,9 +606,9 @@ function SortableTaskRow({
         </div>
       ) : hasDescription ? (
         <div
-          onClick={onToggleDescription}
-          className="pb-2 pl-9 pr-2 text-xs text-text-muted hover:text-text cursor-text"
-          title="Click to edit instructions"
+          onClick={mayEdit ? onToggleDescription : undefined}
+          className={`pb-2 pl-9 pr-2 text-xs text-text-muted ${mayEdit ? "hover:text-text cursor-text" : ""}`}
+          title={mayEdit ? "Click to edit instructions" : undefined}
         >
           <Markdown source={task.description!} />
         </div>
@@ -621,7 +626,10 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
   const workspaceId = workspace?.id ?? "";
 
   const { data: routine, isLoading } = useRoutine(params.routineId);
-  const mayEdit = useMayChange(workspaceId || undefined, "manage_routines", routine?.creatorId);
+  const refused = useReach(workspaceId || undefined, "manage_routines", "routines")(routine?.creatorId);
+  const mayEdit = refused === undefined;
+  const memberNames = useMemberNames(workspaceId || undefined);
+  const isGuest = useIsGuest(workspaceId || undefined);
   const { data: members } = useWorkspaceMembers(workspaceId);
   const { data: runs } = useRoutineRuns(params.routineId);
   const deleteRun = useDeleteRoutineRun(params.routineId);
@@ -858,11 +866,14 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
         <div className="w-px h-5 bg-border" />
         <input
           type="text"
+          aria-label="Name of the routine"
           {...routineNameField.inputProps}
+          readOnly={!mayEdit}
           className="flex-1 bg-transparent text-lg font-semibold text-text outline-none"
         />
         <div className="flex items-center gap-2">
           <button
+            disabled={!mayEdit}
             onClick={() => updateMutation.mutate({ isActive: !routine.isActive })}
             className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
               routine.isActive
@@ -872,9 +883,9 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
           >
             {routine.isActive ? "Active" : "Paused"}
           </button>
-          <button
+          <Refused reason={refused}><button
             onClick={() => startRunMutation.mutate()}
-            disabled={startRunMutation.isPending || routine.tasks.length === 0}
+            disabled={!mayEdit || startRunMutation.isPending || routine.tasks.length === 0}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors disabled:opacity-50"
           >
             {startRunMutation.isPending ? (
@@ -883,12 +894,12 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
               <Play size={12} />
             )}
             Start Run
-          </button>
+          </button></Refused>
         </div>
       </div>
       {!mayEdit && (
         <div className="px-6 pt-4">
-          <ViewOnlyNotice what="routine" />
+          <ViewOnlyNotice what="routine" reason={refused} />
         </div>
       )}
 
@@ -900,13 +911,13 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
               workspaceId={workspaceId}
               entityType="ROUTINE"
               entityId={params.routineId}
-              canEdit
+              canEdit={!isGuest}
               compact
             />
           </div>
 
           {/* Settings */}
-          <div className="bg-surface border border-border rounded-lg p-4 space-y-4">
+          <fieldset disabled={!mayEdit} className="min-w-0 m-0 bg-surface border border-border rounded-lg p-4 space-y-4">
             <h2 className="text-sm font-medium text-text">Schedule</h2>
 
             {/* Description */}
@@ -1046,7 +1057,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                 </div>
               </div>
             )}
-          </div>
+          </fieldset>
 
           {/* Tasks */}
           <div className="bg-surface border border-border rounded-lg p-4">
@@ -1073,6 +1084,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                         return (
                           <SortableTaskRow
                             key={task.id}
+                            mayEdit={mayEdit}
                             task={task}
                             depth={depth}
                             isEditing={editingTask === task.id}
@@ -1127,7 +1139,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                             onOutdent={() => handleOutdent(task.id)}
                             canIndent={canIndent}
                             canOutdent={canOutdent}
-                            participants={routine.participants}
+                            participants={routine.participants.map((p) => ({ ...p, user: { ...p.user, name: personName(p.user, memberNames) } }))}
                             siblingTasks={routine.tasks.map((t) => ({
                               id: t.id,
                               title: t.title,
@@ -1145,7 +1157,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
             </DndContext>
 
             {/* Add task */}
-            <div className="flex items-center gap-2 mt-2 pt-2 border-t border-border">
+            {mayEdit && <div className="flex items-center gap-2 mt-2 pt-2 border-t border-border">
               <Plus size={14} className="text-text-muted" />
               <input
                 value={newTaskTitle}
@@ -1175,7 +1187,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                   Add
                 </button>
               )}
-            </div>
+            </div>}
           </div>
 
           {/* Participants */}
@@ -1184,13 +1196,13 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
               <h2 className="text-sm font-medium text-text">
                 Participants ({routine.participants.length})
               </h2>
-              <button
+              {mayEdit && <button
                 onClick={() => setShowInvite(!showInvite)}
                 className="flex items-center gap-1 text-xs text-accent hover:text-accent-hover"
               >
                 <UserPlus size={12} />
                 Invite
-              </button>
+              </button>}
             </div>
 
             {showInvite && availableMembers.length > 0 && (
@@ -1202,9 +1214,9 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                     className="flex items-center gap-2 w-full px-2 py-1.5 text-xs text-text hover:bg-surface-2 rounded transition-colors"
                   >
                     <div className="w-5 h-5 rounded-full bg-accent/20 flex items-center justify-center text-[10px] font-medium text-accent">
-                      {(m.user.name ?? m.user.email)[0]?.toUpperCase()}
+                      {personName(m.user)[0]?.toUpperCase()}
                     </div>
-                    <span>{m.user.name ?? m.user.email}</span>
+                    <span>{personName(m.user)}</span>
                     <span className="text-text-muted ml-auto">{m.role}</span>
                   </button>
                 ))}
@@ -1221,17 +1233,17 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                   className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-surface-2 group transition-colors"
                 >
                   <div className="w-6 h-6 rounded-full bg-accent/20 flex items-center justify-center text-xs font-medium text-accent">
-                    {(p.user.name ?? p.user.email)[0]?.toUpperCase()}
+                    {personName(p.user, memberNames)[0]?.toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
                     <span className="text-sm text-text truncate block">
-                      {p.user.name ?? p.user.email}
+                      {personName(p.user, memberNames)}
                     </span>
                   </div>
                   <span className="text-[10px] text-text-muted bg-surface-2 px-1.5 py-0.5 rounded">
                     {p.role}
                   </span>
-                  {p.role !== "OWNER" && (
+                  {mayEdit && p.role !== "OWNER" && (
                     <button
                       onClick={() => removeMutation.mutate(p.id)}
                       className="p-1 rounded opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger transition-all"
@@ -1255,7 +1267,9 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
               <ActiveRunCard
                 run={activeRun}
                 routineId={params.routineId}
+                workspaceId={workspaceId}
                 routineTasks={routine.tasks}
+                creatorId={routine.creatorId}
               />
             )}
 
@@ -1289,7 +1303,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                         <span className="text-text-muted">
                           {run.progress.completed}/{run.progress.total}
                         </span>
-                        <button
+                        {mayEdit && <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1302,7 +1316,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                           title="Delete this run"
                         >
                           <Trash2 size={11} />
-                        </button>
+                        </button>}
                       </button>
                       {expandedRun === run.id && (
                         <div className="ml-6 mt-1 space-y-0.5">
@@ -1340,7 +1354,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                                     </span>
                                   )}
                                 </div>
-                                <button
+                                {mayEdit && <button
                                   type="button"
                                   onClick={() => deleteRunStep.mutate({ runId: run.id, runTaskId: rt.id })}
                                   disabled={deleteRunStep.isPending}
@@ -1349,7 +1363,7 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
                                   aria-label="Delete this step"
                                 >
                                   <Trash2 size={11} />
-                                </button>
+                                </button>}
                               </div>
                             );
                           })}
@@ -1381,7 +1395,9 @@ export default function RoutineDetailPage(props: { params: Promise<{ workspaceSl
 function ActiveRunCard({
   run,
   routineId,
+  workspaceId,
   routineTasks,
+  creatorId,
 }: {
   run: {
     id: string;
@@ -1390,9 +1406,12 @@ function ActiveRunCard({
     progress: { total: number; completed: number };
   };
   routineId: string;
+  workspaceId: string;
   routineTasks: RoutineTaskDTO[];
+  creatorId: string;
 }) {
   const completeMutation = useCompleteRunTask(routineId, run.id);
+  const refusedStep = useStepRefusal(workspaceId || undefined, creatorId);
 
   const pct = run.progress.total > 0 ? (run.progress.completed / run.progress.total) * 100 : 0;
 
@@ -1490,11 +1509,12 @@ function ActiveRunCard({
           const sourceTitle = conditional
             ? taskMap.get(conditional.sourceTaskId)?.title ?? "another step"
             : null;
-          const lockReason = missingDeps.length > 0
+          const notMine = rt.isCompleted ? undefined : refusedStep(routineTask.assigneeId);
+          const lockReason = notMine ?? (missingDeps.length > 0
             ? `Waiting for: ${missingDeps.join(", ")}`
             : conditional && conditionPending
               ? `Conditional — waiting for "${sourceTitle}" to complete`
-              : undefined;
+              : undefined);
 
           return (
             <RoutineRunTaskCard
@@ -1517,7 +1537,7 @@ function ActiveRunCard({
                   ? { name: routineTask.assignee.name }
                   : undefined,
               }}
-              isLocked={isLocked}
+              isLocked={isLocked || notMine !== undefined}
               lockReason={lockReason}
               onComplete={(data) => {
                 completeMutation.mutate({

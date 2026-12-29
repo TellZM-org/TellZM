@@ -37,10 +37,12 @@ export async function changeAccess<T>(
     confirmed?: string | undefined;
     /** Other workspaces that the change reaches: those of clients, for a role that an agency's people hold. */
     alsoIn?: readonly string[];
+    /** Somebody leaves on their own: they can do nothing about what closes to others, and are not shown it. */
+    unasked?: boolean;
   },
   change: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<{ value: T; closed: ClosedByChange } | AccessLossRefusal> {
-  const { workspaceId, actorId, confirmed, alsoIn = [] } = request;
+  const { workspaceId, actorId, confirmed, alsoIn = [], unasked = false } = request;
   const workspaceIds = [...new Set([workspaceId, ...alsoIn])];
   const readAll = async (tx: Prisma.TransactionClient) => {
     const snapshots: AccessSnapshot[] = [];
@@ -59,7 +61,7 @@ export async function changeAccess<T>(
         const effects: Effect[] = [];
         for (const [index, snapshot] of before.entries()) effects.push(await compare(tx, snapshot, after[index]!, actorId));
         const { overview, closed } = together(effects);
-        if (overview !== null && overview.fingerprint !== confirmed) throw new NotConfirmed(overview);
+        if (overview !== null && !unasked && overview.fingerprint !== confirmed) throw new NotConfirmed(overview);
         return { value, closed };
       },
       // Both readings show the same moment, so that a change of somebody else is not taken for an effect of this one.
@@ -67,7 +69,7 @@ export async function changeAccess<T>(
     );
   try {
     const done = await againOnConflict(attempt);
-    for (const id of workspaceIds) await projectAccessChanged({ workspaceId: id });
+    for (const id of workspaceIds) await projectAccessChanged({ workspaceId: id, rights: true });
     return done;
   } catch (err) {
     if (!(err instanceof NotConfirmed)) throw err;

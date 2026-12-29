@@ -1,9 +1,11 @@
-import type { PrismaClient, Prisma, Workflow, WorkflowRule } from "@prisma/client";
+import type { MemberRole, PrismaClient, Prisma, Workflow, WorkflowRule } from "@prisma/client";
 import { workflowV2 } from "@axon/shared-types";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
 import { reportError } from "../../lib/instrument.js";
 import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
+import { administers } from "../administrators.js";
 import { hasCapability } from "../permission-resolver.service.js";
+import { refuseStrongerPerson } from "../role-limits.js";
 import {
   closedReference,
   describeProblem,
@@ -39,6 +41,7 @@ import { assertCanTurnOnRules, definitionTurnOnRefusal, markWorkflowTurnedOn } f
 import { recipeNamed, recipeViews, type RecipeDefinition } from "./recipes.js";
 import { cancelWaitingRuns } from "./waiting-runs.js";
 import { RULE_OFF, WORKFLOW_OFF } from "./run-reasons.js";
+import { waitingAddresses, type WaitingAddress } from "./address-change.service.js";
 import { publishWorkflowUpdated } from "./socket-emit.js";
 
 // Workflow records (spec 080, contracts/api.md "Workflows", R3, R6).
@@ -122,6 +125,8 @@ export type WorkflowDetail = {
   lastEditedAt: Date | null;
   rules: RuleDetail[];
   approval: workflowV2.WorkflowApprovalView;
+  /** New addresses to which it sends nothing until the owner or an admin confirms them (spec 088). */
+  waitingAddresses: WaitingAddress[];
   permissions: WorkflowPermissions;
 };
 
@@ -147,26 +152,32 @@ type WorkflowRow = Workflow & {
 
 // ─── Access ──────────────────────────────────────────────────────────
 
-type Membership = { role: string; pending: boolean };
+type Membership = { role: MemberRole; roleId: string | null; administrator: boolean; pending: boolean };
 
 async function membershipOf(prisma: PrismaClient, workspaceId: string, userId: string): Promise<Membership | null> {
   const row = await prisma.workspaceMember.findFirst({
     where: { workspaceId, userId, isActive: true, workspace: { deletedAt: null } },
-    select: { role: true, inviteTokenHash: true, user: { select: { clerkId: true } } },
+    select: {
+      role: true,
+      roleId: true,
+      workspaceRole: { select: { name: true, isBuiltIn: true } },
+      inviteTokenHash: true,
+      user: { select: { clerkId: true } },
+    },
   });
   return row === null
     ? null
-    : { role: row.role, pending: isPendingInvite({ inviteTokenHash: row.inviteTokenHash, user: row.user }) };
+    : { role: row.role, roleId: row.roleId, administrator: administers(row), pending: isPendingInvite({ inviteTokenHash: row.inviteTokenHash, user: row.user }) };
 }
 
-type WorkflowAccess = { workflow: Workflow; role: string };
+type WorkflowAccess = { workflow: Workflow; role: MemberRole; administrator: boolean };
 
 /** The workflow, when the caller is an active member of its workspace; otherwise null. */
 async function workflowAccess(prisma: PrismaClient, workflowId: string, userId: string): Promise<WorkflowAccess | null> {
   const workflow = await prisma.workflow.findUnique({ where: { id: workflowId } });
   if (!workflow) return null;
   const member = await membershipOf(prisma, workflow.workspaceId, userId);
-  return member === null ? null : { workflow, role: member.role };
+  return member === null ? null : { workflow, role: member.role, administrator: member.administrator };
 }
 
 /** The owner is `ownerId`; a workflow saved before the backfill has none, so its creator stands in. */
@@ -175,7 +186,7 @@ function ownerOf(workflow: Workflow): string {
 }
 
 async function permissionsFor(prisma: PrismaClient, access: WorkflowAccess, userId: string): Promise<WorkflowPermissions> {
-  const isAdmin = access.role === "OWNER" || access.role === "ADMIN";
+  const isAdmin = access.administrator;
   const isOwner = ownerOf(access.workflow) === userId;
   const canEdit =
     access.role !== "GUEST" &&
@@ -183,8 +194,8 @@ async function permissionsFor(prisma: PrismaClient, access: WorkflowAccess, user
   return {
     canEdit,
     canDelete: canEdit && (isAdmin || isOwner),
-    // Approvals are an admin's decision (R6); a guest is never an admin.
-    canApprove: isAdmin && access.role !== "GUEST",
+    // Approvals are an administrator's decision (R6), not one of the right "Manage Workflows".
+    canApprove: isAdmin,
     canChangeOwner: isAdmin || isOwner,
   };
 }
@@ -250,6 +261,7 @@ function detailFrom(
     lastEditedAt: row.lastEditedAt,
     rules,
     approval: { state: "not_needed", elevatedSteps: [] },
+    waitingAddresses: [],
     permissions,
   };
 }
@@ -274,7 +286,7 @@ export async function getWorkflowDetail(
   const lastRuns = await latestRunsByRule(prisma, row.rules.map((rule) => rule.id));
   const detail = detailFrom(row, await permissionsFor(prisma, access, userId), lastRuns);
   const approval = await approvalViewFor(prisma, namedRef(row));
-  return { ...detail, approval };
+  return { ...detail, approval, waitingAddresses: await waitingAddresses(prisma, { ...row, ownerId: ownerOf(row) }, userId) };
 }
 
 /** The workflow fields the approval service reads, from a row that carries the owner's name. */
@@ -394,7 +406,7 @@ export async function createWorkflow(
   }
   const projectId = recipe?.projectId ?? body.projectId ?? null;
   if (projectId !== null) {
-    const opened = await openProject(prisma, projectId, userId, "change");
+    const opened = await openProject(prisma, projectId, userId, "take_part");
     if ("error" in opened) return opened;
     if (opened.project.workspaceId !== workspaceId) return { error: "NOT_FOUND", message: "Project not found" };
   }
@@ -509,6 +521,8 @@ export async function duplicateWorkflow(
         ownerId: userId,
         lastEditedById: userId,
         lastEditedAt: now,
+        // An address that waits for the owner waits in the copy, too.
+        heldEndpointIds: source.heldEndpointIds,
       },
     });
     const copiedRules: workflowV2.RuleInput[] = [];
@@ -592,14 +606,13 @@ export async function updateWorkflow(
     if (newOwner.pending) {
       return { error: "VALIDATION", message: "The new owner must have accepted the workspace invitation" };
     }
-    // Design rule for the owner (spec 080): a non-admin may hand the workflow only to a
-    // non-admin active member, which includes themselves; only an admin may make an admin
-    // the owner. The approval rules extend this later.
-    const actorIsAdmin = access.role === "OWNER" || access.role === "ADMIN";
-    const targetIsAdmin = newOwner.role === "OWNER" || newOwner.role === "ADMIN";
-    if (targetIsAdmin && !actorIsAdmin) {
-      return { error: "FORBIDDEN", message: "Only an admin can make an admin the owner" };
-    }
+    // A workflow acts with the rights of its owner, so nobody gives it more than their own (spec 088).
+    const stronger = await refuseStrongerPerson(
+      prisma,
+      { workspaceId: access.workflow.workspaceId, actorId: userId },
+      { role: newOwner.role, roleId: newOwner.roleId, userId: patch.ownerId },
+    );
+    if (stronger) return { error: "FORBIDDEN", message: stronger.message };
     const { workspaceId, projectId } = access.workflow;
     const rules = (await storedRules(prisma, workflowId)) ?? [];
     const closed = await closedReference(prisma, { workspaceId, projectId, ownerId: patch.ownerId, saverId: userId, rules });

@@ -22,6 +22,7 @@ import MembersPage from "../page";
 beforeEach(async () => {
   Object.values(api).forEach((fn) => fn.mockReset());
   api.get.mockImplementation(async (path: string) => {
+    if (path === "/workspaces/w1/my-capabilities") return { capabilities: { invite_members: true, manage_members: true } };
     if (path === "/users/me") return { id: "u1" };
     if (path === "/workspaces") return [{ id: "w1", slug: "main", name: "Main", companyId: null }];
     if (path !== "/workspaces/w1/members") return [];

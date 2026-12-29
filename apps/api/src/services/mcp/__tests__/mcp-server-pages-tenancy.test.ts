@@ -286,8 +286,10 @@ function freshStore() {
     templates: [
       // Another workspace's PRIVATE template (default visibility) — must be hidden.
       { id: "tpl_priv_b", workspaceId: "ws_b", visibility: "workspace", status: "published" },
-      // Another workspace's PUBLIC published template — legitimately shareable.
+      // "Public" opens a template to nobody outside its workspace: nobody else could use it either.
       { id: "tpl_pub_b", workspaceId: "ws_b", visibility: "public", status: "published" },
+      // A template of the gallery belongs to no workspace.
+      { id: "tpl_gallery", workspaceId: null, visibility: "public", status: "published" },
     ],
   };
 }
@@ -367,14 +369,14 @@ describe("Pages MCP tools are workspace-scoped (cross-tenant guard)", () => {
     expect(res._meta?.error?.code).toBe("NOT_FOUND");
   });
 
-  it("get_template_variables on a PUBLIC published template still succeeds (no over-rejection)", async () => {
+  it("get_template_variables on another workspace's PUBLIC template returns NOT_FOUND; one of the gallery opens", async () => {
     const client = await connectClient(makePrisma(freshStore()), testConnection());
-    const res = (await client.callTool({
-      name: "get_template_variables",
-      arguments: { templateId: "tpl_pub_b" },
-    })) as CallResult;
+    const read = async (templateId: string) =>
+      (await client.callTool({ name: "get_template_variables", arguments: { templateId } })) as CallResult;
+    expect((await read("tpl_pub_b"))._meta?.error?.code).toBe("NOT_FOUND");
+    const res = await read("tpl_gallery");
     expect(res.isError).toBeFalsy();
     const out = JSON.parse(res.content[0]!.text) as { templateId: string };
-    expect(out.templateId).toBe("tpl_pub_b");
+    expect(out.templateId).toBe("tpl_gallery");
   });
 });

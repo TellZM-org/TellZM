@@ -1,13 +1,12 @@
 /** Spec 086, T040: a copy opens every project to the person who makes it, and gives nobody more than they had. */
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { ProjectScope } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, type ProjectScope } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import workspaceDuplicateRoute from "../../../routes/workspace-duplicate.route.js";
 import { buildAuthzApp, setActingUser, teardownAuthzHarness } from "../../../routes/__tests__/authz-harness.js";
 import { closedProjectWorld, type ClosedProjectWorld } from "../../../routes/__tests__/closed-project-world.js";
 import type { DuplicateRequest } from "../types.js";
-import { PROJECTS_CLOSED_MESSAGE } from "../access.js";
 import { runDuplication } from "../run.js";
 import "../cloners/roles.cloner.js";
 import "../cloners/members.cloner.js";
@@ -37,8 +36,10 @@ async function run(actorId: string, entities: Partial<DuplicateRequest["entities
   return runDuplication(prisma, job as never);
 }
 
-it("an admin who does not see every project cannot copy the workspace, neither by the request nor by a waiting job", async () => {
+it("an admin whose role was limited cannot copy the workspace, neither by the request nor by a waiting job", async () => {
+  const { name, capabilities } = BUILT_IN_ROLE_DEFAULTS.ADMIN;
   await prisma.workspaceMember.update({ where: membership(w.lena.id), data: { role: "ADMIN" } });
+  await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { name, isBuiltIn: true, capabilities: { ...capabilities, view_projects: "own" } } });
   await prisma.companyMember.updateMany({ where: { companyId: w.company.id, userId: w.lena.id }, data: { role: "ADMIN" } });
   setActingUser(w.lena);
   const answer = await server.inject({
@@ -46,11 +47,11 @@ it("an admin who does not see every project cannot copy the workspace, neither b
     payload: { targetCompanyId: w.company.id, newName: "The Copy", entities: NOTHING },
   });
   expect(answer.statusCode).toBe(403);
-  expect(answer.json()).toMatchObject({ error: { code: "FORBIDDEN", message: PROJECTS_CLOSED_MESSAGE } });
-  expect(await run(w.lena.id)).toMatchObject({ status: "failed", error: { code: "FORBIDDEN", message: PROJECTS_CLOSED_MESSAGE } });
+  expect(answer.json()).toMatchObject({ error: { code: "FORBIDDEN", message: "Only the owner, or an admin with all rights, can duplicate a workspace" } });
+  expect(await run(w.lena.id)).toMatchObject({ status: "failed", error: { code: "FORBIDDEN" } });
   expect(await prisma.workspace.count({ where: { name: "The Copy" } })).toBe(0);
 
-  await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { view_projects: "workspace" } } });
+  await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities } });
   expect(await run(w.lena.id)).toMatchObject({ status: "completed" });
 });
 

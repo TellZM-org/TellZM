@@ -56,7 +56,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   });
 
   // POST /workspaces/:workspaceId/projects
-  fastify.post<{ Params: { workspaceId: string } }>("/workspaces/:workspaceId/projects", { preHandler: [fastify.requirePermission("PROJECT", "CREATE"), requireCapability("create_projects")] }, async (request, reply) => {
+  fastify.post<{ Params: { workspaceId: string } }>("/workspaces/:workspaceId/projects", { preHandler: [fastify.requirePermission("PROJECT", "VIEW"), requireCapability("create_projects")] }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(CreateProjectSchema, request.body);
@@ -100,7 +100,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   // PATCH /projects/:projectId/document — admin replaces the whole document
   fastify.patch<{ Params: { projectId: string } }>(
     "/projects/:projectId/document",
-    { preHandler: fastify.requirePermission("PROJECT", "EDIT", (req) => (req.params as Record<string, string>)["projectId"]) },
+    { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(UpdateProjectDocumentSchema, request.body);
@@ -116,7 +116,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   );
 
   // PATCH /projects/:projectId
-  fastify.patch<{ Params: { projectId: string } }>("/projects/:projectId", { preHandler: fastify.requirePermission("PROJECT", "EDIT", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
+  fastify.patch<{ Params: { projectId: string } }>("/projects/:projectId", { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(UpdateProjectSchema, request.body);
@@ -130,7 +130,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   });
 
   // DELETE /projects/:projectId
-  fastify.delete<{ Params: { projectId: string } }>("/projects/:projectId", { preHandler: fastify.requirePermission("PROJECT", "DELETE", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
+  fastify.delete<{ Params: { projectId: string } }>("/projects/:projectId", { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const result = await projectService.deleteProject(fastify.prisma, request.params.projectId, request.user.id);
@@ -143,7 +143,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   });
 
   // POST /projects/:projectId/duplicate
-  fastify.post<{ Params: { projectId: string } }>("/projects/:projectId/duplicate", { preHandler: fastify.requirePermission("PROJECT", "CREATE", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
+  fastify.post<{ Params: { projectId: string } }>("/projects/:projectId/duplicate", { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const result = await projectService.duplicateProject(fastify.prisma, request.params.projectId, request.user.id);
@@ -220,7 +220,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
     const data = validate(AddProjectMemberSchema, request.body);
     const result = await projectMemberService.addProjectMember(fastify.prisma, request.params.projectId, data, request.user.id);
     if (isServiceError(result)) {
-      const status = result.error === "NOT_FOUND" ? 404 : result.error === "CONFLICT" ? 409 : 400;
+      const status = result.error === "NOT_FOUND" ? 404 : result.error === "CONFLICT" ? 409 : result.error === "FORBIDDEN" ? 403 : 400;
       return reply.status(status).send(error(result.error, result.message));
     }
     return reply.status(201).send(success(result.data));
@@ -231,8 +231,8 @@ export default async function projectsRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const { role } = validate(UpdateProjectMemberSchema, request.body);
     const { projectId, memberId } = request.params;
-    const result = await projectMemberService.changeProjectMemberRole(fastify.prisma, projectId, memberId, role);
-    if (isServiceError(result)) return reply.status(404).send(error(result.error, result.message));
+    const result = await projectMemberService.changeProjectMemberRole(fastify.prisma, projectId, memberId, role, request.user.id);
+    if (isServiceError(result)) return reply.status(result.error === "FORBIDDEN" ? 403 : 404).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
 
@@ -244,7 +244,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
     const { confirmAccessLoss } = validate(ConfirmAccessLossSchema, request.query);
     const result = await projectMemberService.removeProjectMember(fastify.prisma, projectId, memberId, request.user.id, confirmAccessLoss);
     if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
-    if (isServiceError(result)) return reply.status(404).send(error(result.error, result.message));
+    if (isServiceError(result)) return reply.status(result.error === "FORBIDDEN" ? 403 : 404).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
 
@@ -276,7 +276,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   });
 
   // POST /projects/:projectId/views
-  fastify.post<{ Params: { projectId: string } }>("/projects/:projectId/views", { preHandler: fastify.requirePermission("PROJECT", "EDIT", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
+  fastify.post<{ Params: { projectId: string } }>("/projects/:projectId/views", { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(CreateProjectViewSchema, request.body);
@@ -290,7 +290,7 @@ export default async function projectsRoute(fastify: FastifyInstance) {
   });
 
   // PATCH /projects/:projectId/views/:viewId
-  fastify.patch<{ Params: { projectId: string; viewId: string } }>("/projects/:projectId/views/:viewId", { preHandler: fastify.requirePermission("PROJECT", "EDIT", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
+  fastify.patch<{ Params: { projectId: string; viewId: string } }>("/projects/:projectId/views/:viewId", { preHandler: fastify.requirePermission("PROJECT", "VIEW", (req) => (req.params as Record<string, string>)["projectId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(UpdateProjectViewSchema, request.body);

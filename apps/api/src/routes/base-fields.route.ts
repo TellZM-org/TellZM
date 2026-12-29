@@ -104,7 +104,7 @@ export default async function baseFieldsRoute(fastify: FastifyInstance) {
         name: data.name,
         type: data.type as FieldType,
         config: data.config as unknown as FieldTypeConfig,
-      });
+      }, request.user.id);
       if (isServiceError(result))
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
 

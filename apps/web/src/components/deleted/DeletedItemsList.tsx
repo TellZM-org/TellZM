@@ -13,6 +13,7 @@ import {
   FileText,
 } from "lucide-react";
 import type { DeletedItemDTO } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { useRestoreItem } from "../../hooks/useDeletedItems";
 
 const TYPE_ICONS: Record<string, typeof Trash2> = {
@@ -143,7 +144,7 @@ export function DeletedItemsList({
                     </td>
                     {showDeletedBy && (
                       <td className="px-3 py-2.5 text-xs text-text-muted">
-                        {item.deletedBy?.name ?? item.deletedBy?.email ?? "—"}
+                        {item.deletedBy ? personName(item.deletedBy) : "—"}
                       </td>
                     )}
                     <td className="px-3 py-2.5">
@@ -162,14 +163,14 @@ export function DeletedItemsList({
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button
+                      {item.mayRestore && <button
                         onClick={() => handleRestore(item)}
                         disabled={restoreMutation.isPending}
                         className="flex items-center gap-1 px-2 py-1 text-xs text-accent hover:bg-accent/10 rounded transition-colors disabled:opacity-50"
                       >
                         <RotateCcw size={10} />
                         Restore
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );

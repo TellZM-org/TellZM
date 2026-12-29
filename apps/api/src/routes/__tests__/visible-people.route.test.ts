@@ -42,7 +42,7 @@ beforeEach(async () => {
   const { workspaceId, owner } = w;
   people = {
     olaf: owner,
-    ada: await w.person("Ada", { type: "ADMIN", view: "workspace" }),
+    ada: await w.person("Ada", { type: "ADMIN" }),
     kim: await w.person("Kim", { view: "own" }),
     sven: await w.person("Sven", { view: "workspace" }),
     mia: await w.person("Mia", { view: "workspace" }),
@@ -106,7 +106,6 @@ const lists: Record<string, (viewer: string) => Promise<string>> = {
   "members of a project": (viewer) => get(viewer, `/projects/${ids.project}/members`),
   "roles in a space": (viewer) => get(viewer, `/spaces/${ids.space}/roles`),
   "members of a space": (viewer) => get(viewer, `/spaces/${ids.space}/members`),
-  "people with an own right in an app": (viewer) => get(viewer, `/apps/${ids.app}/permissions`),
   "choices of a form": (viewer) => get(viewer, `/option-sources/${ids.source}/resolve`),
   "tool list_workspace_members": (viewer) => tool(viewer, "list_workspace_members"),
   "tool list_workspace_roles": (viewer) => tool(viewer, "list_workspace_roles"),
@@ -135,6 +134,12 @@ describe.each(Object.keys(lists))("%s", (name) => {
   });
 });
 
+it("who has an own right in an app is read only by people who may edit it (spec 088)", async () => {
+  const url = `/apps/${ids.app}/permissions`;
+  for (const viewer of [people.gina, people.mia]) await expect(get(viewer, url)).rejects.toThrow("403");
+  expect(named(await get(people.olaf, url))).toContain("sven");
+});
+
 it("the guest does read of themselves, whom to ask, and the colleagues in their projects", async () => {
   for (const name of ["members of the workspace", "tool list_workspace_members", "a team", "choices of a form"]) {
     expect(named(await lists[name]!(people.gina)).sort()).toEqual(["ada", "gina", "kim", "olaf"]);
@@ -151,4 +156,48 @@ it("somebody without a name is Somebody for a guest, and their address for a mem
   };
   expect(await label(people.gina)).toBe("Somebody");
   expect(await label(people.mia)).toMatch(/^Kim-.*@test\.local$/);
+});
+
+describe("a member whose role does not include \"View Members\" (spec 088)", () => {
+  let nora: string;
+  beforeEach(async () => {
+    nora = await w.person("Nora", { view: "workspace" });
+    await prisma.workspaceRole.updateMany({
+      where: { members: { some: { userId: nora } } },
+      data: { capabilities: { ...BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities, view_members: "none" } },
+    });
+    await prisma.user.updateMany({ where: { id: { in: [people.sven, nora] } }, data: { phone: "+15550100" } });
+  });
+
+  type Row = { userId: string; role: string | null; roleId?: string; user: { name: string; email: string; phone: string | null } };
+
+  it("reads the names of all, whom to ask, and everything only of themselves", async () => {
+    const body = await get(nora, `/workspaces/${w.workspaceId}/members`);
+    const rows = (JSON.parse(body) as { data: Row[] }).data;
+    expect(rows.map((row) => row.user.name).sort()).toEqual(["Ada", "Gina", "Kim", "Mia", "Nora", "Olaf", "Sven"]);
+    const of = (id: string) => rows.find((row) => row.userId === id);
+    expect(of(nora)).toMatchObject({ role: "MEMBER", roleId: expect.any(String), user: { email: expect.stringMatching(/^Nora-/), phone: "+15550100" } });
+    expect(of(people.olaf)).toMatchObject({ role: "OWNER" });
+    expect(of(people.ada)).toMatchObject({ role: "ADMIN" });
+    expect(Object.keys(of(people.sven)!).sort()).toEqual(["id", "isActive", "role", "status", "user", "userId"]);
+    expect(of(people.sven)).toMatchObject({ role: null, user: { email: "", phone: null } });
+    expect((body.match(/[a-z0-9.-]+@test\.local/gi) ?? []).filter((address) => !address.startsWith("Nora-"))).toEqual([]);
+  });
+
+  it("gets the same from the assistant", async () => {
+    const answer = JSON.parse(await tool(nora, "list_workspace_members")) as { items?: unknown[]; members?: unknown[] };
+    const rows = (answer.members ?? answer.items ?? []) as { userId: string; role: string | null; joinedAt: string | null }[];
+    expect(rows.map((row) => row.userId).sort()).toEqual([...Object.entries(people).filter(([name]) => name !== "pia").map(([, id]) => id), nora].sort());
+    expect(rows.find((row) => row.userId === people.sven)).toMatchObject({ role: null, joinedAt: null });
+    expect(rows.find((row) => row.userId === people.olaf)).toMatchObject({ role: "OWNER" });
+    expect(rows.find((row) => row.userId === nora)).toMatchObject({ role: "MEMBER", joinedAt: expect.any(String) });
+  });
+
+  it("finds no address in any other list either", async () => {
+    for (const [name, list] of Object.entries(lists)) {
+      if (name === "members of the company" || name === "members of a project") continue;
+      const body = await list(nora);
+      expect((body.match(/[a-z0-9.-]+@test\.local/gi) ?? []).filter((address) => !address.startsWith("Nora-")), name).toEqual([]);
+    }
+  });
 });

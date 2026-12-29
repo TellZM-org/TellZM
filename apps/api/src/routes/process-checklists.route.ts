@@ -56,7 +56,8 @@ export default async function processChecklistsRoute(fastify: FastifyInstance) {
   // and edit another workspace's checklists by id. Resolvers for these models
   // live in the checklist service (they are absent from lib/workspace-guard.ts).
   //
-  // Rights (§2a): read view_processes; template writes edit_processes (the
+  // Rights (§2a): read view_processes; template writes edit_processes,
+  // deleting one delete_processes, both of the maker of the checklist (the
   // services keep their stricter existing admin/owner rule as the backstop);
   // start a run trigger_processes.
   //
@@ -79,10 +80,10 @@ export default async function processChecklistsRoute(fastify: FastifyInstance) {
     },
     rights: {
       "GET /workspaces/:workspaceId/process-checklists": { capability: "view_processes" },
-      "POST /workspaces/:workspaceId/process-checklists": { capability: "edit_processes" },
+      "POST /workspaces/:workspaceId/process-checklists": { capability: "edit_processes", anyReach: "makes something new" },
       "GET /process-checklists/:templateId": { capability: "view_processes" },
-      "PATCH /process-checklists/:templateId": { capability: "edit_processes" },
-      "DELETE /process-checklists/:templateId": { capability: "edit_processes" },
+      "PATCH /process-checklists/:templateId": { capability: "edit_processes", ofOwner: true },
+      "DELETE /process-checklists/:templateId": { capability: "delete_processes", ofOwner: true },
       "POST /process-checklists/:templateId/runs": { capability: "trigger_processes" },
       "GET /workspaces/:workspaceId/process-checklist-runs": { capability: "view_processes" },
       "GET /process-checklist-runs/:runId": { capability: "view_processes" },

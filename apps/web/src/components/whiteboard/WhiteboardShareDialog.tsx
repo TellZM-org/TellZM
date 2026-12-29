@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Globe, Lock, X, Trash2, UserPlus, Users } from "lucide-react";
 import type { Whiteboard, WhiteboardPermLevel, WhiteboardPermSubjectType } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import {
   useWhiteboardPermissions,
   useGrantPermission,
@@ -58,7 +59,7 @@ export function WhiteboardShareDialog({ whiteboard, open, onClose }: Props) {
       if (!m.isActive) continue;
       if (m.userId === whiteboard.ownerId) continue;
       if (grantedSubjectIds.has(`USER:${m.userId}`)) continue;
-      const label = m.user.name ?? m.user.email;
+      const label = personName(m.user);
       if (q && !label.toLowerCase().includes(q) && !m.user.email.toLowerCase().includes(q)) continue;
       out.push({ type: "USER", id: m.userId, label, sub: m.user.email });
     }
@@ -268,7 +269,7 @@ export function WhiteboardShareDialog({ whiteboard, open, onClose }: Props) {
                         const team = teams.find((t) => t.id === g.subjectId);
                         const label =
                           g.subjectType === "USER"
-                            ? member?.user.name ?? member?.user.email ?? "Somebody"
+                            ? personName(member?.user)
                             : g.subjectType === "TEAM"
                             ? team?.name ?? g.subjectId
                             : g.subjectId;

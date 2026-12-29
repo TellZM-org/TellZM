@@ -60,6 +60,7 @@ function detailWith(rules: RuleView[]): WorkflowDetailView {
     lastEditedBy: null,
     lastEditedAt: null,
     rules,
+    waitingAddresses: [],
     approval: { state: "not_needed", elevatedSteps: [] },
     permissions: { canEdit: true, canDelete: true, canApprove: false, canChangeOwner: true },
   };

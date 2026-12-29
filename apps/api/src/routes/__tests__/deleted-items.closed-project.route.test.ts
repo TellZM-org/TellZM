@@ -86,13 +86,17 @@ describe("restoring", () => {
     expect((await restore(w.olaf, "Project", w.deletedProjectId))[0]).toBe(200);
   });
 
-  it("is for the person who deleted it and for admins, and never for guests", async () => {
+  it("is for the person who deleted it and for whoever looks after the bin, and never for guests", async () => {
+    const { capabilities } = await prisma.workspaceRole.findUniqueOrThrow({ where: { id: w.lena.roleId } });
+    await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { ...(capabilities as object), manage_deleted_items: "none" } } });
     await throwAway(w.a, w.gina);
     for (const [type, id] of Object.entries(PARTS)) {
       expect((await restore(w.gina, type, id(w.a)))[0], type).toBe(403);
       expect((await restore(w.lena, type, id(w.a)))[0], type).toBe(403);
     }
     await throwAway(w.a, w.lena);
+    // Whoever deletes a page may edit it.
+    await prisma.pagePermission.create({ data: { pageId: w.a.pageId, subjectType: "user", subjectId: w.lena.id, level: "edit", grantedById: w.olaf.id } });
     for (const [type, id] of Object.entries(PARTS)) expect((await restore(w.lena, type, id(w.a)))[0], type).toBe(200);
     // Not in the bin any more.
     for (const [type, id] of Object.entries(PARTS)) expect((await restore(w.lena, type, id(w.a)))[0], type).toBe(404);

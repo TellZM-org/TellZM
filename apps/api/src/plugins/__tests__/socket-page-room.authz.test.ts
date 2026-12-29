@@ -663,7 +663,7 @@ describe("page:awareness", () => {
     for (const relayed of statesOf(toEditor).slice(1)) expect(relayed["user"]).toEqual({ id: world.a.member.id, name: world.a.member.name });
   });
 
-  it("T104: a person without a name is shown by their email", async () => {
+  it("T104: a person without a name is shown without their address (spec 088)", async () => {
     await prisma.user.update({ where: { id: world.a.member.id }, data: { name: null } });
     const editor = await connect(world.a.owner, world.a.workspace.id);
     const viewer = await connect(world.a.member, world.a.workspace.id);
@@ -672,7 +672,7 @@ describe("page:awareness", () => {
     const toEditor = collect<{ pageId: string; update: Uint8Array }>(editor, "page:awareness");
     viewer.emit("page:awareness", { pageId, update: awarenessAs({ id: "x", name: "Mallory" }, null) });
     await waitFor(() => toEditor.length === 1, "the relay");
-    expect(statesOf(toEditor)[0]?.["user"]).toEqual({ id: world.a.member.id, name: world.a.member.email });
+    expect(statesOf(toEditor)[0]?.["user"]).toEqual({ id: world.a.member.id, name: "Someone" });
   });
 
   for (const how of ["disconnects", "leaves the page", "loses access to the page"] as const) {

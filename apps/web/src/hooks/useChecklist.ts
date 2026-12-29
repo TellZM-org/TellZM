@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 
 type ChecklistItem = {
@@ -16,6 +16,13 @@ type ChecklistItem = {
 // Most checklist data lives inside the parent task query (`["task", id]`).
 // These mutations optimistically patch that cache so the UI updates instantly.
 
+function patchItem(qc: QueryClient, taskId: string, itemId: string, change: (item: ChecklistItem) => Partial<ChecklistItem>): void {
+  qc.setQueryData<Record<string, unknown>>(["task", taskId], (task) => {
+    const items = task?.["checklistItems"] as ChecklistItem[] | undefined;
+    return items ? { ...task, checklistItems: items.map((item) => (item.id === itemId ? { ...item, ...change(item) } : item)) } : task;
+  });
+}
+
 export function useToggleChecklistItem(taskId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -23,21 +30,10 @@ export function useToggleChecklistItem(taskId: string) {
       api.patch<ChecklistItem>(`/tasks/${taskId}/checklist/${itemId}`, { isCompleted }),
     onMutate: async ({ itemId, isCompleted }) => {
       await qc.cancelQueries({ queryKey: ["task", taskId] });
-      const prev = qc.getQueryData<Record<string, unknown>>(["task", taskId]);
-      if (prev) {
-        const items = (prev["checklistItems"] as ChecklistItem[] | undefined) ?? [];
-        qc.setQueryData(["task", taskId], {
-          ...prev,
-          checklistItems: items.map((i) =>
-            i.id === itemId ? { ...i, isCompleted } : i,
-          ),
-        });
-      }
-      return { prev };
+      patchItem(qc, taskId, itemId, () => ({ isCompleted }));
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(["task", taskId], ctx.prev);
-    },
+    // Only this item goes back: others can be on their way at the same time.
+    onError: (_err, { itemId, isCompleted }) => patchItem(qc, taskId, itemId, (item) => (item.isCompleted === isCompleted ? { isCompleted: !isCompleted } : {})),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["task", taskId] });
     },
@@ -51,21 +47,10 @@ export function useToggleChecklistItemMandatory(taskId: string) {
       api.patch<ChecklistItem>(`/tasks/${taskId}/checklist/${itemId}`, { mandatory }),
     onMutate: async ({ itemId, mandatory }) => {
       await qc.cancelQueries({ queryKey: ["task", taskId] });
-      const prev = qc.getQueryData<Record<string, unknown>>(["task", taskId]);
-      if (prev) {
-        const items = (prev["checklistItems"] as ChecklistItem[] | undefined) ?? [];
-        qc.setQueryData(["task", taskId], {
-          ...prev,
-          checklistItems: items.map((i) =>
-            i.id === itemId ? { ...i, mandatory } : i,
-          ),
-        });
-      }
-      return { prev };
+      patchItem(qc, taskId, itemId, () => ({ mandatory }));
     },
-    onError: (_err, _vars, ctx) => {
-      if (ctx?.prev) qc.setQueryData(["task", taskId], ctx.prev);
-    },
+    // Only this item goes back: others can be on their way at the same time.
+    onError: (_err, { itemId, mandatory }) => patchItem(qc, taskId, itemId, (item) => (item.mandatory === mandatory ? { mandatory: !mandatory } : {})),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["task", taskId] });
     },

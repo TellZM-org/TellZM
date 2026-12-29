@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { CANNOT_SEE_TASK, taskPath } from "@axon/shared-types";
-import { checkPermission } from "./permission-check.js";
+import { unlessApproved, type ApprovedAuthority } from "./workflow/approved-authority.js";
 import { openTask, whoCanOpen } from "./project-access/index.js";
 import { dispatchNotification } from "./notification-dispatcher.service.js";
 import type { TaskChange, TaskSnapshot } from "./task-events.js";
@@ -14,8 +14,8 @@ import { appUrl } from "../lib/public-urls.js";
 //
 // Access (contracts/api.md "Task watchers"):
 //   - list, and watch for yourself: you must see the task, through its project or an assignment (spec 086).
-//   - watch someone else, or unwatch someone else: the task must be visible to you and you need
-//     edit access to it (not a GUEST, and the project's EDIT level).
+//   - watch someone else, or unwatch someone else: that is a change of the task and needs
+//     "Edit Tasks" with a reach that covers it (spec 088).
 //   - the person added must be an active member who can see the task; otherwise the answer is CANNOT_SEE_TASK.
 // A task that is in the trash, or one the caller cannot see, answers NOT_FOUND, the same as a missing task.
 
@@ -29,6 +29,8 @@ export type WatcherFailure = {
 export type WatcherOptions = {
   /** The request's socket, excluded from the live event. Absent for a workflow action. */
   senderSocketId?: string;
+  /** An admin approved the workflow step (spec 080). */
+  authority?: ApprovedAuthority;
 };
 
 /** A change a watcher is told about. One notification per watcher per call, however many changes it lists. */
@@ -38,7 +40,6 @@ export type WatchedChange =
   | { kind: "comment" };
 
 type TaskRef = { id: string; workspaceId: string; projectId: string };
-type Access = { task: TaskRef; member: { role: string } };
 
 const WATCHER_SELECT = {
   userId: true,
@@ -48,12 +49,6 @@ const WATCHER_SELECT = {
 
 function toWatcher(row: { userId: string; createdAt: Date; user: { name: string | null } }): TaskWatcherDTO {
   return { userId: row.userId, name: row.user.name, createdAt: row.createdAt };
-}
-
-/** Edit access, as the task writes check it: not a GUEST, and the project's EDIT level. */
-async function canEdit(prisma: PrismaClient, access: Access, userId: string): Promise<boolean> {
-  if (access.member.role === "GUEST") return false;
-  return checkPermission(prisma, userId, access.task.workspaceId, "PROJECT", "EDIT", access.task.projectId);
 }
 
 /**
@@ -97,11 +92,12 @@ export async function watchTask(
   userId: string = actorId,
   opts: WatcherOptions = {},
 ): Promise<{ data: TaskWatcherDTO } | WatcherFailure> {
-  const access = await openTask(prisma, taskId, actorId, "read");
+  // Everybody follows for themselves. For somebody else it is a change of the task.
+  const purpose = userId === actorId ? "read" : unlessApproved("edit_tasks", opts.authority);
+  const access = await openTask(prisma, taskId, actorId, purpose);
   if ("error" in access) return access;
 
   if (userId !== actorId) {
-    if (!(await canEdit(prisma, access, actorId))) return { error: "FORBIDDEN", message: "Insufficient permissions" };
     if (!(await whoCanOpen(prisma, access.task.workspaceId, [userId], { taskId })).has(userId)) {
       return { error: CANNOT_SEE_TASK, message: "That person cannot see this task" };
     }
@@ -118,7 +114,7 @@ export async function watchTask(
 }
 
 /**
- * Removes a watcher. The task must be visible to you; for someone else you also need edit access. Removing a watch that is not there is not an error.
+ * Removes a watcher. The task must be visible to you; for someone else you also need the right to edit it. Removing a watch that is not there is not an error.
  */
 export async function unwatchTask(
   prisma: PrismaClient,
@@ -128,11 +124,11 @@ export async function unwatchTask(
   opts: WatcherOptions = {},
 ): Promise<{ data: { deleted: true } } | WatcherFailure> {
   // Your own watch can also be taken off a task in the trash.
-  const access = await openTask(prisma, taskId, actorId, "read", userId === actorId ? { withDeleted: true } : {});
+  const access =
+    userId === actorId
+      ? await openTask(prisma, taskId, actorId, "read", { withDeleted: true })
+      : await openTask(prisma, taskId, actorId, "edit_tasks");
   if ("error" in access) return access;
-  if (userId !== actorId && !(await canEdit(prisma, access, actorId))) {
-    return { error: "FORBIDDEN", message: "Insufficient permissions" };
-  }
 
   await prisma.taskWatcher.deleteMany({ where: { taskId, userId } });
   await publishWatchers(prisma, access.task, opts);

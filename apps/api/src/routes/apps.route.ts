@@ -104,7 +104,7 @@ export default async function appsRoute(fastify: FastifyInstance) {
     const reader = await appReader(fastify.prisma, ctx.userId, app.workspaceId);
     const [components, wires] = await Promise.all([
       componentService.listComponents(fastify.prisma, request.params.appId, reader),
-      wireService.listWires(fastify.prisma, request.params.appId, reader),
+      wireService.listWires(fastify.prisma, request.params.appId, reader, result.data.canEdit),
     ]);
     return reply.send(success({ ...result.data, components, wires }));
   });
@@ -118,6 +118,24 @@ export default async function appsRoute(fastify: FastifyInstance) {
     if (!result.ok) return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));
     return reply.send(success(result.data));
   });
+
+  // What deleting the app would delete with it, and what stays because the person may not delete it (spec 088).
+  fastify.get<{ Params: { appId: string }; Querystring: { cascadePrimitives?: string } }>(
+    "/apps/:appId/deletion-preview",
+    async (request, reply) => {
+      const app = await fastify.prisma.app.findUnique({ where: { id: request.params.appId }, select: { workspaceId: true } });
+      if (!app) return reply.status(404).send(error("NOT_FOUND", "Not found"));
+      const ctx = await resolveCaller(fastify, request, app.workspaceId);
+      if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
+      const cascade = request.query.cascadePrimitives ?? "none";
+      if (cascade !== "none" && cascade !== "created-by-app" && cascade !== "all") {
+        return reply.status(400).send(error("VALIDATION_ERROR", "cascadePrimitives must be 'none' | 'created-by-app' | 'all'"));
+      }
+      const result = await appService.appDeletionPreview(fastify.prisma, request.params.appId, { cascadePrimitives: cascade }, ctx);
+      if (!result.ok) return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));
+      return reply.send(success(result.data));
+    },
+  );
 
   fastify.delete<{ Params: { appId: string }; Querystring: { cascadePrimitives?: string } }>(
     "/apps/:appId",
@@ -367,6 +385,24 @@ export default async function appsRoute(fastify: FastifyInstance) {
     return reply.send(success(result.data));
   });
 
+  fastify.get<{ Params: { appId: string; instanceId: string }; Querystring: { cascadePrimitives?: string } }>(
+    "/apps/:appId/instances/:instanceId/deletion-preview",
+    async (request, reply) => {
+      const app = await fastify.prisma.app.findUnique({ where: { id: request.params.appId }, select: { workspaceId: true } });
+      if (!app) return reply.status(404).send(error("NOT_FOUND", "Not found"));
+      const ctx = await resolveCaller(fastify, request, app.workspaceId);
+      if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
+      const cascade = request.query.cascadePrimitives ?? "none";
+      if (cascade !== "none" && cascade !== "all") {
+        return reply.status(400).send(error("VALIDATION_ERROR", "cascadePrimitives must be 'none' | 'all'"));
+      }
+      const { appId, instanceId } = request.params;
+      const result = await instanceService.instanceDeletionPreview(fastify.prisma, appId, instanceId, cascade, ctx);
+      if (!result.ok) return reply.status(httpFor(result.error.code)).send(error(result.error.code, result.error.message));
+      return reply.send(success(result.data));
+    },
+  );
+
   // ─── Permissions overrides (US4) ─────────────────────────────────────
 
   fastify.get<{ Params: { appId: string } }>("/apps/:appId/permissions", async (request, reply) => {
@@ -374,6 +410,8 @@ export default async function appsRoute(fastify: FastifyInstance) {
     if (!app) return reply.status(404).send(error("NOT_FOUND", "Not found"));
     const ctx = await resolveCaller(fastify, request, app.workspaceId);
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
+    const seen = await appService.loadAppForEdit(fastify.prisma, request.params.appId, ctx);
+    if (!seen.ok) return reply.status(httpFor(seen.error.code)).send(error(seen.error.code, seen.error.message));
     const data = await permissionOverrideService.listPermissions(
       fastify.prisma,
       { id: request.params.appId, workspaceId: app.workspaceId },
@@ -480,6 +518,8 @@ export default async function appsRoute(fastify: FastifyInstance) {
     if (!app) return reply.status(404).send(error("NOT_FOUND", "Not found"));
     const ctx = await resolveCaller(fastify, request, app.workspaceId);
     if ("error" in ctx) return reply.status(ctx.status).send(error(ctx.error.code, ctx.error.message));
+    const seen = await appService.loadAppForEdit(fastify.prisma, request.params.appId, ctx);
+    if (!seen.ok) return reply.status(httpFor(seen.error.code)).send(error(seen.error.code, seen.error.message));
     if (!request.query.sourceEvent) {
       return reply.status(400).send(error("VALIDATION_ERROR", "sourceEvent query param required"));
     }

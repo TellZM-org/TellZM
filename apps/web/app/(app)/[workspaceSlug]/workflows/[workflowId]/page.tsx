@@ -22,6 +22,7 @@ import { useToast } from "../../../../../src/components/ui/Toast";
 import { WorkflowHeader } from "../../../../../src/components/workflows/WorkflowHeader";
 import { WorkflowUsageMeter } from "../../../../../src/components/workflows/WorkflowUsageMeter";
 import { ApprovalBanner } from "../../../../../src/components/workflows/approvals/ApprovalBanner";
+import { WaitingAddresses } from "../../../../../src/components/workflows/approvals/WaitingAddresses";
 import { WorkflowCanvas } from "../../../../../src/components/workflows/canvas/WorkflowCanvas";
 import { TestPanel } from "../../../../../src/components/workflows/canvas/TestPanel";
 import type { CanvasModel, Selection } from "../../../../../src/components/workflows/canvas/model";
@@ -320,6 +321,7 @@ export default function WorkflowDetailPage(props: { params: Promise<{ workspaceS
         canApprove={detail.permissions.canApprove}
         approvalsHref={`${listPath}/approvals`}
       />
+      <WaitingAddresses workflowId={detail.id} addresses={detail.waitingAddresses} />
 
       {stale && (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-border bg-warning/10 px-6 py-2 text-sm text-text">

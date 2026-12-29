@@ -2,6 +2,7 @@
  * Spec 081 T061 to T065: the rules of an installation, where everybody belongs to one company, through the
  * services people use. The ports are the community ones; the last part sets a cloud-like one.
  */
+import type { ConfirmLeavingInput } from "@axon/shared-types";
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../../__tests__/setup.js";
@@ -165,14 +166,18 @@ describe("an invitation to a workspace", () => {
 
 describe("taking somebody out of the company", () => {
   it.each([
-    ["removed", (c: string, u: string, by: string) => removeMember(prisma, c, u, by)],
-    ["switched off", (c: string, u: string, by: string) => updateMember(prisma, c, u, { isActive: false }, by)],
+    ["removed", (c: string, u: string, by: string, confirm: ConfirmLeavingInput) => removeMember(prisma, c, u, by, null, confirm)],
+    ["switched off", (c: string, u: string, by: string, confirm: ConfirmLeavingInput) => updateMember(prisma, c, u, { isActive: false, ...confirm }, by)],
   ])("%s: they lose the account and every workspace; an administrator can restore them", async (_name, takeOut) => {
     const { owner, companyId, workspaceId } = await installation();
     const user = await member(companyId);
     await prisma.workspaceMember.create({ data: { workspaceId, userId: user.id, role: "MEMBER", isActive: true } });
 
-    expect(await takeOut(companyId, user.id, owner.id)).toHaveProperty("data");
+    // The workspaces are shown first, before the account ends.
+    const asked = await takeOut(companyId, user.id, owner.id, {});
+    if (!("error" in asked) || asked.error !== "LEAVES_WORKSPACES") throw new Error(JSON.stringify(asked));
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).deletedAt).toBeNull();
+    expect(await takeOut(companyId, user.id, owner.id, { confirmWorkspaces: asked.details.fingerprint })).toHaveProperty("data");
 
     const row = { where: { workspaceId_userId: { workspaceId, userId: user.id } }, select: { isActive: true } };
     expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).deletedAt).not.toBeNull();

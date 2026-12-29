@@ -14,6 +14,7 @@ import * as engineService from "../../form-process/engine.service.js";
 import * as draftService from "../../form-process/draft.service.js";
 import { suggestDefaultNameTemplate, renderNameTemplate, extractFieldRefs } from "../../../lib/name-template.js";
 import type { DraftFieldUpdate } from "@axon/shared-types";
+import { toolError } from "../errors.js";
 
 export function getFormProcessTools(): ToolDefinition[] {
   return [
@@ -30,7 +31,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         const r = await templateService.listTemplates(ctx.prisma, ctx.connection.workspaceId, { status: stringArg(args, "status") });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -48,7 +49,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await templateService.getTemplate(ctx.prisma, args.template_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -108,7 +109,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           ctx.prisma, ctx.connection.workspaceId, ctx.connection.userId,
           args.spec as any, boolArg(args, "dry_run") ?? false,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -132,7 +133,7 @@ export function getFormProcessTools(): ToolDefinition[] {
         const r = await templateService.updateFromSpec(
           ctx.prisma, args.template_id as string, ctx.connection.userId, args.spec as any, boolArg(args, "dry_run") ?? false,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -208,7 +209,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await templateService.publishTemplate(ctx.prisma, args.template_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -226,7 +227,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await templateService.archiveTemplate(ctx.prisma, args.template_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -259,7 +260,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           joinBehaviour: stringArg(args, "join_behaviour") as any,
           isTerminal: boolArg(args, "is_terminal"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -290,7 +291,7 @@ export function getFormProcessTools(): ToolDefinition[] {
         const r = await templateService.updateNode(
           ctx.prisma, args.template_id as string, args.node_ref as string, ctx.connection.userId, updates as any,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -308,7 +309,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await templateService.deleteNode(ctx.prisma, args.template_id as string, args.node_ref as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -338,7 +339,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           condition: args.condition as any,
           invalidatesDownstream: args.invalidates_downstream as string[],
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -363,7 +364,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           trigger: stringArg(args, "trigger") as any, kind: stringArg(args, "kind") as any,
           condition: args.condition as any, invalidatesDownstream: args.invalidates_downstream as string[],
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -381,7 +382,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await templateService.deleteEdge(ctx.prisma, args.template_id as string, args.from_ref as string, args.to_ref as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -405,7 +406,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           templateId: stringArg(args, "template_id"), status: stringArg(args, "status"),
           limit: numberArg(args, "limit"), cursor: stringArg(args, "cursor"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -423,7 +424,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessInstanceInWorkspace(ctx, args.instance_id as string);
         const r = await engineService.getInstance(ctx.prisma, args.instance_id as string, ctx.connection.userId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -446,7 +447,7 @@ export function getFormProcessTools(): ToolDefinition[] {
         const r = await engineService.triggerInstance(
           ctx.prisma, args.template_id as string, ctx.connection.userId, (args.values ?? {}) as Record<string, unknown>,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -496,7 +497,7 @@ export function getFormProcessTools(): ToolDefinition[] {
             (args.submission_id as string) ?? "admin-override", (args.values ?? {}) as Record<string, unknown>,
             stringArg(args, "comment"),
           );
-          if ("error" in r) throw new Error(r.message);
+          if ("error" in r) throw toolError(r);
           return r.data;
         }
         if (action === "reject") {
@@ -504,12 +505,12 @@ export function getFormProcessTools(): ToolDefinition[] {
             ctx.prisma, args.instance_id as string, args.node_ref as string,
             args.to_node_ref as string, ctx.connection.userId, stringArg(args, "comment"),
           );
-          if ("error" in r) throw new Error(r.message);
+          if ("error" in r) throw toolError(r);
           return r.data;
         }
         if (action === "cancel") {
-          const r = await engineService.cancelInstance(ctx.prisma, args.instance_id as string);
-          if ("error" in r) throw new Error(r.message);
+          const r = await engineService.cancelInstanceBy(ctx.prisma, args.instance_id as string, ctx.connection.userId);
+          if ("error" in r) throw toolError(r);
           return r.data;
         }
         throw new Error(`Unknown action: ${action}`);
@@ -528,8 +529,8 @@ export function getFormProcessTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         await assertProcessInstanceInWorkspace(ctx, args.instance_id as string);
-        const r = await engineService.cancelInstance(ctx.prisma, args.instance_id as string);
-        if ("error" in r) throw new Error(r.message);
+        const r = await engineService.cancelInstanceBy(ctx.prisma, args.instance_id as string, ctx.connection.userId);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -549,7 +550,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessDraftInWorkspace(ctx, args.draft_id as string);
         const r = await draftService.getDraftById(ctx.prisma, args.draft_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -572,7 +573,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           args.template_id as string,
           ctx.connection.userId,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -615,7 +616,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           ctx.connection.userId,
           fields,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -637,7 +638,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           args.draft_id as string,
           ctx.connection.userId,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -659,7 +660,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           args.draft_id as string,
           ctx.connection.userId,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -685,7 +686,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           args.node_ref as string,
           ctx.connection.userId,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -740,7 +741,7 @@ export function getFormProcessTools(): ToolDefinition[] {
             comment: stringArg(args, "comment"),
           },
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -762,7 +763,7 @@ export function getFormProcessTools(): ToolDefinition[] {
           args.instance_id as string,
           ctx.connection.userId,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -793,7 +794,7 @@ export function getFormProcessTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertProcessTemplateInWorkspace(ctx, args.template_id as string);
         const r = await engineService.simulateRun(ctx.prisma, args.template_id as string, args.steps as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },

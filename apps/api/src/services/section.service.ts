@@ -1,12 +1,14 @@
 import type { PrismaClient } from "@prisma/client";
 import type { CreateSectionInput, UpdateSectionInput } from "@axon/shared-types";
 import { asMissing, openProject } from "./project-access/index.js";
+import { refuseForeignTeam } from "./team.service.js";
+import { isActiveWorkspaceMember } from "./workspace-membership.service.js";
 
 async function openSection(prisma: PrismaClient, sectionId: string, userId: string) {
   const missing = { error: "NOT_FOUND" as const, message: "Section not found" };
   const section = await prisma.section.findUnique({ where: { id: sectionId }, select: { id: true, projectId: true } });
   if (section === null) return missing;
-  const access = await openProject(prisma, section.projectId, userId, "change");
+  const access = await openProject(prisma, section.projectId, userId, "manage_sections");
   return "error" in access ? asMissing(access, missing.message) : { section, ...access };
 }
 
@@ -21,11 +23,12 @@ export async function createSection(
   prisma: PrismaClient,
   projectId: string,
   userId: string,
-  data: CreateSectionInput,
+  data: CreateSectionInput & { teamId?: string },
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "manage_sections");
   if ("error" in access) return access;
-  const refusal = await parentRefusal(prisma, projectId, data.parentSectionId);
+  const refusal =
+    (await parentRefusal(prisma, projectId, data.parentSectionId)) ?? (await refuseForeignTeam(prisma, access.project.workspaceId, data.teamId));
   if (refusal !== null) return refusal;
 
   // Append the new section after the last one at the same level, rather than
@@ -50,6 +53,7 @@ export async function createSection(
       sortOrder,
       parentSectionId,
       isMilestone: data.isMilestone ?? false,
+      teamId: data.teamId,
     },
     include: { _count: { select: { tasks: true } } },
   });
@@ -82,8 +86,13 @@ export async function updateSection(
 ) {
   const access = await openSection(prisma, sectionId, userId);
   if ("error" in access) return access;
-  const refusal = await parentRefusal(prisma, access.project.id, data.parentSectionId, sectionId);
+  const refusal =
+    (await parentRefusal(prisma, access.project.id, data.parentSectionId, sectionId)) ??
+    (await refuseForeignTeam(prisma, access.project.workspaceId, data.teamId));
   if (refusal !== null) return refusal;
+  if (data.assigneeId && !(await isActiveWorkspaceMember(prisma, access.project.workspaceId, data.assigneeId))) {
+    return { error: "NOT_FOUND" as const, message: "Person not found" };
+  }
 
   // If parentSectionId is changing, also retarget tasks that live under this
   // section (as a milestone/sub-section) so their `sectionId` matches the
@@ -145,7 +154,7 @@ export async function reorderSections(
   userId: string,
   sections: { id: string; sortOrder: number }[],
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "manage_sections");
   if ("error" in access) return access;
 
   // Verify all sections belong to this project

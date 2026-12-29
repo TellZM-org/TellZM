@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { personName } from "../../../lib/person-name";
 import { useProjects } from "../../../hooks/useProjects";
 import { useWorkspaceMembers } from "../../../hooks/useWorkspace";
 import { useSections } from "../../../hooks/useSections";
@@ -30,7 +31,7 @@ export function namesFrom(
     listOf(members)
       // Only people who are in the workspace now, as the member picker offers them.
       .filter((member) => member.status === "active")
-      .map((member) => [member.user.id, member.user.name || member.user.email] as const),
+      .map((member) => [member.user.id, personName(member.user)] as const),
   );
   return {
     project: (id) => projectNames.get(id),

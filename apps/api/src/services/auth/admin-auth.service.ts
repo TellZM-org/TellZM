@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { CompanySignInSettingsResponse } from "@axon/shared-types";
 import type { Redis } from "ioredis";
 import { PRODUCT_NAME } from "@axon/shared-types";
@@ -14,6 +14,13 @@ import { endAllSessions } from "./session.service.js";
 import { disableTwoStep } from "./totp.service.js";
 
 const ADMIN_LINK_VALID_MS = 24 * 60 * 60 * 1000;
+
+const OWNS_SHARED_WORKSPACE = {
+  role: "OWNER",
+  isActive: true,
+  inviteTokenHash: null,
+  workspace: { isPersonal: false, deletedAt: null },
+} satisfies Prisma.WorkspaceMemberWhereInput;
 
 export type AdminAuthErrorCode =
   | "NOT_FOUND"
@@ -130,6 +137,20 @@ async function guardMemberTarget(
   for (const other of elsewhere) {
     const held = await assertCompanyAdmin(db, other.companyId, actorId);
     if ("error" in held || (other.role === "OWNER" && held.role !== "OWNER")) return refusal;
+  }
+  // The owner of a shared workspace answers only to the owner of the company it belongs to (spec 088).
+  const owned = await db.workspaceMember.findMany({
+    where: { userId: targetUserId, ...OWNS_SHARED_WORKSPACE },
+    select: { workspace: { select: { companyId: true } } },
+  });
+  for (const ownedCompanyId of new Set([...(owned.length > 0 ? [companyId] : []), ...owned.map(({ workspace }) => workspace.companyId)])) {
+    const held = await assertCompanyAdmin(db, ownedCompanyId, actorId);
+    if ("error" in held || held.role !== "OWNER") {
+      return {
+        error: "AUTH_ADMIN_CANNOT_ACT_ON_OWNER",
+        message: "This person owns a shared workspace. Only the owner of the company can reset their sign-in.",
+      };
+    }
   }
 
   return { actorRole: admin.role, target };

@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { Loader2, UserCheck, X } from "lucide-react";
 import type { TransferRootType } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useTransferPreview, useTransferOwnership } from "../../hooks/useOwnershipTransfer";
 
@@ -83,7 +84,7 @@ export function TransferOwnershipDialog({
         <option value="">Choose a member…</option>
         {candidates.map((m) => (
           <option key={m.userId} value={m.userId}>
-            {m.user?.name ?? m.user?.email ?? m.userId}
+            {personName(m.user)}
           </option>
         ))}
       </select>

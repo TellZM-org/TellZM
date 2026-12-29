@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient, WorkflowApproval } from "@prisma/client";
 import { workflowV2 } from "@axon/shared-types";
 import { z } from "zod";
 import { reportError } from "../../lib/instrument.js";
+import { administratorWhere, isAdministrator } from "../administrators.js";
 import { dispatchNotification } from "../notification-dispatcher.service.js";
 import { publishWorkflowUpdated } from "./socket-emit.js";
 import {
@@ -24,11 +25,6 @@ import {
 //   3. otherwise the latest APPROVED approval of the workflow (a change is waiting);
 //   4. otherwise null: the workflow never got an approval for elevated steps, and it does not run.
 // The runner's checkStep lifts a refusal only for a step the approval in force lists (approvedStepFor).
-
-/** Who is an admin: an active OWNER or ADMIN of the workspace (the rule of spec 080, R6). */
-export function isAdminRole(role: string): boolean {
-  return role === "OWNER" || role === "ADMIN";
-}
 
 /** Anything that takes the database: the client, or the transaction a save runs in. */
 export type Db = Prisma.TransactionClient;
@@ -130,15 +126,6 @@ export function contentHashOf(definition: DefinitionSnapshot): string {
     rules: definition.rules,
   });
   return createHash("sha256").update(canonical).digest("hex");
-}
-
-/** Whether a user is an active admin of the workspace. */
-export async function isAdminOf(db: Db, workspaceId: string, userId: string): Promise<boolean> {
-  const member = await db.workspaceMember.findFirst({
-    where: { workspaceId, userId, isActive: true },
-    select: { role: true },
-  });
-  return member !== null && isAdminRole(member.role);
 }
 
 /** A stored definition with its hash, as the approval rows key it. */
@@ -351,9 +338,9 @@ export async function requestOrClear(
   };
   const contentHash = contentHashOf(definition);
 
-  const ownerIsAdmin = await isAdminOf(db, workflow.workspaceId, workflow.ownerId);
+  const ownerIsAdmin = await isAdministrator(db, { workspaceId: workflow.workspaceId, userId: workflow.ownerId });
   const saverIsAdmin =
-    saverId === workflow.ownerId ? ownerIsAdmin : await isAdminOf(db, workflow.workspaceId, saverId);
+    saverId === workflow.ownerId ? ownerIsAdmin : await isAdministrator(db, { workspaceId: workflow.workspaceId, userId: saverId });
   const needsDecision = analysis.elevated.length > 0 && !(ownerIsAdmin && saverIsAdmin);
 
   if (!needsDecision) {
@@ -616,7 +603,7 @@ export async function listApprovals(
   userId: string,
   status: workflowV2.ApprovalStatus,
 ): Promise<{ data: workflowV2.ApprovalSummary[] } | ApprovalFailure> {
-  if (!(await isAdminOf(db, workspaceId, userId))) {
+  if (!(await isAdministrator(db, { workspaceId, userId }))) {
     return { error: "FORBIDDEN", message: "Only an admin can see workflow approvals" };
   }
   const rows = await db.workflowApproval.findMany({
@@ -640,7 +627,7 @@ async function decide(
     select: { id: true, workspaceId: true, projectId: true, ownerId: true, name: true },
   });
   if (workflow === null) return { error: "NOT_FOUND", message: "Workflow not found" };
-  if (!(await isAdminOf(prisma, workflow.workspaceId, input.adminId))) {
+  if (!(await isAdministrator(prisma, { workspaceId: workflow.workspaceId, userId: input.adminId }))) {
     return { error: "FORBIDDEN", message: "Only an admin can decide a workflow approval" };
   }
   const approval = await prisma.workflowApproval.findFirst({
@@ -722,9 +709,7 @@ async function notifyAdmins(prisma: PrismaClient, workflow: NamedWorkflowRef, ap
   const [admins, workspace] = await Promise.all([
     prisma.workspaceMember.findMany({
       where: {
-        workspaceId: workflow.workspaceId,
-        role: { in: ["OWNER", "ADMIN"] },
-        isActive: true,
+        ...administratorWhere(workflow.workspaceId),
         user: { deletedAt: null, isDemoUser: false },
       },
       select: { userId: true },

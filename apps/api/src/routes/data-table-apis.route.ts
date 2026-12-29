@@ -241,6 +241,19 @@ export default async function dataTableApisRoute(fastify: FastifyInstance) {
     },
   );
 
+  // POST /data-table-apis/:id/take-over — an owner or admin becomes the person it writes for (spec 088).
+  fastify.post<{ Params: { id: string } }>(
+    "/data-table-apis/:id/take-over",
+    async (request, reply) => {
+      if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
+      const result = await svc.takeOverDataTableApi(fastify.prisma, request.user.id, request.params.id);
+      if (isServiceError(result)) {
+        return reply.status(statusFor(result.error)).send(error(result.error, result.message));
+      }
+      return reply.send(success(result.data));
+    },
+  );
+
   // GET /workspaces/:workspaceId/data-table-apis — admin-wide listing
   // (FR-011). Workspace admins only.
   fastify.get<{ Params: { workspaceId: string } }>(

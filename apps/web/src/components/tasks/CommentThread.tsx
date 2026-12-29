@@ -3,11 +3,14 @@
 import { useState } from "react";
 import { MessageSquare, Activity, Edit2, Trash2, Workflow } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { personName } from "../../lib/person-name";
 import { useTaskActivity, type TaskActivityEntry } from "../../hooks/useTaskActivity";
 import { useTaskComments, useTaskCommentMutations, type WrittenComment } from "../../hooks/useTaskComments";
 import { NotToldNotice } from "../access/PersonSees";
-import { useViewOnly } from "../access/ViewOnly";
+import { useGuest } from "../access/ViewOnly";
 import { isTiptapDoc, richTextToHtml, richTextToPlain } from "../../lib/rich-text";
+import { errorText } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
 import { taskCommentEditState } from "../../lib/task-comment-body";
 import { TaskCommentInput } from "./TaskCommentInput";
 
@@ -69,7 +72,9 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
   const [editingId, setEditingId] = useState<string | null>(null);
   const [notTold, setNotTold] = useState<NonNullable<WrittenComment["notTold"]>>([]);
 
-  const isViewOnly = useViewOnly();
+  // Everybody who sees the task takes part, also without the right to edit it (spec 088, FR-018).
+  const isGuest = useGuest();
+  const { toast } = useToast();
   const commentsQuery = useTaskComments(taskId);
   const comments = commentsQuery.data ?? [];
   // The full activity (with actor info) is read the first time the tab is open. Until it lands,
@@ -85,16 +90,16 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
       const written = await writes.edit.mutateAsync({ commentId, body });
       setNotTold(written.notTold ?? []);
       setEditingId(null);
-    } catch {
-      // silent
+    } catch (err) {
+      toast("error", errorText(err, "The comment could not be saved. Try again."));
     }
   };
 
   const handleDelete = async (commentId: string) => {
     try {
       await writes.remove.mutateAsync(commentId);
-    } catch {
-      // TODO: show toast on error
+    } catch (err) {
+      toast("error", errorText(err, "The comment could not be deleted. Try again."));
     }
   };
 
@@ -125,11 +130,11 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
           {comments.map((comment) => (
             <div key={comment.id} className="flex gap-2 group">
               <div className="w-7 h-7 rounded-full bg-accent flex items-center justify-center text-white text-[10px] font-bold shrink-0 mt-0.5">
-                {(comment.author.name ?? "?")[0]?.toUpperCase()}
+                {personName(comment.author)[0]?.toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-text">{comment.author.name ?? "Unknown"}</span>
+                  <span className="text-sm font-medium text-text">{personName(comment.author)}</span>
                   <span className="text-xs text-text-muted">
                     {formatDistanceToNow(new Date(comment.createdAt), { addSuffix: true })}
                   </span>
@@ -156,7 +161,7 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
                 ) : (
                   <p className="text-sm text-text mt-0.5">{typeof comment.body === "string" ? comment.body : richTextToPlain(comment.body)}</p>
                 )}
-                {!isViewOnly && comment.author.id === currentUserId && editingId !== comment.id && (
+                {!isGuest && comment.author.id === currentUserId && editingId !== comment.id && (
                   <div className="flex gap-2 mt-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
                     {taskCommentEditState(comment.body) && (
                       <button
@@ -178,7 +183,7 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
           <NotToldNotice people={notTold} projectId={projectId} workspaceId={workspaceId} />
 
           {/* Comment input */}
-          {isViewOnly ? (
+          {isGuest ? (
             comments.length === 0 && <p className="text-xs text-text-muted">No comments yet</p>
           ) : (
             <div className="flex gap-2 mt-4">
@@ -236,8 +241,8 @@ export function CommentThread({ taskId, workspaceId, projectId, activity, curren
               );
             }
 
-            const actorName = entry.actor?.name ?? entry.actor?.email ?? "Someone";
-            const initial = actorName[0]?.toUpperCase() ?? "?";
+            const actorName = personName(entry.actor);
+            const initial = actorName[0]?.toUpperCase();
             return (
               <div key={entry.id} className="flex items-start gap-2 text-xs">
                 <div className="w-5 h-5 rounded-full bg-surface-2 border border-border flex items-center justify-center text-[10px] text-text-muted shrink-0 mt-0.5">

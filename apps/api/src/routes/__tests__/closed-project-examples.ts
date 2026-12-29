@@ -66,7 +66,7 @@ export type Example = {
   /** Puts these things together with the open project. That is wrong unless they are of that project. */
   mixed?: true;
 };
-type MakeExample = (t: Things, w: Asked) => Example | Example[];
+export type MakeExample = (t: Things, w: Asked) => Example | Example[];
 
 const text = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "New" }] }] };
 const NOBODYS = "nobodys";
@@ -221,13 +221,13 @@ export const REQUESTS: Record<string, MakeExample> = {
   "POST /pages/:pageId/views": (_t, w) => ({ body: { workspaceId: w.workspaceId } }),
 };
 
-/** The calls for a route with these things. A route without an example fails here, with its name. */
-export function requestsFor(route: string, t: Things, w: ExampleWorld, me: Person = w.olaf): (Request & Pick<Example, "refusal" | "mixed">)[] {
+/** The calls for a route with these things. A route without an example fails here, with its name. `own` is used in place of its example. */
+export function requestsFor(route: string, t: Things, w: ExampleWorld, me: Person = w.olaf, own?: MakeExample): (Request & Pick<Example, "refusal" | "mixed">)[] {
   const [method, pattern] = route.split(" ") as [string, string];
   const asked = { ...w, me };
   const ids: Ids = {};
   for (const [start, names] of Object.entries(IDS)) if (pattern.startsWith(start)) Object.assign(ids, names(t, asked));
-  return [(REQUESTS[route] ?? NAMING_REQUESTS[route] ?? STAYING_REQUESTS[route])?.(t, asked) ?? {}].flat().map(({ path = {}, query = {}, ...rest }) => {
+  return [(own ?? REQUESTS[route] ?? NAMING_REQUESTS[route] ?? STAYING_REQUESTS[route])?.(t, asked) ?? {}].flat().map(({ path = {}, query = {}, ...rest }) => {
     const url = pattern.replace(/:(\w+)/g, (_all, name: string) => {
       const id = path[name] ?? ids[name];
       if (typeof id !== "string") throw new Error(`${route}: closed-project-examples.ts has no example for :${name}`);
@@ -241,6 +241,7 @@ export function requestsFor(route: string, t: Things, w: ExampleWorld, me: Perso
 // ─── Assistant tools ─────────────────────────────────────────────────────────
 
 type Args = Record<string, unknown>;
+export type MakeArgs = (t: Things, w: Asked) => Args | Args[];
 
 /** Ids that mean something else in these tools. The names are those of the address, also where a tool writes form_id. */
 const IDS_OF_TOOLS: readonly (readonly [tools: RegExp, ids: (t: Things, w: Asked) => Ids])[] = [
@@ -255,7 +256,7 @@ const IDS_OF_TOOLS: readonly (readonly [tools: RegExp, ids: (t: Things, w: Asked
 ];
 
 /** Arguments that a tool needs besides its ids, or that have to fit. */
-export const TOOL_CALLS: Record<string, (t: Things, w: Asked) => Args | Args[]> = {
+export const TOOL_CALLS: Record<string, MakeArgs> = {
   // Projects and tasks
   add_project_member: (_t, w) => ({ userId: w.nils.id }),
   remove_project_member: (t) => ({ memberId: t.memberId }),
@@ -328,13 +329,13 @@ function tableSources(w: ExampleWorld) {
 
 const camelCase = (name: string): string => name.replace(/_(\w)/g, (_all, letter: string) => letter.toUpperCase());
 
-/** Every call of a tool for these things. Fails on a needed argument that nobody gave a value. */
-export function callsOfTool(tool: ToolDefinition, t: Things, w: ExampleWorld, me: Person = w.olaf): Args[] {
+/** Every call of a tool for these things. Fails on a needed argument that nobody gave a value. `own` as in requestsFor. */
+export function callsOfTool(tool: ToolDefinition, t: Things, w: ExampleWorld, me: Person = w.olaf, own?: MakeArgs): Args[] {
   const asked = { ...w, me };
   const ids: Ids = IDS[""]!(t, asked);
   for (const [tools, names] of IDS_OF_TOOLS) if (tools.test(tool.name)) Object.assign(ids, names(t, asked));
   const { properties = {}, required = [] } = tool.inputSchema as { properties?: Record<string, { type?: string; enum?: unknown[] }>; required?: string[] };
-  return [(TOOL_CALLS[tool.name] ?? NAMING_TOOLS[tool.name] ?? STAYING_TOOLS[tool.name])?.(t, asked) ?? {}].flat().map((given) => {
+  return [(own ?? TOOL_CALLS[tool.name] ?? NAMING_TOOLS[tool.name] ?? STAYING_TOOLS[tool.name])?.(t, asked) ?? {}].flat().map((given) => {
     const args: Args = { ...given };
     for (const name of required.filter((one) => !(one in given))) {
       const { type, enum: choices } = properties[name] ?? {};

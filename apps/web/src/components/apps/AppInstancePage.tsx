@@ -2,14 +2,18 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, ExternalLink, ClipboardList, Folder, Workflow, Calendar, FileText, Trash2 } from "lucide-react";
-import type { AppSummary } from "@axon/shared-types";
-import { useAppInstance, useUpdateInstance, useDeleteInstance } from "../../hooks/useAppInstances";
+import type { AppPart, AppPartKind, AppSummary } from "@axon/shared-types";
+import { useAppInstance, useUpdateInstance, useDeleteInstance, useInstanceDeletionPreview } from "../../hooks/useAppInstances";
 import { useAppBuilder } from "../../hooks/useAppBuilder";
 import { useForm } from "../../hooks/useForms";
 import { useRouter } from "next/navigation";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
-import { recordText } from "../../lib/closed-app-parts";
+import { errorText } from "../../lib/api-client";
+import { keptText, kindText, recordText, type NameOf } from "../../lib/closed-app-parts";
+import { useToast } from "../ui/Toast";
+import { DeletionPreview } from "./DeletionPreview";
 
 type Primitives = {
   formSubmission: { id: string; values: Record<string, unknown>; createdAt: string } | null;
@@ -42,8 +46,8 @@ export function AppInstancePage({
   const companySlug = useCompanySlug();
   const { data, isLoading, error } = useAppInstance(app.id, instanceId);
   const updateInstance = useUpdateInstance(app.id);
-  const deleteInstance = useDeleteInstance(app.id);
   const router = useRouter();
+  const [isDeleting, setIsDeleting] = useState(false);
   const [tab, setTab] = useState<"summary" | "project" | "process" | "calendar" | "page">("summary");
 
   if (isLoading) {
@@ -112,23 +116,29 @@ export function AppInstancePage({
         {app.canEdit && (
           <button
             type="button"
-            onClick={() => {
-              if (confirm(`Delete ${instance.name === null ? "this record" : `"${instance.name}"`}? Underlying primitives are kept.`)) {
-                deleteInstance.mutate(
-                  { id: instance.id, cascadePrimitives: "none" },
-                  {
-                    onSuccess: () => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/apps/${app.slug}`),
-                  },
-                );
-              }
-            }}
+            onClick={() => setIsDeleting(true)}
             className="p-1.5 rounded text-[var(--color-text-muted)] hover:text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
-            title="Delete instance"
+            title="Delete this record"
           >
             <Trash2 size={14} />
           </button>
         )}
       </div>
+
+      {updateInstance.error && (
+        <p role="alert" className="px-6 py-2 text-sm text-danger">{errorText(updateInstance.error, "The change was not saved. Try again.")}</p>
+      )}
+
+      {isDeleting && (
+        <DeleteRecordDialog
+          appId={app.id}
+          instanceId={instance.id}
+          name={instance.name}
+          nameOf={namesOfPrimitives(primitives)}
+          onClose={() => setIsDeleting(false)}
+          onDeleted={() => router.push(`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/apps/${app.slug}`)}
+        />
+      )}
 
       {/* Tabs */}
       <div className="flex items-center gap-1 px-6 border-b border-[var(--color-border)]">
@@ -155,7 +165,7 @@ export function AppInstancePage({
       {/* Tab content */}
       <div className="flex-1 overflow-auto p-6">
         {tab === "summary" && (
-          <SummaryTab primitives={primitives} appId={app.id} isPartClosed={instance.closed === true} />
+          <SummaryTab primitives={primitives} appId={app.id} closedKinds={instance.closedKinds ?? []} />
         )}
         {tab === "project" && primitives.project && (
           <ProjectTab project={primitives.project} workspaceSlug={workspaceSlug} />
@@ -174,9 +184,80 @@ export function AppInstancePage({
   );
 }
 
+// ─── Deleting the record ─────────────────────────────────────────────────
+
+function namesOfPrimitives({ project, processInstance, calendarEvents, page }: Primitives): NameOf {
+  return ({ kind, id }: AppPart) => {
+    if (kind === "PROJECT") return project?.name;
+    if (kind === "PAGE") return page?.title;
+    if (kind === "PROCESS_INSTANCE") return processInstance?.template?.name;
+    return kind === "CALENDAR_EVENT" ? calendarEvents.find((event) => event.id === id)?.title : undefined;
+  };
+}
+
+function DeleteRecordDialog({ appId, instanceId, name, nameOf, onClose, onDeleted }: {
+  appId: string;
+  instanceId: string;
+  name: string | null;
+  nameOf: NameOf;
+  onClose: () => void;
+  onDeleted: () => void;
+}) {
+  const [withParts, setWithParts] = useState(false);
+  const cascade = withParts ? "all" : "none";
+  const preview = useInstanceDeletionPreview(appId, instanceId, cascade, true);
+  const deleteInstance = useDeleteInstance(appId);
+  const { toast } = useToast();
+  const remove = () =>
+    deleteInstance.mutate({ id: instanceId, cascadePrimitives: cascade }, {
+      onSuccess: ({ keptPrimitives }) => {
+        const kept = keptText(keptPrimitives, nameOf);
+        if (kept !== null) toast("info", `The record was deleted. ${kept}`);
+        onDeleted();
+      },
+    });
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-1/2 z-50 max-h-[85vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface p-6 shadow-2xl focus:outline-none"
+        >
+          <Dialog.Title className="mb-4 text-base font-semibold text-text">{name === null ? "Delete this record?" : `Delete “${name}”?`}</Dialog.Title>
+          <label className="mb-3 flex cursor-pointer items-start gap-2 text-sm text-text">
+            <input type="checkbox" checked={withParts} onChange={(e) => setWithParts(e.target.checked)} className="mt-1" />
+            Also delete what it points to, as far as you may delete it
+          </label>
+          <DeletionPreview preview={preview} nameOf={nameOf} />
+          {deleteInstance.error && <p role="alert" className="mb-2 text-sm text-danger">{errorText(deleteInstance.error, "Delete failed")}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="rounded-md border border-border px-4 py-2 text-sm text-text hover:bg-surface-2">Cancel</button>
+            <button
+              type="button"
+              onClick={remove}
+              disabled={!preview.isSuccess || deleteInstance.isPending}
+              className="rounded-md bg-danger px-4 py-2 text-sm text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {deleteInstance.isPending ? "Deleting…" : "Delete record"}
+            </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 // ─── Tab content widgets ─────────────────────────────────────────────────
 
-function SummaryTab({ primitives, appId, isPartClosed }: { primitives: Primitives; appId: string; isPartClosed: boolean }) {
+const CLOSED_STATS: { kind: AppPartKind; label: string; icon: typeof Folder }[] = [
+  { kind: "PROJECT", label: "Project", icon: Folder },
+  { kind: "PROCESS_INSTANCE", label: "Process", icon: Workflow },
+  { kind: "CALENDAR_EVENT", label: "Calendar events", icon: Calendar },
+  { kind: "PAGE", label: "Page", icon: FileText },
+];
+
+function SummaryTab({ primitives, appId, closedKinds }: { primitives: Primitives; appId: string; closedKinds: AppPartKind[] }) {
   const sub = primitives.formSubmission;
   const { data: appDetail } = useAppBuilder(appId);
   const formComponent = appDetail?.components.find((c) => c.kind === "FORM");
@@ -204,7 +285,9 @@ function SummaryTab({ primitives, appId, isPartClosed }: { primitives: Primitive
           </dl>
         </div>
       ) : (
-        <div className="text-sm text-[var(--color-text-muted)]">No form submission attached.</div>
+        <div className="text-sm text-[var(--color-text-muted)]">
+          {closedKinds.includes("FORM_SUBMISSION") ? "The form answer is closed to you." : "No form submission attached."}
+        </div>
       )}
 
       {/* Quick stats */}
@@ -222,9 +305,14 @@ function SummaryTab({ primitives, appId, isPartClosed }: { primitives: Primitive
         {primitives.page && (
           <Stat label="Page" value={primitives.page.title} icon={FileText} />
         )}
+        {CLOSED_STATS.filter(({ kind }) => closedKinds.includes(kind)).map(({ kind, label, icon }) => (
+          <Stat key={kind} label={label} value="Closed to you" icon={icon} />
+        ))}
       </div>
-      {isPartClosed && (
-        <p className="text-sm text-text-muted">A project or page of this record is closed to you, so its name and details are not shown.</p>
+      {closedKinds.length > 0 && (
+        <p className="text-sm text-text-muted">
+          This record points to something you cannot open ({closedKinds.map((kind) => kindText(kind)).join(", ")}), so its name and details are not shown.
+        </p>
       )}
     </div>
   );

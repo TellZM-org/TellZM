@@ -84,10 +84,12 @@ describe("executeTemplateActions — add_members and demo accounts", () => {
     ).toBe(0);
   });
 
-  it("still adds ordinary users to an ordinary workspace", async () => {
+  it("still adds colleagues to an ordinary workspace", async () => {
     const ownerId = await seedUser();
     const workspaceId = await seedWorkspace(ownerId);
     const realId = await seedUser();
+    const { companyId } = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
+    await prisma.companyMember.create({ data: { companyId, userId: realId } });
 
     const [result] = await executeTemplateActions(prisma, addMembers([realId]), {}, ownerId, workspaceId);
 

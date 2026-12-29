@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Briefcase, FileEdit, Loader2, Search, Workflow, X } from "lucide-react";
 import { api } from "../../lib/api-client";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 
 type DraftListItem = {
@@ -110,10 +111,12 @@ export function MyActivitiesView({
     enabled: !!workspaceId,
   });
 
+  // The server shows drafts to people who start processes.
+  const { isSuccess: isRightsKnown, hasCapability } = useMyCapabilities(workspaceId);
   const { data: drafts } = useQuery({
     queryKey: ["drafts", workspaceId],
     queryFn: () => api.get<DraftListItem[]>(`/workspaces/${workspaceId}/drafts`),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && isRightsKnown && hasCapability("trigger_processes"),
   });
 
   const queryString = useMemo(() => {

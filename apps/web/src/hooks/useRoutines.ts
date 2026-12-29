@@ -3,6 +3,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 import { qk } from "../lib/queryKeys";
+import { useMyCapabilities, useReach } from "./useCapabilities";
+import { useMe } from "./useWorkspace";
 import type {
   RoutineDTO,
   RoutineListDTO,
@@ -285,4 +287,16 @@ export function useRemoveDependency(routineId: string) {
       void qc.invalidateQueries({ queryKey: qk.routine(routineId) });
     },
   });
+}
+
+/** Why this person may not finish a step that `assigneeId` holds, as the server decides it (toggleRunTask); undefined when they may. */
+export function useStepRefusal(workspaceId: string | undefined, creatorId: string | undefined): (assigneeId: string | null | undefined) => string | undefined {
+  const { data: me } = useMe();
+  const { isSuccess, hasCapability } = useMyCapabilities(workspaceId);
+  const manages = useReach(workspaceId, "manage_routines", "routines")(creatorId) === undefined;
+  return (assigneeId) => {
+    if (isSuccess && !hasCapability("manage_routines")) return "Your role does not include finishing steps of routines.";
+    if (!assigneeId || me === undefined || assigneeId === me.id || manages) return undefined;
+    return "Only the person it is assigned to, or somebody who manages this routine, can finish this step.";
+  };
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, FlaskConical } from "lucide-react";
 import { FormulaPlayground } from "../../../../../src/components/formula/FormulaPlayground";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
@@ -13,6 +14,8 @@ export default function NewFormulaPage() {
   const slug = params.workspaceSlug;
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(slug);
+  // Without the right to create formulas a template can be tried here, not saved.
+  const mayCreate = useMyCapabilities(workspace?.id).hasCapability("create_formulas");
 
   return (
     <div className="p-6 max-w-5xl mx-auto">
@@ -30,13 +33,13 @@ export default function NewFormulaPage() {
         </div>
         <p className="mt-1 text-sm text-text-muted">
           Paste a Jinja template and sample variables, then run to preview output.
-          Give it a name and Save to turn it into a formula you can publish as an API.
+          {mayCreate ? "Give it a name and Save to turn it into a formula you can publish as an API." : "Your role does not include creating formulas, so it cannot be saved."}
         </p>
       </div>
 
       <FormulaPlayground
         saveContext={
-          workspace
+          workspace && mayCreate
             ? { workspaceId: workspace.id, workspaceSlug: slug, companySlug }
             : undefined
         }

@@ -5,9 +5,9 @@ import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useCustomFields, type CustomField } from "../../hooks/useCustomFields";
 import FieldValueEditor from "../custom-fields/FieldValueEditor";
 import CreateFieldDialog from "../custom-fields/CreateFieldDialog";
-import { api } from "../../lib/api-client";
+import { api, ApiError } from "../../lib/api-client";
 import { useToast } from "../ui/Toast";
-import { useViewOnly } from "../access/ViewOnly";
+import { useRights, useViewOnly } from "../access/ViewOnly";
 import { FieldRenderer } from "./fields/FieldRenderer";
 
 type CustomFieldsSectionProps = {
@@ -27,6 +27,8 @@ export function CustomFieldsSection({ taskId, projectId, fields: given }: Custom
   const fields = given ?? loadedFields;
   const { toast } = useToast();
   const isViewOnly = useViewOnly();
+  // A field belongs to the project, its value to the task.
+  const mayAddField = useRights().mayEditProject(projectId).allowed && given === undefined;
   const [expanded, setExpanded] = useState(true);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [loaded, setLoaded] = useState(false);
@@ -59,9 +61,9 @@ export function CustomFieldsSection({ taskId, projectId, fields: given }: Custom
         await api.patch(`/custom-fields/${fieldId}/values`, {
           values: [{ taskId, value }],
         });
-      } catch {
-        setValues((prev) => ({ ...prev, [fieldId]: before }));
-        toast("error", "The value could not be saved. Try again.");
+      } catch (err) {
+        setValues((prev) => (Object.is(prev[fieldId], value) ? { ...prev, [fieldId]: before } : prev));
+        toast("error", err instanceof ApiError && err.status === 403 ? err.message : "The value could not be saved. Try again.");
       }
     },
     [taskId, values, toast],
@@ -80,7 +82,7 @@ export function CustomFieldsSection({ taskId, projectId, fields: given }: Custom
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           Custom Fields ({fieldCount})
         </button>
-        {given === undefined && !isViewOnly && (
+        {mayAddField && (
           <button
             type="button"
             onClick={() => setShowCreate(true)}
@@ -119,7 +121,7 @@ export function CustomFieldsSection({ taskId, projectId, fields: given }: Custom
       )}
 
       {expanded && fieldCount === 0 && (
-        <p className="px-4 pb-3 text-xs text-text-muted">{given === undefined && !isViewOnly ? "No custom fields yet. Add one for this project." : "This project has no custom fields."}</p>
+        <p className="px-4 pb-3 text-xs text-text-muted">{mayAddField ? "No custom fields yet. Add one for this project." : "This project has no custom fields."}</p>
       )}
 
       <CreateFieldDialog

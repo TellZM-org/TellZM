@@ -1,7 +1,9 @@
 import type { ActivityLog, PrismaClient, Prisma } from "@prisma/client";
-import { ASSIGNEE_CANNOT_SEE, type CreateTaskInput, type UpdateTaskInput, type MoveTaskInput } from "@axon/shared-types";
+import { unlessApproved, type ApprovedAuthority } from "./workflow/approved-authority.js";
+import { ASSIGNEE_CANNOT_SEE, refusalText, type CreateTaskInput, type UpdateTaskInput, type MoveTaskInput } from "@axon/shared-types";
 import {
-  asMissing, getProjectAccess, getProjectScope, openProject, openTask, taskWhere, type AccessRefusal, type OpenedTask,
+  asMissing, assigneesUpwards, getProjectAccess, getProjectScope, getWorkPerson, openProject, openTask, openTasks, taskWhere,
+  type AccessRefusal, type OpenedProject, type OpenedTask,
 } from "./project-access/index.js";
 import { computeAppendSortOrder, computeInsertSortOrder, needsRebalance, rebalanceSortOrders, SORT_ORDER_GAP } from "../lib/sort-order.js";
 import type { ServiceResult } from "../lib/service-result.js";
@@ -17,6 +19,7 @@ import {
 import { notifyTaskAssigned, notifyTaskWatchers, watchedChangesOf } from "./task-watcher.service.js";
 import { linksOf } from "./task-link.service.js";
 import { listProjectStatuses } from "./project.service.js";
+import { PERSON } from "../lib/person-select.js";
 
 const TASK_INCLUDE = {
   // Both filter deletedAt: deleting a subtask or a checklist item soft-deletes
@@ -24,11 +27,11 @@ const TASK_INCLUDE = {
   // rendering on the task — the delete looks like it did nothing.
   subtasks: {
     where: { deletedAt: null },
-    include: { assignee: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+    include: { assignee: { select: PERSON } },
   },
   checklistItems: { where: { deletedAt: null }, orderBy: { sortOrder: "asc" as const } },
-  assignee: { select: { id: true, name: true, email: true, avatarUrl: true } },
-  creator: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  assignee: { select: PERSON },
+  creator: { select: PERSON },
   tags: { include: { tag: true } },
   // Without the task at the other end: it can be closed to whoever gets the answer or the event. `getTask` adds it.
   links: { select: { id: true, linkType: true } },
@@ -42,7 +45,7 @@ const TASK_INCLUDE = {
 } satisfies Prisma.TaskInclude;
 
 const TASK_LIST_INCLUDE = {
-  assignee: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  assignee: { select: PERSON },
   customValues: { select: { customFieldId: true, value: true } },
   tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
   // Filtered counts, for the same reason: an unfiltered _count inflates the
@@ -65,8 +68,8 @@ export type TaskWriteOptions = {
   senderSocketId?: string;
   /** Set when a workflow run made the change: the activity log names the workflow, and the events can chain. */
   source?: ActionSource;
-  /** Accepted for R6. Nothing reads it yet; approvals come later. */
-  authority?: unknown;
+  /** Set when an admin approved the workflow step (spec 080): the task has to be open to the owner, their right is not asked. */
+  authority?: ApprovedAuthority;
 };
 
 /**
@@ -112,7 +115,8 @@ const LIGHT_TASK_SELECT = {
  * A bulk request's shared state (spec 080, T034). Each task is written light, and the project
  * completion check runs once per project at the end of the request, not once per task.
  */
-type BulkScope = { projects: Set<string> };
+type BulkScope = { projects: Set<string>; /** The project they all move to, asked once; the refusal is kept, too. */ target?: OpenedProject | AccessRefusal };
+type OneOfMany = { scope: BulkScope; opened: OpenedTask };
 
 // ─── Where a task may be, and whose it may be (spec 086) ─────────────────────
 
@@ -164,7 +168,7 @@ async function placeForNewTask(
 ): Promise<{ workspaceId: string } | AccessRefusal> {
   let workspaceId: string;
   if (data.parentTaskId) {
-    const parent = await openTask(prisma, data.parentTaskId, userId, "change");
+    const parent = await openTask(prisma, data.parentTaskId, userId, "create_tasks");
     if ("error" in parent) return asMissing(parent, "Parent task not found");
     if (parent.task.projectId !== data.projectId) return { error: "NOT_FOUND", message: "Parent task not found" };
     workspaceId = parent.task.workspaceId;
@@ -173,7 +177,7 @@ async function placeForNewTask(
       return { workspaceId };
     }
   } else {
-    const opened = await openProject(prisma, data.projectId, userId, "change");
+    const opened = await openProject(prisma, data.projectId, userId, "create_tasks");
     if ("error" in opened) return opened;
     workspaceId = opened.project.workspaceId;
   }
@@ -300,10 +304,14 @@ export async function getTask(prisma: PrismaClient, taskId: string, userId: stri
   const { project: { customFields, ...project }, ...task } = row;
   const statuses = await listProjectStatuses(prisma, project.id);
   const { outgoing, incoming } = await linksOf(prisma, access.task, userId);
+  const shown = await withoutClosedParent(prisma, task, access.via, userId);
   return {
-    ...(await withoutClosedParent(prisma, task, access.via, userId)),
+    ...shown,
     /** "assignment": the project is closed to the reader, who sees this task and those below it. */
     access: access.via,
+    // Who edits their own tasks edits what lies below them, too: the screen has to know whose the tasks above are (spec 088).
+    // Whoever edits every task does not need it.
+    aboveAssigneeIds: shown.parentTaskId === null || access.editsAll ? [] : [...(await assigneesUpwards(prisma, shown.parentTaskId))],
     // Without the number of tasks per status: that is a figure of the project.
     project: { ...project, fields: customFields, statuses: statuses.map(({ value, label, standard }) => ({ value, label, standard })) },
     links: outgoing,
@@ -329,7 +337,7 @@ export async function getTaskActivity(prisma: PrismaClient, taskId: string, user
   const actors = actorIds.length > 0
     ? await prisma.user.findMany({
         where: { id: { in: actorIds } },
-        select: { id: true, name: true, email: true, avatarUrl: true },
+        select: PERSON,
       })
     : [];
   const actorMap = new Map(actors.map((u) => [u.id, u]));
@@ -473,9 +481,9 @@ async function applyTaskUpdate(
   userId: string,
   data: UpdateTaskInput,
   opts: TaskWriteOptions,
-  scope?: BulkScope,
+  bulk?: OneOfMany,
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = bulk?.opened ?? (await openTask(prisma, taskId, userId, unlessApproved("edit_tasks", opts.authority)));
   if ("error" in access) return access;
 
   // A task in the trash is not there to change: a stale tab must not change it or fire workflows on it.
@@ -554,7 +562,7 @@ async function applyTaskUpdate(
   if (data.subSectionId !== undefined) updateData.subSection = data.subSectionId ? { connect: { id: data.subSectionId } } : { disconnect: true };
 
   // A bulk write reads back the light snapshot; a single write keeps the full include its route returns.
-  const update = scope
+  const update = bulk
     ? prisma.task.update({ where: { id: taskId }, data: updateData, select: LIGHT_TASK_SELECT })
     : prisma.task.update({ where: { id: taskId }, data: updateData, include: TASK_INCLUDE });
   const [task] = await prisma.$transaction([
@@ -570,7 +578,7 @@ async function applyTaskUpdate(
     const isTerminal = TERMINAL_TASK_STATUSES.has(data.status.toLowerCase());
     if (wasTerminal !== isTerminal) {
       // A bulk request runs this once per project, at its end (bulkAction).
-      if (scope) scope.projects.add(current.projectId);
+      if (bulk) bulk.scope.projects.add(current.projectId);
       else await refreshProjectCompletion(prisma, current.projectId);
     }
   }
@@ -646,21 +654,18 @@ async function refreshProjectCompletion(prisma: PrismaClient, projectId: string)
  * Soft-deletes one task with its subtasks, and returns the change. The cascade is one
  * transaction (soft-delete.service); the caller publishes and writes the activity row.
  */
-async function applyDelete(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await openTask(prisma, taskId, userId, "change", { withDeleted: true });
+async function applyDelete(prisma: PrismaClient, taskId: string, userId: string, bulk?: OneOfMany) {
+  const access = bulk?.opened ?? (await openTask(prisma, taskId, userId, "delete_tasks", { withDeleted: true }));
   if ("error" in access) return access;
-  const { cascadeSoftDelete, canDelete } = await import("./soft-delete.service.js");
+  const { cascadeSoftDelete } = await import("./soft-delete.service.js");
   // Read before the cascade, so the event describes the task as it was.
   const before = await prisma.task.findUnique({ where: { id: taskId } });
   if (before?.deletedAt) {
     // Already in the trash (a repeat delete, or a subtask the parent's cascade took earlier in the
-    // same request): the answer is the same, and nothing is written or published. Permission still applies.
-    const check = await canDelete(prisma, "Task", taskId, userId);
-    if (!check.allowed) return { error: "FORBIDDEN" as const, message: check.reason ?? "Not authorized" };
+    // same request): the answer is the same, and nothing is written or published.
     return { data: { deleted: true as const }, change: null };
   }
   const result = await cascadeSoftDelete(prisma, "Task", taskId, userId);
-  if ("error" in result) return { error: result.error, message: result.message };
   if (!before) return { error: "NOT_FOUND" as const, message: "Task not found" };
   const change: TaskChange = { kind: "deleted", task: before, actorId: userId };
   return { data: result.data, change };
@@ -835,9 +840,9 @@ async function applyMove(
   userId: string,
   data: MoveTaskInput,
   opts: TaskWriteOptions,
-  scope?: BulkScope,
+  bulk?: OneOfMany,
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = bulk?.opened ?? (await openTask(prisma, taskId, userId, unlessApproved("edit_tasks", opts.authority)));
   if ("error" in access) return access;
   const notHere = needsProject(access);
   if (notHere) return notHere;
@@ -849,7 +854,8 @@ async function applyMove(
   const targetProjectId = data.projectId || currentTask.projectId;
   const crossProject = targetProjectId !== currentTask.projectId;
   if (crossProject) {
-    const target = await openProject(prisma, targetProjectId, userId, "change");
+    const target = bulk?.scope.target ?? (await openProject(prisma, targetProjectId, userId, unlessApproved("create_tasks", opts.authority)));
+    if (bulk) bulk.scope.target = target;
     if ("error" in target) return target;
     if (target.project.workspaceId !== currentTask.workspaceId) {
       return { error: "NOT_FOUND" as const, message: "Project not found" };
@@ -941,7 +947,7 @@ async function applyMove(
   await prisma.$transaction(ops);
 
   // A bulk move reads back the light snapshot; a single move keeps the full include its route returns.
-  const task = scope
+  const task = bulk
     ? await prisma.task.findUnique({ where: { id: taskId }, select: LIGHT_TASK_SELECT })
     : await prisma.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
   if (!task) return { data: task, change: null };
@@ -975,8 +981,8 @@ export async function moveTask(
 }
 
 /** Writes one copy of a task (with its subtasks) and returns a change per new row. Nothing is published here. */
-async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: string) {
-  const access = await openTask(prisma, taskId, userId, "change");
+async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: string, bulk?: OneOfMany) {
+  const access = bulk?.opened ?? (await openTask(prisma, taskId, userId, "create_tasks"));
   if ("error" in access) return access;
   const refusal = needsProject(access);
   if (refusal) return refusal;
@@ -990,7 +996,7 @@ async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: stri
       checklistItems: { where: { deletedAt: null }, orderBy: { sortOrder: "asc" } },
     },
   });
-  if (!original) return { error: "NOT_FOUND" as const, message: "Task not found" };
+  if (!original || original.deletedAt) return { error: "NOT_FOUND" as const, message: "Task not found" };
 
   const maxTask = await prisma.task.aggregate({
     where: { projectId: original.projectId, sectionId: original.sectionId },
@@ -1062,6 +1068,9 @@ export async function duplicateTask(
 /** Tasks per chunk in a bulk action (spec 080, T034). */
 const BULK_CHUNK_SIZE = 50;
 
+/** What a bulk action asks for each task; every other one changes the tasks. */
+const BULK_RIGHTS: Record<string, "create_tasks" | "delete_tasks"> = { delete: "delete_tasks", duplicate: "create_tasks" };
+
 /** A refused task write: the code and the sentence the client shows. */
 type Failure = { error: string; message: string };
 
@@ -1091,18 +1100,18 @@ async function bulkOne(
   userId: string,
   payload: Record<string, unknown>,
   opts: TaskWriteOptions,
-  scope: BulkScope,
+  bulk: OneOfMany,
 ): Promise<BulkStep> {
   switch (action) {
     case "set_status":
-      return updateStep(await applyTaskUpdate(prisma, taskId, userId, { status: payload["status"] as string }, opts, scope));
+      return updateStep(await applyTaskUpdate(prisma, taskId, userId, { status: payload["status"] as string }, opts, bulk));
     case "set_priority":
       return updateStep(
-        await applyTaskUpdate(prisma, taskId, userId, { priority: payload["priority"] as UpdateTaskInput["priority"] }, opts, scope),
+        await applyTaskUpdate(prisma, taskId, userId, { priority: payload["priority"] as UpdateTaskInput["priority"] }, opts, bulk),
       );
     case "assign":
       return updateStep(
-        await applyTaskUpdate(prisma, taskId, userId, { assigneeId: (payload["assigneeId"] as string) ?? null }, opts, scope),
+        await applyTaskUpdate(prisma, taskId, userId, { assigneeId: (payload["assigneeId"] as string) ?? null }, opts, bulk),
       );
     case "move": {
       // A bulk move keeps each task's place in its column: the sort order is the task's own.
@@ -1114,12 +1123,12 @@ async function bulkOne(
         sortOrder: current.sortOrder,
         sectionId: typeof sectionId === "string" ? sectionId : undefined,
         projectId: typeof projectId === "string" ? projectId : undefined,
-      }, opts, scope);
+      }, opts, bulk);
       if (isFailure(applied)) return { error: applied.error, message: applied.message };
       return { changes: applied.change ? [applied.change] : [], activity: [] };
     }
     case "delete": {
-      const applied = await applyDelete(prisma, taskId, userId);
+      const applied = await applyDelete(prisma, taskId, userId, bulk);
       if (isFailure(applied)) return { error: applied.error, message: applied.message };
       // Already in the trash (a subtask the parent's cascade took earlier in this request): skipped silently.
       if (!applied.change) return { changes: [], activity: [] };
@@ -1129,7 +1138,7 @@ async function bulkOne(
       };
     }
     case "duplicate": {
-      const applied = await applyDuplicate(prisma, taskId, userId);
+      const applied = await applyDuplicate(prisma, taskId, userId, bulk);
       if (isFailure(applied)) return { error: applied.error, message: applied.message };
       return { changes: applied.changes, activity: [] };
     }
@@ -1153,11 +1162,12 @@ export async function bulkAction(
   payload: Record<string, unknown>,
   opts: TaskWriteOptions = {},
 ) {
-  // Verify access to all tasks. Those in the trash are reported one by one below.
-  for (const id of taskIds) {
-    const access = await openTask(prisma, id, userId, "change", { withDeleted: true });
-    if ("error" in access) return access;
-  }
+  // The person is loaded once for all tasks. Those in the trash are reported one by one below.
+  const opened = await openTasks(prisma, taskIds, userId, BULK_RIGHTS[action] ?? "edit_tasks", { withDeleted: true });
+  // Refused for every task: the request is refused.
+  const refusals = [...opened.values()].filter((one) => "error" in one);
+  const [refusal] = refusals;
+  if (refusal !== undefined && refusals.length === opened.size) return refusal;
 
   const changes: TaskChange[] = [];
   const failed: { taskId: string; code: string; message: string }[] = [];
@@ -1169,9 +1179,14 @@ export async function bulkAction(
       const activity: Prisma.ActivityLogCreateManyInput[] = [];
       try {
         for (const taskId of taskIds.slice(start, start + BULK_CHUNK_SIZE)) {
+          const access = opened.get(taskId);
+          if (access === undefined || "error" in access) {
+            failed.push({ taskId, code: access?.error ?? "NOT_FOUND", message: access?.message ?? "Task not found" });
+            continue;
+          }
           let step: BulkStep;
           try {
-            step = await bulkOne(prisma, action, taskId, userId, payload, opts, scope);
+            step = await bulkOne(prisma, action, taskId, userId, payload, opts, { scope, opened: access });
           } catch (err) {
             // One task's throw is its own entry, with a plain message; the rest of the request goes on.
             reportError(err, { tags: { area: "task-bulk", action, taskId } });
@@ -1223,9 +1238,12 @@ export async function reorderProjectTasks(
     subSectionId?: string | null;
   }>,
   opts: TaskWriteOptions = {},
-): Promise<ServiceResult<{ reordered: true }>> {
-  const access = await openProject(prisma, projectId, userId, "change");
+): Promise<ServiceResult<{ reordered: true; leftOut: number }>> {
+  const access = await openProject(prisma, projectId, userId, "take_part");
   if ("error" in access) return access;
+  const person = await getWorkPerson(prisma, userId, access.project.workspaceId, "edit_tasks");
+  const scope = person?.isWorkspaceOwner ? "workspace" : (person?.scopes.edit_tasks ?? "none");
+  if (scope === "none") return { error: "FORBIDDEN", message: refusalText("edit_tasks", "none") };
 
   // Every task of the project, trashed ones included: a tab that has not yet seen a
   // delete still sends the trashed task in its list, and the reorder must not fail for
@@ -1258,10 +1276,27 @@ export async function reorderProjectTasks(
     }
   }
 
+  // The order is no change of a task. Another section or parent is one, and needs the right for that task (FR-020).
+  const before = new Map(existing.map((t) => [t.id, t]));
+  const leftOut = new Set<string>();
+  if (scope !== "workspace") {
+    const placed = items.filter((it) => {
+      const now = before.get(it.id);
+      return (
+        now !== undefined &&
+        (it.parentTaskId !== now.parentTaskId ||
+          (it.sectionId !== undefined && it.sectionId !== now.sectionId) ||
+          (it.subSectionId !== undefined && it.subSectionId !== now.subSectionId))
+      );
+    });
+    const opened = placed.length === 0 ? [] : await openTasks(prisma, placed.map((it) => it.id), userId, "edit_tasks");
+    for (const [id, one] of opened) if ("error" in one) leftOut.add(id);
+  }
+
   await prisma.$transaction(async (tx) => {
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
-      if (trashedIds.has(it.id)) continue;
+      if (trashedIds.has(it.id) || leftOut.has(it.id)) continue;
       const data: Prisma.TaskUncheckedUpdateInput = {
         sortOrder: i,
         parentTaskId: it.parentTaskId,
@@ -1280,10 +1315,9 @@ export async function reorderProjectTasks(
   });
 
   // Only a task whose column changed is a move. Its snapshot before the write is in `existing`.
-  const before = new Map(existing.map((t) => [t.id, t]));
   const moves = items.flatMap((it, i) => {
     const prev = before.get(it.id);
-    if (!prev || it.sectionId === undefined || it.sectionId === prev.sectionId) return [];
+    if (!prev || leftOut.has(it.id) || it.sectionId === undefined || it.sectionId === prev.sectionId) return [];
     return [{ id: it.id, sortOrder: i, prev }];
   });
   if (moves.length > 0) {
@@ -1308,7 +1342,7 @@ export async function reorderProjectTasks(
     await publishTaskChanges(prisma, changes, publishOpts(opts));
   }
 
-  return { data: { reordered: true } };
+  return { data: { reordered: true, leftOut: leftOut.size } };
 }
 
 // ─── System writers (spec 080, T036) ────────────────────────────────

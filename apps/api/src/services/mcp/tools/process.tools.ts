@@ -43,7 +43,7 @@ import {
   assertProjectInWorkspace,
   assertTaskInWorkspace,
 } from "./tenancy.js";
-import { throwMcpIfPlanError } from "../errors.js";
+import { throwMcpIfPlanError, toolError } from "../errors.js";
 
 type ErrorReasonCategory = errorLogService.ErrorReasonCategory;
 
@@ -68,14 +68,14 @@ export function getProcessTools(): ToolDefinition[] {
           ctx.connection.userId,
           { archived: boolArg(args, "archived") ?? false },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           items: result.data.map((t) => ({
             id: t.id,
             projectId: t.projectId,
             name: t.project.name,
             ownerTeam: t.ownerTeam.name,
-            responsibleUser: t.responsibleUser.name ?? t.responsibleUser.email,
+            responsibleUser: t.responsibleUser.name,
             cadence: t.cadence,
             slaHours: t.slaHours,
             healthPct: t.healthPct,
@@ -108,7 +108,7 @@ export function getProcessTools(): ToolDefinition[] {
         const days = typeof args["days"] === "number" ? Math.max(1, Math.min(365, args["days"] as number)) : 30;
         await assertProcessInWorkspace(ctx, id);
         const result = await dashboardService.getDashboard(ctx.prisma, id, ctx.connection.userId, days);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -139,7 +139,7 @@ export function getProcessTools(): ToolDefinition[] {
           taskId,
           ctx.connection.userId,
         );
-        if ("error" in guidanceResult) throw new Error(guidanceResult.message);
+        if ("error" in guidanceResult) throw toolError(guidanceResult);
 
         // Pull the checklist items separately so the LLM has stable IDs to toggle
         const checklist = await ctx.prisma.checklistItem.findMany({
@@ -204,7 +204,7 @@ export function getProcessTools(): ToolDefinition[] {
           { isCompleted: checked },
           taskId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const updated = result.data;
         // Recompute completion %
         const items = await ctx.prisma.checklistItem.findMany({
@@ -252,7 +252,7 @@ export function getProcessTools(): ToolDefinition[] {
 
         // The service writes the flag and refreshes the denormalised flagCount (T033).
         const result = await checklistService.flagItem(ctx.prisma, itemId, ctx.connection.userId, reason);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { flagId: result.data.flagId, totalFlagCount: result.data.totalFlagCount };
       },
     },
@@ -290,7 +290,7 @@ export function getProcessTools(): ToolDefinition[] {
           reasonCategory,
           reasonNote,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           taskId: result.data.taskId,
           reopenedAt: result.data.reopenedAt,
@@ -348,7 +348,7 @@ export function getProcessTools(): ToolDefinition[] {
           taskId,
           ctx.connection.userId,
         );
-        if ("error" in existing) throw new Error(existing.message);
+        if ("error" in existing) throw toolError(existing);
         const current: ProcessGuidance = existing.data.guidance ?? {};
 
         const next: ProcessGuidance = { ...current };
@@ -363,7 +363,7 @@ export function getProcessTools(): ToolDefinition[] {
           ctx.connection.userId,
           next,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           taskId: result.data.taskId,
           guidance: result.data.guidance,
@@ -414,7 +414,7 @@ export function getProcessTools(): ToolDefinition[] {
             ...(sortOrder !== undefined ? { sortOrder } : {}),
           },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           itemId: result.data.id,
           taskId,
@@ -463,7 +463,7 @@ export function getProcessTools(): ToolDefinition[] {
           ctx.connection.userId,
           { mandatory },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { itemId, mandatory: result.data.mandatory };
       },
     },
@@ -501,7 +501,7 @@ export function getProcessTools(): ToolDefinition[] {
           itemId,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { itemId, deleted: true };
       },
     },
@@ -560,7 +560,7 @@ export function getProcessTools(): ToolDefinition[] {
             ...(cadenceFreeText ? { cadenceFreeText } : {}),
           },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           processTemplateId: result.data.id,
           projectId: result.data.projectId,
@@ -630,12 +630,12 @@ export function getProcessTools(): ToolDefinition[] {
             ...(archive === false && { archivedAt: null }),
           },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           processTemplateId: result.data.id,
           name: result.data.project.name,
           ownerTeam: result.data.ownerTeam.name,
-          responsibleUser: result.data.responsibleUser.name ?? result.data.responsibleUser.email,
+          responsibleUser: result.data.responsibleUser.name,
           cadence: result.data.cadence,
           slaHours: result.data.slaHours,
           archivedAt: result.data.archivedAt?.toISOString() ?? null,
@@ -673,7 +673,7 @@ export function getProcessTools(): ToolDefinition[] {
           name,
         );
         throwMcpIfPlanError(result);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           projectId: result.data.projectId,
           name: result.data.name,
@@ -704,7 +704,7 @@ export function getProcessTools(): ToolDefinition[] {
           id,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { processTemplateId: id, deleted: true };
       },
     },
@@ -733,7 +733,7 @@ export function getProcessTools(): ToolDefinition[] {
           ctx.connection.userId,
           { includeArchived },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           items: result.data.map((t) => ({
             id: t.id,
@@ -769,7 +769,7 @@ export function getProcessTools(): ToolDefinition[] {
         if (!id) throw new Error("templateId is required");
         await assertProcessChecklistTemplateInWorkspace(ctx, id);
         const result = await processChecklistService.getTemplate(ctx.prisma, id, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const t = result.data;
         return {
           id: t.id,
@@ -813,7 +813,7 @@ export function getProcessTools(): ToolDefinition[] {
           templateId: id,
           startedById: ctx.connection.userId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -838,7 +838,7 @@ export function getProcessTools(): ToolDefinition[] {
         if (!id) throw new Error("runId is required");
         await assertProcessChecklistRunInWorkspace(ctx, id);
         const result = await processChecklistService.getRun(ctx.prisma, id, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const r = result.data;
         return {
           id: r.id,
@@ -898,7 +898,7 @@ export function getProcessTools(): ToolDefinition[] {
           actorUserId: ctx.connection.userId,
           nextStatus: status,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },

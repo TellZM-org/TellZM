@@ -32,6 +32,8 @@ export type FormulaCacheEndpoint = {
   cachePurgedAt: Date | null;
   /** Read tables' data-versions — sorted by tableId when building the key. */
   tableVersions: Array<{ tableId: string; updatedAt: Date }>;
+  /** Tables that the caller may not open: their result is another one (spec 088). Nobody else gets it. */
+  closedTables?: ReadonlySet<string>;
 };
 
 /** Stable JSON for variable maps — sorted keys, deterministic serialization. */
@@ -46,7 +48,8 @@ export function canonicalizeVariables(variables: Record<string, unknown>): strin
 
 /**
  * Build the cache key per formula-run-public.md:
- * sha1(token + version + cachePurgedAt + canonical(variables) + dataVersions).
+ * sha1(token + version + cachePurgedAt + canonical(variables) + dataVersions
+ * + closed tables). People who may open all tables share one entry.
  */
 export function buildCacheKey(
   endpoint: FormulaCacheEndpoint,
@@ -69,6 +72,7 @@ export function buildCacheKey(
     endpoint.cachePurgedAt instanceof Date ? endpoint.cachePurgedAt.getTime() : 0,
     canonicalVariables,
     tablePart,
+    ...(endpoint.closedTables?.size ? [`closed:${[...endpoint.closedTables].sort().join(",")}`] : []),
   ].join("|");
 
   const hash = createHash("sha1").update(version).digest("hex");

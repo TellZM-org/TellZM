@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Plus, Pencil, Trash2, ClipboardList, Folder, Workflow, Calendar, FileText, Zap } from "lucide-react";
 import type { AppComponent, AppComponentKind } from "@axon/shared-types";
 import { useDeleteComponent, useUpdateComponent } from "../../../hooks/useAppBuilder";
-import { componentText } from "../../../lib/closed-app-parts";
+import { componentText, kindText } from "../../../lib/closed-app-parts";
+import { errorText } from "../../../lib/api-client";
 import { ComponentPicker } from "./ComponentPicker";
 
 const KIND_ICON: Record<AppComponentKind, typeof Folder> = {
@@ -40,11 +41,12 @@ export function ComponentPanel({
     setEditLabel(c.label ?? "");
   };
 
-  const saveEdit = async () => {
+  const saveEdit = () => {
     if (!editingId) return;
-    await updateComponent.mutateAsync({ id: editingId, input: { label: editLabel.trim() || "Untitled" } });
+    updateComponent.mutate({ id: editingId, input: { label: editLabel.trim() || "Untitled" } });
     setEditingId(null);
   };
+  const refusal = updateComponent.error ?? deleteComponent.error;
 
   return (
     <div className="flex flex-col h-full">
@@ -61,6 +63,8 @@ export function ComponentPanel({
           </button>
         )}
       </div>
+
+      {refusal && <p role="alert" className="px-3 py-2 text-xs text-danger">{errorText(refusal, "That did not work. Try again.")}</p>}
 
       <div className="flex-1 overflow-auto">
         {components.length === 0 && (
@@ -99,13 +103,14 @@ export function ComponentPanel({
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--color-accent)]/15 text-[var(--color-accent)]">PRIMARY</span>
               )}
               {canEdit && !editing && (
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
+                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                   {!c.closed && (
                     <button
                       type="button"
                       onClick={() => startEdit(c)}
                       className="p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)]"
                       title="Rename"
+                      aria-label={`Rename ${componentText(c)}`}
                     >
                       <Pencil size={11} />
                     </button>
@@ -113,12 +118,13 @@ export function ComponentPanel({
                   <button
                     type="button"
                     onClick={() => {
-                      if (confirm(`Remove ${c.label === null ? "this component" : `"${c.label}"`} from this app? The underlying ${c.kind} will not be deleted.`)) {
+                      if (confirm(`Remove ${c.label === null ? "this component" : `"${c.label}"`} from this app? The ${kindText(c.kind)} itself is not deleted.`)) {
                         void deleteComponent.mutate(c.id);
                       }
                     }}
                     className="p-1 rounded hover:bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
                     title="Remove"
+                    aria-label={`Remove ${componentText(c)}`}
                   >
                     <Trash2 size={11} />
                   </button>

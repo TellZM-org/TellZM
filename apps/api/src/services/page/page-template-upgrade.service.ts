@@ -1,6 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
-import type { ServiceResult } from "../../lib/service-result.js";
+import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
 import { createBlocksRaw } from "./page-block.service.js";
+import { checkPageAccess } from "./page-permission.service.js";
 import { bumpContentVersion } from "./page-block-row.js";
 import { rewritePageAndReset } from "./page-document.service.js";
 import { currentLiveDeps } from "./live/registry.js";
@@ -49,11 +50,19 @@ export async function checkUpgrade(
   return { data: result };
 }
 
+/** Renewing a page, and putting the hint away, change the page. */
+async function refuseReader(prisma: PrismaClient, pageId: string, userId: string): Promise<ServiceError | null> {
+  if (await checkPageAccess(prisma, pageId, userId, "edit")) return null;
+  return { error: "FORBIDDEN", message: "You can only renew a page that you may edit." };
+}
+
 export async function applyUpgrade(
   prisma: PrismaClient,
   pageId: string,
   userId: string,
 ): Promise<ServiceResult<{ added: number; unchanged: number }>> {
+  const refusal = await refuseReader(prisma, pageId, userId);
+  if (refusal) return refusal;
   const instance = await prisma.templateInstance.findUnique({
     where: { pageId },
     include: {
@@ -120,7 +129,10 @@ export async function applyUpgrade(
 export async function dismissUpgrade(
   prisma: PrismaClient,
   pageId: string,
+  userId: string,
 ): Promise<ServiceResult<{ upgradeStatus: string }>> {
+  const refusal = await refuseReader(prisma, pageId, userId);
+  if (refusal) return refusal;
   const instance = await prisma.templateInstance.findUnique({ where: { pageId } });
   if (!instance) return { error: "NOT_FOUND", message: "Page is not a template instance" };
 

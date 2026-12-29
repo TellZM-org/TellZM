@@ -14,9 +14,10 @@ import * as wikiService from "../../page/page-wiki.service.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg, numberArg } from "./types.js";
 import { assertNotGuest, assertPageOpens, assertWikiInWorkspace, assertWikiPageInWorkspace, assertWorkspaceMemberUser } from "./tenancy.js";
+import { toolError } from "../errors.js";
 
 function svcUnwrap<T>(result: { data: T } | { error: string; message: string }): T {
-  if ("error" in result) throw new Error(result.message);
+  if ("error" in result) throw toolError(result);
   return result.data;
 }
 
@@ -179,7 +180,7 @@ export function getWikiTools(): ToolDefinition[] {
         const wikiId = stringArg(args, "wikiId");
         if (!wikiId) throw new Error("wikiId is required");
         await assertWikiInWorkspace(ctx, wikiId);
-        return svcUnwrap(await wikiService.deleteWiki(ctx.prisma, wikiId));
+        return svcUnwrap(await wikiService.deleteWiki(ctx.prisma, wikiId, ctx.connection.userId));
       },
     },
 
@@ -251,7 +252,7 @@ export function getWikiTools(): ToolDefinition[] {
         if (!pageId) throw new Error("pageId is required");
         await assertWikiInWorkspace(ctx, wikiId);
         await assertPageOpens(ctx, pageId, "Wiki page not found", { allowDeleted: true });
-        return svcUnwrap(await wikiService.removePage(ctx.prisma, wikiId, pageId));
+        return svcUnwrap(await wikiService.removePage(ctx.prisma, wikiId, pageId, ctx.connection.userId));
       },
     },
 
@@ -303,7 +304,7 @@ export function getWikiTools(): ToolDefinition[] {
         const wikiPageId = stringArg(args, "wikiPageId");
         if (!wikiPageId) throw new Error("wikiPageId is required");
         await assertWikiPageInWorkspace(ctx, wikiPageId);
-        return svcUnwrap(await wikiService.unverifyPage(ctx.prisma, wikiPageId));
+        return svcUnwrap(await wikiService.unverifyPage(ctx.prisma, wikiPageId, ctx.connection.userId));
       },
     },
   ];

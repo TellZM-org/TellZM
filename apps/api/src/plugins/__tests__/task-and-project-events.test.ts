@@ -167,7 +167,10 @@ describe("a workspace", () => {
     await live.arrived(tinaTab);
     expect(tinaTab.events.splice(0).map((entry) => entry.event)).toEqual(["task:updated"]);
     const member = await prisma.workspaceMember.findFirstOrThrow({ where: { workspaceId: w.workspaceId, userId: lena } });
-    await deactivateWorkspaceMember(prisma, { workspaceId: w.workspaceId, memberId: member.id, userId: lena });
+    const leaves = { workspaceId: w.workspaceId, memberId: member.id, userId: lena, actorId: w.owner };
+    const asked = await deactivateWorkspaceMember(prisma, leaves);
+    if (!("details" in asked)) throw new Error("closed without a question");
+    ok(await deactivateWorkspaceMember(prisma, { ...leaves, confirmed: asked.details.fingerprint }));
     ok(await updateTask(prisma, task, w.owner, { title: "Not seen" }));
     await live.arrived(tinaTab);
     expect(tinaTab.names()).toEqual(["access:changed"]);

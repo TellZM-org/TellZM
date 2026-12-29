@@ -8,16 +8,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("../../../../../src/hooks/useCompanySlug", () => ({ useCompanySlug: () => "" }));
-// The person's role in the workspace and whether the role has edit_processes, set per test.
-const who = { role: "MEMBER", canEdit: false };
-vi.mock("../../../../../src/hooks/useWorkspace", () => ({
-  useWorkspaceBySlug: () => ({ data: { id: "w1" } }),
-  useMe: () => ({ data: { id: "me" } }),
-  useWorkspaceMembers: () => ({ data: [{ userId: "me", role: who.role }] }),
-}));
+// What the role reaches, set per test.
+const who = { canEdit: false, reachesMaker: false };
+vi.mock("../../../../../src/hooks/useWorkspace", () => ({ useWorkspaceBySlug: () => ({ data: { id: "w1" } }) }));
 vi.mock("../../../../../src/hooks/useProcessChecklists", () => ({
   useChecklistTemplates: () => ({
-    data: [{ id: "c1", name: "Open the garden", description: null, isActive: true, archivedAt: null, _count: { items: 2, runs: 0 } }],
+    data: [{ id: "c1", name: "Open the garden", description: null, isActive: true, archivedAt: null, createdById: "u2", _count: { items: 2, runs: 0 } }],
     isLoading: false,
   }),
   useCreateChecklistTemplate: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -26,12 +22,13 @@ vi.mock("../../../../../src/hooks/useProcessChecklists", () => ({
 }));
 vi.mock("../../../../../src/hooks/useCapabilities", () => ({
   useMyCapabilities: () => ({ hasCapability: (c: string) => c === "edit_processes" && who.canEdit }),
+  useReach: () => () => (who.reachesMaker ? undefined : "Your role allows this only for your own checklists."),
 }));
 
 afterEach(() => {
   cleanup();
-  who.role = "MEMBER";
   who.canEdit = false;
+  who.reachesMaker = false;
 });
 
 function show() {
@@ -52,18 +49,14 @@ describe("process checklists create", () => {
     expect(screen.queryByRole("button", { name: /New checklist/i })).toBeNull();
   });
 
-  it("hides it for a member whose role has the right: the server makes checklists for an owner or admin only", () => {
+  it("shows it to everybody whose role edits processes; deleting follows the reach to the maker", () => {
     who.canEdit = true;
-    show();
-    expect(screen.queryByRole("button", { name: /New checklist/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete Open the garden" })).toBeNull();
-  });
-
-  it("shows it to an admin with the right", () => {
-    who.canEdit = true;
-    who.role = "ADMIN";
     show();
     expect(screen.getByRole("button", { name: /New checklist/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete Open the garden" })).toBeNull();
+    cleanup();
+    who.reachesMaker = true;
+    show();
     expect(screen.getByRole("button", { name: "Delete Open the garden" })).toBeTruthy();
   });
 });

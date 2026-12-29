@@ -186,7 +186,9 @@ const isDeleted = async (id: string) =>
   ((await prisma.project.findUnique({ where: { id } })) ?? (await prisma.page.findUniqueOrThrow({ where: { id } }))).deletedAt !== null;
 
 it("deleting a record deletes only the projects and pages that the person may delete, and names the rest", async () => {
-  // Lena may edit the app; a member deletes neither a project nor somebody else's page.
+  // Lena may edit the app; her role does not include deleting projects, and the page is somebody else's.
+  const { capabilities } = await prisma.workspaceRole.findUniqueOrThrow({ where: { id: w.lena.roleId } });
+  await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { ...(capabilities as object), delete_projects: "none" } } });
   expect(await ask(w.lena, "DELETE", `/instances/${openInstanceId}?cascadePrimitives=all`)).toMatchObject({
     status: 200,
     data: { deletedPrimitives: [], keptPrimitives: [{ kind: "PROJECT", id: w.a.projectId }, { kind: "PAGE", id: w.a.pageId }] },

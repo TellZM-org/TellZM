@@ -53,9 +53,9 @@ export default async function reportsRoute(fastify: FastifyInstance) {
         "POST /reports/:reportId/data": { capability: "view_reports" },
         "POST /reports/:reportId/export/csv": { capability: "view_reports" },
         "GET /workspaces/:workspaceId/report-templates": { capability: "view_reports" },
-        "POST /workspaces/:workspaceId/report-templates": { capability: "manage_reports" },
+        "POST /workspaces/:workspaceId/report-templates": { capability: "manage_reports", anyReach: "makes something new" },
         "POST /workspaces/:workspaceId/report-templates/:templateId/instantiate": { capability: "create_reports" },
-        "DELETE /workspaces/:workspaceId/report-templates/:templateId": { capability: "manage_reports" },
+        "DELETE /workspaces/:workspaceId/report-templates/:templateId": { capability: "manage_reports", anyReach: "a template of the system has no workspace to guard; deleteTemplate asks for the maker" },
       },
     }),
   );

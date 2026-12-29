@@ -12,6 +12,7 @@
 
 import { Trash2, AlertTriangle, Star, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { personName } from "../../../lib/person-name";
 import { useWorkspaceMembers } from "../../../hooks/useWorkspace";
 import { useRoles } from "../../../hooks/useRoles";
 import { useProcessTemplates } from "../../../hooks/useProcessTemplates";
@@ -639,7 +640,7 @@ function UserPicker({
       onChange={(next) => onChange(next)}
       items={items}
       getKey={(m) => m.userId}
-      getLabel={(m) => m.user.name ?? m.user.email}
+      getLabel={(m) => personName(m.user)}
       getSubLabel={(m) => (m.user.name ? m.user.email : null)}
       getAvatar={(m) => m.user.avatarUrl}
       disabledMatch={(m) => !m.isActive}

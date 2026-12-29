@@ -15,6 +15,7 @@ import type {
 import type { ServiceResult } from "../../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import { hasCapability } from "../permission-resolver.service.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
 import { bringScheduleInLine, enqueueImmediateSync } from "./queue.js";
 
 type MappingRow = {
@@ -155,6 +156,9 @@ export async function createPullMapping(
     },
   });
   if (!table) return { error: "NOT_FOUND", message: "Target BaseTable not found" };
+  // A sync adds columns too, so in a space it needs a manager; every run asks again (spec 088).
+  const refusal = await spaceWriteRefusal(prisma, table.id, input.userId, { kind: "structure" });
+  if (refusal !== null) return { error: "FORBIDDEN", message: refusal };
 
   const row = await prisma.integrationMapping.create({
     data: {

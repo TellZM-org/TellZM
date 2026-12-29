@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { personName } from "../../lib/person-name";
 import { useProjects } from "../../hooks/useProjects";
 import { useTeams, useTeam } from "../../hooks/useTeams";
 import { useCreateProcessTemplate, type ProcessTemplate } from "../../hooks/useProcessTemplates";
@@ -195,7 +196,7 @@ export function MarkAsProcessWizard({
                 {!ownerTeamId && <option value="">Pick a team first</option>}
                 {ownerTeam?.members?.map((m) => (
                   <option key={m.userId} value={m.userId}>
-                    {m.user.name ?? m.user.email}
+                    {personName(m.user)}
                   </option>
                 ))}
                 {ownerTeamId && ownerTeam?.members?.length === 0 && (

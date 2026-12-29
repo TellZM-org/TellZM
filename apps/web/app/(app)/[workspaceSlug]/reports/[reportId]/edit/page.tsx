@@ -11,6 +11,8 @@ import { useReportEditorStore } from "../../../../../../src/stores/report-editor
 import { ReportCanvas } from "../../../../../../src/components/reports/ReportCanvas";
 import { WidgetPalette, defaultWidgetTitle } from "../../../../../../src/components/reports/WidgetPalette";
 import { WidgetConfigPanel } from "../../../../../../src/components/reports/WidgetConfigPanel";
+import { ViewOnlyNotice } from "../../../../../../src/components/ui/ViewOnlyNotice";
+import { useReach } from "../../../../../../src/hooks/useCapabilities";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
 export default function EditReportPage() {
@@ -18,6 +20,7 @@ export default function EditReportPage() {
   const params = useParams<{ workspaceSlug: string; reportId: string }>();
   const router = useRouter();
   const { data: report } = useReport(params?.reportId);
+  const refusal = useReach(report?.workspaceId, "manage_reports", "reports")(report?.createdBy?.id);
   const store = useReportEditorStore();
   const hydrateFromReport = useReportEditorStore((s) => s.hydrateFromReport);
   const updateReportMutation = useUpdateReport();
@@ -137,13 +140,15 @@ export default function EditReportPage() {
         </div>
         <button
           onClick={() => void handleSave()}
-          disabled={saving}
+          title={refusal}
+          disabled={saving || refusal !== undefined}
           className="flex items-center gap-1.5 px-4 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover disabled:opacity-50"
         >
           <Save size={14} />
           {saving ? "Saving…" : "Save changes"}
         </button>
       </div>
+      {refusal !== undefined && <ViewOnlyNotice what="report" reason={refusal} />}
 
       <div className="flex flex-1 min-h-0">
         <WidgetPalette onAddWidget={handleAddWidget} />

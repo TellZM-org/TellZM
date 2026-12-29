@@ -1,7 +1,7 @@
 /**
  * Spec 081 — the screens ask the server's question: may I change an item?
- * "workspace" reaches every item, "own" only what I made, "none" nothing; for
- * "team" (teams unknown here) and an unknown maker the server decides.
+ * "workspace" reaches every item, "team" what a teammate made too, "own" only
+ * what I made, "none" nothing; an unknown maker is left to the server.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
@@ -22,7 +22,7 @@ function wrapper() {
 function serve(edit_forms: unknown) {
   vi.mocked(api.get).mockImplementation(async (path: string) => {
     if (path === "/users/me") return { id: "me", email: "me@example.test", name: "Me" };
-    return { capabilities: { edit_forms }, personalRole: null, teamRoles: [] };
+    return { capabilities: { edit_forms }, personalRole: null, teamRoles: [], teammateIds: ["mate"] };
   });
 }
 
@@ -48,10 +48,16 @@ describe("useMayChange", () => {
     expect(await ask(undefined)).toBe(true);
   });
 
-  it("workspace and team: yes; none: no", async () => {
-    serve("workspace");
-    expect(await ask("colleague")).toBe(true);
+  it("team: a teammate's item yes, somebody else's no", async () => {
     serve("team");
+    expect(await ask("me")).toBe(true);
+    expect(await ask("mate")).toBe(true);
+    expect(await ask("colleague")).toBe(false);
+    expect(await ask(null)).toBe(false);
+  });
+
+  it("workspace: yes; none: no", async () => {
+    serve("workspace");
     expect(await ask("colleague")).toBe(true);
     serve("none");
     expect(await ask("me")).toBe(false);

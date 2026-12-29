@@ -1,6 +1,7 @@
 "use client";
 
 import { selectOptions, type BaseField, type FilterOp, type FilterValue } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { inputToMoment, momentToInput } from "./helpers/moment-input";
 
@@ -29,7 +30,7 @@ export function FilterValueInput({
   if (field.type === "select" || field.type === "multi_select" || field.type === "user") {
     const choices =
       field.type === "user"
-        ? (members ?? []).filter((m) => m.isActive).map((m) => ({ id: m.userId, label: m.user.name ?? m.user.email }))
+        ? (members ?? []).filter((m) => m.isActive).map((m) => ({ id: m.userId, label: personName(m.user) }))
         : selectOptions(field);
     if (op === "is" || op === "is_not") {
       return (

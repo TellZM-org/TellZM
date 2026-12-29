@@ -56,6 +56,7 @@ import { Y_FRAGMENT, applyServerOp, docToYDoc, opaqueBlockNode, topLevelBlockIds
 import type { SocketService } from "../../../lib/socket-service.js";
 import { BlockContentError } from "../page-block-row.js";
 import { projectDocumentBlocks } from "../page-block.service.js";
+import { signersOfForms } from "../page-place.js";
 import { readPageRowsForLive, type LiveRow } from "./page-rows.js";
 import { FENCE_RENEW_EVERY_MS, FENCE_TTL_MS, acquireFence, releaseFence, renewFence, type FenceOptions } from "./fence.js";
 import { keepUnprojectedChanges, type KeptOutcome } from "./kept-changes.js";
@@ -88,6 +89,8 @@ export type LiveDoc = {
   ydoc: Y.Doc;
   projectedVersion: number;
   lastActorId: string | null;
+  /** Who changed it since the last pass that read it. */
+  actorIds: Set<string>;
   sockets: Set<string>;
 };
 
@@ -437,6 +440,7 @@ export async function applyClientUpdate(_deps: LiveDeps, live: LiveDoc, update: 
   inn.appliedSeq += 1;
   schedulePersist(live, inn);
   live.lastActorId = userId;
+  live.actorIds.add(userId);
   return inn.appliedSeq;
 }
 
@@ -546,15 +550,21 @@ async function onePass(live: LiveDoc, inn: Internals): Promise<PassResult> {
   const seqAtRead = inn.appliedSeq;
 
   const actorId = live.lastActorId;
+  const actorIds = [...live.actorIds];
+  live.actorIds.clear();
   if (!stillOurs(live, inn)) return unchanged();
   let outcome;
   try {
+    const signers = await signersOfForms(deps.prisma, { id: live.pageId, workspaceId: live.workspaceId }, actorIds, blocks);
     outcome = await projectDocumentBlocks(deps.prisma, live.pageId, {
       expectedVersion: live.projectedVersion,
       blocks,
       actorId,
+      signers,
     });
   } catch (err) {
+    // The next pass writes what this one did not.
+    for (const id of actorIds) live.actorIds.add(id);
     if (err instanceof BlockContentError) return stale() ? unchanged() : resetForUnstorableContent(live, inn, err);
     // The database refuses what the document holds, and will again (R3): reset rather than hold the page for ever.
     if (isPermanentFailure(err)) return stale() ? unchanged() : resetForUnstorableContent(live, inn, err);
@@ -1084,6 +1094,7 @@ async function build(deps: LiveDeps, registry: Registry, pageId: string): Promis
       ydoc: fromState ?? fromRows.ydoc,
       projectedVersion: rows.contentVersion,
       lastActorId: null,
+      actorIds: new Set(),
       sockets,
     };
     const inn: Internals = {
@@ -1443,7 +1454,10 @@ export async function applyServerOps<T>(
   } finally {
     inn.replacing = null;
   }
-  if (actorId !== null) live.lastActorId = actorId;
+  if (actorId !== null) {
+    live.lastActorId = actorId;
+    live.actorIds.add(actorId);
+  }
 
   const current = inn;
   const record: WriteRecord = { stored: false, version: 0 };

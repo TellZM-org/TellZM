@@ -27,13 +27,15 @@ import { GroupedBoard } from "./GroupedBoard";
 import { BoardSetup, type BoardTemplate } from "./BoardSetup";
 import { AddSectionInline } from "./AddSectionInline";
 import { useSections, useCreateSection, useProjectViews, useUpdateViewConfig } from "../../hooks/useProjects";
-import { useProjectTasks, useMoveTaskMutation, useUpdateTask, useDeleteTask } from "../../hooks/useTasks";
+import { useProjectTasks, useMoveTaskMutation } from "../../hooks/useTasks";
+import { useBulkTasks } from "../../hooks/useBulkTasks";
+import { anyAllowed } from "../../hooks/useWorkRights";
 import { useCustomFields } from "../../hooks/useCustomFields";
 import { useWorkspaces, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTaskPanel } from "../../hooks/useTaskPanel";
 import { Loader2, Plus, Settings2, CheckSquare, X, Trash2 } from "lucide-react";
-import { useViewOnly } from "../access/ViewOnly";
+import { Refused, useRights } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -63,7 +65,10 @@ const PRIORITIES = ["URGENT", "HIGH", "MEDIUM", "LOW", "NONE"] as const;
 
 export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
   const { openTask } = useTaskPanel();
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
+  const mayManageSections = rights.mayManageSections(projectId).allowed;
+  // Who may not change the project keeps the way of grouping in this browser.
+  const maySaveView = rights.mayEditProject(projectId).allowed;
   const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
   const [groupBy, setGroupBy] = useState(() => {
     if (typeof window === "undefined") return "section";
@@ -117,8 +122,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
   const updateViewConfig = useUpdateViewConfig(projectId);
   const createSection = useCreateSection(projectId);
   const moveTask = useMoveTaskMutation();
-  const updateTask = useUpdateTask();
-  const deleteTask = useDeleteTask();
+  const bulk = useBulkTasks();
 
   const boardView = useMemo(
     () => views?.find((v) => v.type === "BOARD"),
@@ -160,7 +164,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
       setGroupBy(field);
       localStorage.setItem(getStorageKey(projectId), field);
 
-      if (boardView && !isViewOnly) {
+      if (boardView && maySaveView) {
         const existing = (boardView.config ?? {}) as Record<string, unknown>;
         updateViewConfig.mutate({
           viewId: boardView.id,
@@ -168,7 +172,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         });
       }
     },
-    [projectId, boardView, updateViewConfig, isViewOnly],
+    [projectId, boardView, updateViewConfig, maySaveView],
   );
 
   const handleHideEmptyToggle = useCallback(
@@ -176,7 +180,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
       setHideEmptyColumns(hide);
       localStorage.setItem(`${getStorageKey(projectId)}_hideEmpty`, String(hide));
 
-      if (boardView && !isViewOnly) {
+      if (boardView && maySaveView) {
         const existing = (boardView.config ?? {}) as Record<string, unknown>;
         updateViewConfig.mutate({
           viewId: boardView.id,
@@ -184,7 +188,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         });
       }
     },
-    [projectId, boardView, updateViewConfig, isViewOnly],
+    [projectId, boardView, updateViewConfig, maySaveView],
   );
 
   const sensors = useSensors(
@@ -454,43 +458,26 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
     setBulkPriorityOpen(false);
   }, []);
 
-  const handleBulkDelete = useCallback(async () => {
-    if (selectedIds.size === 0) return;
+  // The tasks that were left out stay chosen, so that the person sees which.
+  const changeChosen = useCallback(
+    async (action: "delete" | "move" | "set_priority", payload?: Record<string, unknown>) => {
+      const leftOut = await bulk.run(action, Array.from(selectedIds), payload);
+      if (leftOut.length > 0) setSelectedIds(new Set(leftOut));
+      else exitSelectMode();
+    },
+    [bulk, selectedIds, exitSelectMode],
+  );
+
+  const handleBulkDelete = () => {
     if (!window.confirm(
       `Delete ${selectedIds.size} task(s)? They move to Trash, where you can restore them for 30 days.`,
     )) return;
-    const ids = Array.from(selectedIds);
-    await Promise.all(ids.map((id) => deleteTask.mutateAsync(id).catch(() => null)));
-    exitSelectMode();
-  }, [selectedIds, deleteTask, exitSelectMode]);
+    void changeChosen("delete");
+  };
 
-  const handleBulkMoveToSection = useCallback(
-    async (sectionId: string) => {
-      if (selectedIds.size === 0) return;
-      const ids = Array.from(selectedIds);
-      await Promise.all(
-        ids.map((id) =>
-          updateTask.mutateAsync({ taskId: id, data: { sectionId } }).catch(() => null),
-        ),
-      );
-      exitSelectMode();
-    },
-    [selectedIds, updateTask, exitSelectMode],
-  );
-
-  const handleBulkPriority = useCallback(
-    async (priority: string) => {
-      if (selectedIds.size === 0) return;
-      const ids = Array.from(selectedIds);
-      await Promise.all(
-        ids.map((id) =>
-          updateTask.mutateAsync({ taskId: id, data: { priority } }).catch(() => null),
-        ),
-      );
-      exitSelectMode();
-    },
-    [selectedIds, updateTask, exitSelectMode],
-  );
+  const chosenTasks = (tasks ?? []).filter((task) => selectedIds.has(task.id));
+  const mayEditChosen = anyAllowed(chosenTasks.map((task) => rights.mayEditTask(task)));
+  const mayDeleteChosen = anyAllowed(chosenTasks.map((task) => rights.mayDeleteTask(task)));
 
   const isGrouped = groupBy !== "section";
 
@@ -530,7 +517,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
 
   if (isClosedAnswer(sectionsError) || isClosedAnswer(tasksError)) return <ProjectUnavailable />;
 
-  if (showSetup && hasNoSections && !isViewOnly) {
+  if (showSetup && hasNoSections && mayManageSections) {
     return <BoardSetup onApplyTemplate={handleApplyTemplate} />;
   }
 
@@ -612,7 +599,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
         </div>
 
         {/* Bulk select toggle */}
-        {!isViewOnly && (
+        {rights.mayChooseTasks && (
           <button
             onClick={toggleSelectMode}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs border rounded-md transition-colors ${
@@ -639,6 +626,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
             viewId={projectId}
             projectId={projectId}
             defaultSectionId={sections?.[0]?.id ?? null}
+            onTaskClick={openTask}
           />
         ) : (
           <div className="flex gap-4 p-4 h-full overflow-x-auto">
@@ -654,7 +642,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
                 strategy={horizontalListSortingStrategy}
               >
               {topLevelSections.map((section) => (
-                <SortableKanbanColumn key={section.id} sectionId={section.id}>
+                <SortableKanbanColumn key={section.id} sectionId={section.id} mayMove={mayManageSections}>
                   {(dragHandle) => (
                     <KanbanColumn
                       section={section}
@@ -695,7 +683,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
               {(!sections || sections.length === 0) && !isAddingSection && (
                 <div className="flex flex-col items-center justify-center w-72 shrink-0 py-8">
                   <p className="text-sm text-text-muted mb-3">No sections yet</p>
-                  {!isViewOnly && (
+                  {mayManageSections && (
                     <button
                       onClick={() => setShowSetup(true)}
                       className="flex items-center gap-2 px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
@@ -712,7 +700,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
               </DragOverlay>
             </DndContext>
 
-            {!isViewOnly && !showSetup && !isAddingSection && sections && sections.length > 0 && (
+            {mayManageSections && !showSetup && !isAddingSection && sections && sections.length > 0 && (
               <div className="flex items-start pt-2">
                 <button
                   onClick={() => setIsAddingSection(true)}
@@ -743,27 +731,31 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
             {selectedIds.size} task{selectedIds.size === 1 ? "" : "s"} selected
           </span>
 
+          <Refused reason={mayDeleteChosen.reason}>
           <button
             onClick={handleBulkDelete}
-            disabled={selectedIds.size === 0}
+            disabled={selectedIds.size === 0 || bulk.isRunning || !mayDeleteChosen.allowed}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-priority-urgent hover:bg-priority-urgent/10 border border-border rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 size={14} />
             Delete
           </button>
+          </Refused>
 
           {/* Move to section */}
           <div className="relative">
+            <Refused reason={mayEditChosen.reason}>
             <button
               onClick={() => {
                 setBulkMoveOpen((v) => !v);
                 setBulkPriorityOpen(false);
               }}
-              disabled={selectedIds.size === 0}
+              disabled={selectedIds.size === 0 || bulk.isRunning || !mayEditChosen.allowed}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-text hover:bg-surface border border-border rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Move to section
             </button>
+            </Refused>
             {bulkMoveOpen && (
               <>
                 <div
@@ -779,7 +771,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
                         key={s.id}
                         onClick={() => {
                           setBulkMoveOpen(false);
-                          void handleBulkMoveToSection(s.id);
+                          void changeChosen("move", { sectionId: s.id });
                         }}
                         className="flex items-center gap-2 w-full px-2 py-1.5 text-sm text-text hover:bg-surface rounded"
                       >
@@ -798,16 +790,18 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
 
           {/* Change priority */}
           <div className="relative">
+            <Refused reason={mayEditChosen.reason}>
             <button
               onClick={() => {
                 setBulkPriorityOpen((v) => !v);
                 setBulkMoveOpen(false);
               }}
-              disabled={selectedIds.size === 0}
+              disabled={selectedIds.size === 0 || bulk.isRunning || !mayEditChosen.allowed}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-text hover:bg-surface border border-border rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Change priority
             </button>
+            </Refused>
             {bulkPriorityOpen && (
               <>
                 <div
@@ -820,7 +814,7 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
                       key={p}
                       onClick={() => {
                         setBulkPriorityOpen(false);
-                        void handleBulkPriority(p);
+                        void changeChosen("set_priority", { priority: p });
                       }}
                       className="flex items-center gap-2 w-full px-2 py-1.5 text-sm text-text hover:bg-surface rounded"
                     >
@@ -862,14 +856,16 @@ export function KanbanBoard({ projectId, workspaceSlug }: KanbanBoardProps) {
 
 function SortableKanbanColumn({
   sectionId,
+  mayMove,
   children,
 }: {
   sectionId: string;
+  mayMove: boolean;
   children: (dragHandle: React.HTMLAttributes<HTMLButtonElement>) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sectionId,
-    disabled: useViewOnly(),
+    disabled: { draggable: !mayMove, droppable: false },
     // kind + parentSectionId mirror the table/list view shape so a single
     // onDragEnd discriminator works across all three views. A kanban column
     // is always a top-level section (parentSectionId: null).

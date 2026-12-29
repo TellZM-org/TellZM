@@ -32,11 +32,10 @@ beforeEach(async () => {
   world = await seedTwoWorkspaces();
   workspaceId = world.b.workspace.id;
   ownerId = world.b.owner.id;
-  // A member with no create_projects and edit_tasks only on their own tasks (the built-in Member role).
+  // A member with no create_projects and edit_tasks only on their own tasks.
   editorId = await addMember(workspaceId);
-  // addMember makes a member with no role, and rights come only from a role: give the built-in Member role.
-  const memberRole = await prisma.workspaceRole.findUniqueOrThrow({
-    where: { workspaceId_name: { workspaceId, name: BUILT_IN_ROLE_DEFAULTS.MEMBER.name } },
+  const memberRole = await prisma.workspaceRole.create({
+    data: { workspaceId, name: "Own tasks", capabilities: { ...BUILT_IN_ROLE_DEFAULTS.MEMBER.capabilities, edit_tasks: "own" } },
   });
   await prisma.workspaceMember.update({
     where: { workspaceId_userId: { workspaceId, userId: editorId } },

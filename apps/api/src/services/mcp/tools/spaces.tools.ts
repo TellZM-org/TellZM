@@ -11,7 +11,7 @@
  * test in __tests__/mcp-space-tools-tenancy.test.ts is where to add its case.
  */
 import * as spaceService from "../../space/space.service.js";
-import { throwMcpIfPlanError } from "../errors.js";
+import { throwMcpIfPlanError, toolError } from "../errors.js";
 import * as projectService from "../../project.service.js";
 import * as commentService from "../../space/space-comment.service.js";
 import * as recordService from "../../base/base-record.service.js";
@@ -136,7 +136,7 @@ export function getSpacesTools(): ToolDefinition[] {
           ctx.connection.workspaceId,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { spaces: result.data, total: result.data.length };
       },
     },
@@ -159,7 +159,7 @@ export function getSpacesTools(): ToolDefinition[] {
         if (!spaceId) throw new Error("spaceId is required");
         await assertSpaceReadable(ctx, spaceId);
         const result = await spaceService.getSpace(ctx.prisma, spaceId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
 
         // Report each content type's effective field set rather than leaving
         // the caller to re-derive it from fieldIds — the implicit space-wide
@@ -202,7 +202,7 @@ export function getSpacesTools(): ToolDefinition[] {
           { kind: "custom", id: space.tableId },
           { limit },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
 
         let items = result.data.items;
         const contentTypeId = stringArg(args, "contentTypeId");
@@ -244,7 +244,7 @@ export function getSpacesTools(): ToolDefinition[] {
         if (!entryId) throw new Error("entryId is required");
         await assertEntryReadable(ctx, entryId);
         const result = await recordService.getRecord(ctx.prisma, entryId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const { loadEntryPeopleNames, attachEntryPeopleNames } = await import(
           "../../space/space-entry-community.service.js"
         );
@@ -387,7 +387,7 @@ export function getSpacesTools(): ToolDefinition[] {
           content: tiptapContent,
           parentCommentId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -409,7 +409,7 @@ export function getSpacesTools(): ToolDefinition[] {
         const entry = await loadEntryInWorkspace(ctx, entryId);
         await assertTableWrite(ctx, entry.tableId, { kind: "delete", entryIds: [entryId] });
         const result = await recordService.deleteRecord(ctx.prisma, entryId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -481,7 +481,7 @@ export function getSpacesTools(): ToolDefinition[] {
         if (entry.tableId !== space.tableId) throw new Error("Entry not found");
         const { pinEntry } = await import("../../space/space-pin.service.js");
         const result = await pinEntry(ctx.prisma, spaceId, entryId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -503,7 +503,7 @@ export function getSpacesTools(): ToolDefinition[] {
         await assertSpaceWrite(ctx, pin.spaceId, { kind: "structure" });
         const { unpinEntry } = await import("../../space/space-pin.service.js");
         const result = await unpinEntry(ctx.prisma, pinId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -550,7 +550,7 @@ export function getSpacesTools(): ToolDefinition[] {
             | undefined,
         });
         throwMcpIfPlanError(result);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:created", { workspaceId: ctx.connection.workspaceId, spaceId: result.data.id });
         return result.data;
       },
@@ -597,7 +597,7 @@ export function getSpacesTools(): ToolDefinition[] {
           boardGroupByFieldId: stringArg(args, "boardGroupByFieldId"),
           config: args["config"] as SpaceBehaviourConfigInput | undefined,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId, spaceId });
         return result.data;
       },
@@ -618,7 +618,7 @@ export function getSpacesTools(): ToolDefinition[] {
         if (!spaceId) throw new Error("spaceId is required");
         await assertSpaceWrite(ctx, spaceId, { kind: "structure" });
         const result = await spaceService.deleteSpace(ctx.prisma, spaceId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:deleted", { workspaceId: result.data.workspaceId, spaceId });
         return result.data;
       },
@@ -654,7 +654,7 @@ export function getSpacesTools(): ToolDefinition[] {
           color: stringArg(args, "color") ?? null,
           fieldIds: args["fieldIds"] as string[] | undefined,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId, spaceId });
         return result.data;
       },
@@ -692,7 +692,7 @@ export function getSpacesTools(): ToolDefinition[] {
           fieldOverrides: args["fieldOverrides"] as Record<string, unknown> | undefined,
           sortOrder: numberArg(args, "sortOrder"),
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId });
         return result.data;
       },
@@ -714,7 +714,7 @@ export function getSpacesTools(): ToolDefinition[] {
         const ctDel = await assertContentTypeInWorkspace(ctx, contentTypeId);
         await assertSpaceWrite(ctx, ctDel.spaceId, { kind: "structure" });
         const result = await spaceService.deleteContentType(ctx.prisma, contentTypeId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId });
         return result.data;
       },
@@ -745,7 +745,7 @@ export function getSpacesTools(): ToolDefinition[] {
           spaceId,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId, spaceId });
         return { id: result.data.id, name: result.data.name, spaceId: result.data.spaceId };
       },
@@ -774,7 +774,7 @@ export function getSpacesTools(): ToolDefinition[] {
           null,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         emitFromTool(ctx, "space:updated", { workspaceId: ctx.connection.workspaceId });
         return { id: result.data.id, name: result.data.name, spaceId: result.data.spaceId };
       },

@@ -116,3 +116,16 @@ it("a field is looked up in the projects of the figure, so a closed project with
   const grouped = { ...projectTile("custom_field_by_group"), customFieldName: "Cost", groupByCustomField: "Kind" };
   expect((await figure(w.partial, grouped)).data).toEqual({ series: [{ label: "Rent", value: 7 }] });
 });
+
+it("figures of routines and processes need the right to view them, beside the one for reports (spec 088)", async () => {
+  await processes();
+  const role = await prisma.workspaceRole.findFirstOrThrow({ where: { workspaceId: w.workspace.id, name: "Member" } });
+  const refused = async (right: "view_routines" | "view_processes") => {
+    await prisma.workspaceRole.update({ where: { id: role.id }, data: { capabilities: { ...(role.capabilities as Prisma.JsonObject), [right]: "none" } } });
+    const routines = await figure(w.partial, { sourceKind: "routines", metric: "runs_completed", timeRange: {} });
+    const queue = await figure(w.partial, processTile("queue_depth"));
+    return [routines.error ?? null, queue.error ?? null];
+  };
+  expect(await refused("view_routines")).toEqual(["Your role does not include viewing routines", null]);
+  expect(await refused("view_processes")).toEqual([null, "Your role does not include viewing processes"]);
+});

@@ -24,7 +24,9 @@ import {
   useRevokeFormulaKey,
   useUpdateFormula,
 } from "../../hooks/useFormulas";
-import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useReach } from "../../hooks/useCapabilities";
+import { errorText } from "../../lib/api-client";
+import { ViewOnlyNotice } from "../ui/ViewOnlyNotice";
 import { FormulaPlayground, sampleVariables } from "./FormulaPlayground";
 
 type FormulaManagePanelProps = {
@@ -48,10 +50,10 @@ export function FormulaManagePanel({
   currentUserId,
   onDeleted,
 }: FormulaManagePanelProps) {
-  const { hasCapability } = useMyCapabilities(workspaceId);
-  const canEdit = hasCapability("edit_formulas");
-  const canDelete = hasCapability("delete_formulas");
-  const canPublish = hasCapability("edit_formulas");
+  const refused = useReach(workspaceId, "edit_formulas", "formulas")(formula.createdBy.id);
+  const canEdit = refused === undefined;
+  const canDelete = useReach(workspaceId, "delete_formulas", "formulas")(formula.createdBy.id) === undefined;
+  const canPublish = canEdit;
 
   const [name, setName] = useState(formula.name);
   const [description, setDescription] = useState(formula.description ?? "");
@@ -117,8 +119,8 @@ export function FormulaManagePanel({
     setSaveError(null);
     try {
       await purgeCache.mutateAsync(formula.id);
-    } catch {
-      setSaveError("Failed to purge cache. You may not have permission.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to purge cache."));
     }
   }
 
@@ -130,8 +132,8 @@ export function FormulaManagePanel({
       );
       setIssuedSecret({ keyId: result.keyId, secret: result.secret, name: result.name });
       setNewKeyName("");
-    } catch {
-      setSaveError("Failed to issue a key. You may not have permission.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to issue a key."));
     }
   }
 
@@ -141,8 +143,8 @@ export function FormulaManagePanel({
     try {
       await revokeKey.mutateAsync({ formulaId: formula.id, keyId });
       if (issuedSecret?.keyId === keyId) setIssuedSecret(null);
-    } catch {
-      setSaveError("Failed to revoke the key. You may not have permission.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to revoke the key."));
     } finally {
       setRevokingKeyId(null);
     }
@@ -168,8 +170,8 @@ export function FormulaManagePanel({
         id: formula.id,
         data: { cacheTtlSeconds: seconds },
       });
-    } catch {
-      setSaveError("Failed to update cache TTL.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to update cache TTL."));
     }
   }
 
@@ -212,8 +214,8 @@ export function FormulaManagePanel({
           declaredInputs: decls,
         },
       });
-    } catch {
-      setSaveError("Failed to save formula. You may not have permission.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to save formula."));
     }
   };
 
@@ -222,8 +224,8 @@ export function FormulaManagePanel({
     setSaveError(null);
     try {
       await publishFormula.mutateAsync(formula.id);
-    } catch {
-      setSaveError("Failed to publish formula.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to publish formula."));
     }
   };
 
@@ -232,8 +234,8 @@ export function FormulaManagePanel({
     try {
       await deleteFormula.mutateAsync(formula.id);
       onDeleted?.();
-    } catch {
-      setSaveError("Failed to delete formula.");
+    } catch (err) {
+      setSaveError(errorText(err, "Failed to delete formula."));
     }
   };
 
@@ -289,6 +291,8 @@ export function FormulaManagePanel({
           </button>
         )}
       </div>
+
+      {!canEdit && <ViewOnlyNotice what="formula" reason={refused} />}
 
       {saveError && (
         <p className="text-sm text-danger flex items-center gap-1.5" role="alert">

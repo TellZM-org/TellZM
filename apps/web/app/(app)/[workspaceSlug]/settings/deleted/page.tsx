@@ -6,8 +6,9 @@ import { Trash2, Shield } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useWorkspaceDeletedItems } from "../../../../../src/hooks/useDeletedItems";
 import { DeletedItemsList } from "../../../../../src/components/deleted/DeletedItemsList";
+import { withAccess } from "../../../../../src/components/access/withAccess";
 
-export default function AdminDeletedItemsPage() {
+function AdminDeletedItemsPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
   const workspaceId = workspace?.id;
@@ -43,3 +44,5 @@ export default function AdminDeletedItemsPage() {
     </div>
   );
 }
+
+export default withAccess({ capability: "manage_deleted_items" }, AdminDeletedItemsPage);

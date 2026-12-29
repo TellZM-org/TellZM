@@ -1,6 +1,7 @@
 "use client";
 
 import { Pin, PinOff, AlertOctagon } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useUnpinTask } from "../../hooks/useTeamDashboard";
 import type { TeamDashboardDTO } from "@axon/shared-types";
 
@@ -61,7 +62,7 @@ export function TeamCollabHub({ dashboard, teamId }: TeamCollabHubProps) {
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-text truncate">
-                  {member.name ?? member.email}
+                  {personName(member)}
                 </p>
                 {member.currentFocus ? (
                   <div className="flex items-center gap-2 mt-0.5">
@@ -104,7 +105,7 @@ export function TeamCollabHub({ dashboard, teamId }: TeamCollabHubProps) {
                     <StatusBadge status={task.status} />
                   </div>
                 </div>
-                <button
+                {dashboard.mayPin && <button
                   type="button"
                   onClick={() => unpinMutation.mutate(task.taskId)}
                   disabled={unpinMutation.isPending}
@@ -112,7 +113,7 @@ export function TeamCollabHub({ dashboard, teamId }: TeamCollabHubProps) {
                   title="Unpin task"
                 >
                   <PinOff size={14} />
-                </button>
+                </button>}
               </div>
             ))}
           </div>

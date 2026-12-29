@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import { closedProjectWorld, type ClosedProjectWorld } from "../../../routes/__tests__/closed-project-world.js";
 import { getDashboard, getQueue } from "../dashboard.service.js";
@@ -50,6 +51,16 @@ describe("a process of a closed project", () => {
     for (const answer of await Promise.all(calls("no-such-process"))) expect(answer).toEqual(MISSING);
     expect(ok(await getTemplate(prisma, w.a.processId, w.lena.id)).project.name).toBe("ZZOPEN");
     expect(await prisma.processTemplate.count({ where: { id: w.b.processId, slaHours: { not: 1 } } })).toBe(1);
+  });
+
+  it("is closed to everybody whose role does not include viewing processes, also in an open project (spec 088)", async () => {
+    await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { ...BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities, view_processes: "none" } } });
+    const id = w.a.processId;
+    const reads = [
+      getTemplate(prisma, id, w.lena.id), getDashboard(prisma, id, w.lena.id), getQueue(prisma, id, w.lena.id),
+      listErrorLogs(prisma, id, w.lena.id), listOwnerHistory(prisma, id, w.lena.id), listChangelog(prisma, id, w.lena.id, { limit: 10, offset: 0 }),
+    ];
+    for (const answer of await Promise.all(reads)) expect(answer).toEqual(MISSING);
   });
 
   it("cannot be made from a closed project", async () => {

@@ -2,8 +2,10 @@
 
 import { useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { personName } from "../lib/person-name";
 import { api } from "../lib/api-client";
 import { confirmAccessLoss } from "../lib/access-loss";
+import { useMyCapabilities } from "./useCapabilities";
 
 type Workspace = {
   id: string;
@@ -73,9 +75,7 @@ export function useWorkspaceBySlug(slug: string | undefined) {
  * screens leave out what would change them. False until known: the server refuses a guest in any case.
  */
 export function useIsGuest(workspaceId: string | undefined): boolean {
-  const { data: me } = useMe();
-  const { data: members } = useWorkspaceMembers(workspaceId);
-  return members?.find((member) => member.userId === me?.id)?.role === "GUEST";
+  return useMyCapabilities(workspaceId).data?.isGuest === true;
 }
 
 export function useWorkspaceMembers(workspaceId: string | undefined) {
@@ -90,7 +90,7 @@ export function useWorkspaceMembers(workspaceId: string | undefined) {
 /** Names of the workspace's people by id, also of those who left; the address when there is no name. */
 export function useMemberNames(workspaceId: string | undefined): Record<string, string> {
   const { data } = useWorkspaceMembers(workspaceId);
-  return useMemo(() => Object.fromEntries((data ?? []).map((m) => [m.userId, m.user.name ?? m.user.email])), [data]);
+  return useMemo(() => Object.fromEntries((data ?? []).map((m) => [m.userId, personName(m.user)])), [data]);
 }
 
 /**

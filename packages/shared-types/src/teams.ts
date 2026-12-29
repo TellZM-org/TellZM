@@ -106,6 +106,8 @@ export type TeamDashboardDTO = {
     overdueCount: number;
   }[];
   activity: TeamActivityDTO[];
+  /** Whether the person may pin and unpin tasks here: a lead of the team, an owner or admin of the workspace. */
+  mayPin: boolean;
   pinnedTasks: {
     id: string;
     taskId: string;

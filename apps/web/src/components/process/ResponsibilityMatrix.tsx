@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Crown } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import type { ResponsibilityMatrix as Matrix } from "../../hooks/useProcessTemplates";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 
@@ -61,7 +62,7 @@ export function ResponsibilityMatrix({ workspaceSlug, matrix }: Props) {
                 </Link>
               </td>
               <td className="px-3 py-2.5 border-r border-border text-xs text-text">
-                {p.responsibleUser.name ?? p.responsibleUser.email}
+                {personName(p.responsibleUser)}
               </td>
               {matrix.teams.map((team) => {
                 const cell = p.cells[team.id];

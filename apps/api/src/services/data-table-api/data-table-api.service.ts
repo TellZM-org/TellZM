@@ -19,13 +19,15 @@ import type {
 } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
 import { generateToken } from "./keygen.js";
-import { isWorkspaceAdmin } from "../process/permissions.js";
+import { isAdministrator } from "../administrators.js";
 import { normalizeAllowlistIps } from "./data-table-api-access.helper.js";
 import { invalidateEndpointRateConfig } from "./data-table-api-rate-config-cache.js";
 import { assertCapability } from "../../edition/entitlements.js";
 import { apiPublicUrl } from "../../lib/public-urls.js";
 import { tableOpens } from "../base/table-access.js";
 import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
+import { stoppedMakers, type Stopped } from "../space/maker-right.service.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
 
 /**
  * Reference field types that must never appear in `writableFieldIds`.
@@ -79,11 +81,8 @@ export async function canAccessTable(
 
 /**
  * VR-6 (governance): only the endpoint's creator, while they are a member and
- * no guest (spec 086 FR-015), or a workspace admin (OWNER/ADMIN role) may
- * edit/disable/delete it or manage its keys. Reuses the existing
- * `isWorkspaceAdmin` helper (`services/process/permissions.ts`) — the same
- * OWNER/ADMIN-role check already used across the repo — rather than inventing
- * a parallel admin rule for this feature.
+ * no guest (spec 086 FR-015), or an administrator of the workspace may
+ * edit/disable/delete it or manage its keys.
  */
 export async function canManageDataTableApi(
   prisma: PrismaClient,
@@ -91,7 +90,7 @@ export async function canManageDataTableApi(
   row: { createdById: string; workspaceId: string },
 ): Promise<boolean> {
   if (row.createdById === userId && (await mayChangeWorkspace(prisma, row.workspaceId, userId))) return true;
-  return isWorkspaceAdmin(prisma, row.workspaceId, userId);
+  return isAdministrator(prisma, { workspaceId: row.workspaceId, userId });
 }
 
 /**
@@ -128,7 +127,25 @@ type DataTableApiRow = Prisma.DataTableApiGetPayload<{
   include: { createdBy: typeof CREATED_BY_SELECT };
 }>;
 
-function toDTO(row: DataTableApiRow): DataTableApiDTO {
+/** Which of these endpoints write for a maker who may not write into the space any more (spec 088). */
+async function stoppedOf(prisma: PrismaClient, rows: readonly DataTableApiRow[]): Promise<(row: DataTableApiRow) => Stopped | null> {
+  const writing = rows.filter((row) => row.writeOperations.length > 0);
+  const stopped = await stoppedMakers(prisma, writing.map((row) => ({ id: row.id, tableId: row.tableId, makerId: row.createdById })));
+  const byId = new Map([...stopped].map(([{ id }, answer]) => [id, answer]));
+  return (row) => byId.get(row.id) ?? null;
+}
+
+async function dtoOf(prisma: PrismaClient, row: DataTableApiRow): Promise<DataTableApiDTO> {
+  return toDTO(row, (await stoppedOf(prisma, [row]))(row));
+}
+
+/** An endpoint that writes needs a maker who may write into the space of its table. */
+async function writeRefusal(prisma: PrismaClient, userId: string, tableId: string): Promise<ServiceResult<never> | null> {
+  const message = await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" });
+  return message === null ? null : { error: "FORBIDDEN", message };
+}
+
+function toDTO(row: DataTableApiRow, stopped: Stopped | null): DataTableApiDTO {
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -161,10 +178,11 @@ function toDTO(row: DataTableApiRow): DataTableApiDTO {
     allowlistIps: normalizeAllowlistIps(row.allowlistIps),
     createdBy: { id: row.createdBy?.id ?? row.createdById, name: row.createdBy?.name ?? "" },
     createdAt: row.createdAt.toISOString(),
+    stopped,
   };
 }
 
-function toSummary(row: DataTableApiRow): DataTableApiSummary {
+function toSummary(row: DataTableApiRow, stopped: Stopped | null): DataTableApiSummary {
   return {
     id: row.id,
     name: row.name,
@@ -182,6 +200,7 @@ function toSummary(row: DataTableApiRow): DataTableApiSummary {
     createdAt: row.createdAt.toISOString(),
     requestCount: row.requestCount,
     lastAccessedAt: row.lastAccessedAt?.toISOString() ?? null,
+    stopped,
   };
 }
 
@@ -266,6 +285,10 @@ export async function createDataTableApi(
   // Feature 071 US2 (VR-1): writable allowlist must belong to the table;
   // requiredWritableFieldIds ⊆ writableFieldIds.
   const writeOperations = input.writeOperations ?? [];
+  if (writeOperations.length > 0) {
+    const refusal = await writeRefusal(prisma, userId, tableId);
+    if (refusal) return refusal;
+  }
   const writableFieldIds = input.writableFieldIds ?? [];
   const requiredWritableFieldIds = input.requiredWritableFieldIds ?? [];
 
@@ -337,7 +360,7 @@ export async function createDataTableApi(
     include: { createdBy: CREATED_BY_SELECT },
   });
 
-  return { data: toDTO(row) };
+  return { data: await dtoOf(prisma, row) };
 }
 
 /**
@@ -360,7 +383,7 @@ export async function getDataTableApi(
   const hasAccess = await canAccessTable(prisma, userId, row.tableId);
   if (!hasAccess) return { error: "NOT_FOUND", message: "Data API not found" };
 
-  return { data: toDTO(row) };
+  return { data: await dtoOf(prisma, row) };
 }
 
 /**
@@ -391,7 +414,8 @@ export async function listDataTableApisForTable(
     orderBy: { createdAt: "desc" },
   });
 
-  return { data: rows.map(toSummary) };
+  const stopped = await stoppedOf(prisma, rows);
+  return { data: rows.map((row) => toSummary(row, stopped(row))) };
 }
 
 /**
@@ -492,6 +516,11 @@ export async function updateDataTableApi(
   const nextWritable = input.writableFieldIds ?? row.writableFieldIds;
   const nextRequired = input.requiredWritableFieldIds ?? row.requiredWritableFieldIds;
   const nextWriteOps = input.writeOperations ?? row.writeOperations;
+  // Whoever saves an endpoint that writes afterwards needs the role; switching it or its writing off needs none.
+  if (nextWriteOps.length > 0 && (input.status ?? row.status) === "active") {
+    const refusal = await writeRefusal(prisma, userId, row.tableId);
+    if (refusal) return refusal;
+  }
 
   if (input.writableFieldIds !== undefined && validFieldIds) {
     const invalidWritable = input.writableFieldIds.filter((fid) => !validFieldIds!.has(fid));
@@ -601,7 +630,29 @@ export async function updateDataTableApi(
 
   invalidateEndpointRateConfig(row.token);
 
-  return { data: toDTO(updated) };
+  return { data: await dtoOf(prisma, updated) };
+}
+
+/**
+ * An owner or admin takes over an endpoint, also one that stopped because its maker lost the role in the space
+ * (spec 088): from now on it writes with their rights. Its address and keys stay.
+ */
+export async function takeOverDataTableApi(
+  prisma: PrismaClient,
+  userId: string,
+  id: string,
+): Promise<ServiceResult<DataTableApiDTO>> {
+  const row = await prisma.dataTableApi.findFirst({ where: { id, deletedAt: null } });
+  if (!row || !(await canAccessTable(prisma, userId, row.tableId))) return { error: "NOT_FOUND", message: "Data API not found" };
+  if (!(await isAdministrator(prisma, { workspaceId: row.workspaceId, userId }))) {
+    return { error: "FORBIDDEN", message: "Only a workspace admin can take over this endpoint" };
+  }
+  const updated = await prisma.dataTableApi.update({
+    where: { id },
+    data: { createdById: userId },
+    include: { createdBy: CREATED_BY_SELECT },
+  });
+  return { data: await dtoOf(prisma, updated) };
 }
 
 /**
@@ -624,7 +675,7 @@ export async function purgeDataTableApiCache(
     data: { cachePurgedAt: new Date() },
     include: { createdBy: CREATED_BY_SELECT },
   });
-  return { data: toDTO(updated) };
+  return { data: await dtoOf(prisma, updated) };
 }
 
 /**
@@ -672,7 +723,7 @@ export async function listWorkspaceDataTableApis(
   userId: string,
   workspaceId: string,
 ): Promise<ServiceResult<DataTableApiSummary[]>> {
-  const admin = await isWorkspaceAdmin(prisma, workspaceId, userId);
+  const admin = await isAdministrator(prisma, { workspaceId, userId });
   if (!admin) {
     return { error: "FORBIDDEN", message: "Workspace admin access required" };
   }
@@ -683,7 +734,8 @@ export async function listWorkspaceDataTableApis(
     orderBy: { createdAt: "desc" },
   });
 
-  return { data: rows.map(toSummary) };
+  const stopped = await stoppedOf(prisma, rows);
+  return { data: rows.map((row) => toSummary(row, stopped(row))) };
 }
 
 const RECENT_ACCESS_LOG_LIMIT = 20;

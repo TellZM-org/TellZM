@@ -12,9 +12,11 @@ export type ChangedAccess = {
   workspaceId: string;
   /** Whose projects can have changed. Everybody when left out: a role, a team or a project reaches teammates, too. */
   userIds?: readonly (string | null | undefined)[];
+  /** A role, or who holds one, changed: open screens ask for the rights again, also when no project opens or closes (spec 088). */
+  rights?: true;
 };
 
-type Listener = (change: { workspaceId: string; userIds?: string[] }) => Promise<void>;
+type Listener = (change: { workspaceId: string; userIds?: string[]; rights?: true }) => Promise<void>;
 let listener: Listener | null = null;
 
 export function setProjectAccessListener(next: Listener | null): void {
@@ -28,10 +30,11 @@ export function isProjectAccessListener(candidate: Listener): boolean {
 
 export async function projectAccessChanged(change: ChangedAccess): Promise<void> {
   try {
-    if (change.userIds === undefined) await listener?.({ workspaceId: change.workspaceId });
+    const rights = change.rights === undefined ? {} : { rights: change.rights };
+    if (change.userIds === undefined) await listener?.({ workspaceId: change.workspaceId, ...rights });
     else {
       const userIds = change.userIds.filter((userId) => typeof userId === "string");
-      if (userIds.length > 0) await listener?.({ workspaceId: change.workspaceId, userIds });
+      if (userIds.length > 0) await listener?.({ workspaceId: change.workspaceId, userIds, ...rights });
     }
   } catch {
     // The write is done; the check every minute corrects the rooms.

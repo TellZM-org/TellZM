@@ -8,6 +8,9 @@
 import type { MemberRole, PrismaClient } from "@prisma/client";
 import type {
   App,
+  AppCopy,
+  AppDeleteResult,
+  AppDeletionPreview,
   AppPermission,
   AppSummary,
   CreateAppInput,
@@ -23,9 +26,9 @@ import {
   emitAppEvent,
 } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
-import { notifyPageAccessChanged } from "../page/live/access-notify.js";
-import { publishProjectDeleted } from "../project-events.js";
-import { appReader, openParts, partsOfComponent, partsOfWire, partsToDelete, type KeptPart } from "./parts.js";
+import { wireCapabilityRefusal } from "../workflow/authority.service.js";
+import { appReader, CLOSED_REFUSED, deleteParts, openParts, partsOfComponent, partsOfWire, partsToDelete } from "./parts.js";
+import { PERSON } from "../../lib/person-select.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -130,7 +133,7 @@ export async function listApps(
   const rows = await prisma.app.findMany({
     where: { workspaceId, deletedAt: null },
     include: {
-      createdBy: { select: { name: true, email: true } },
+      createdBy: { select: PERSON },
       _count: { select: { components: true, instances: { where: { deletedAt: null, status: "active" } } } },
       permissions: { where: { userId: caller.userId }, select: { userId: true, level: true } },
     },
@@ -149,7 +152,7 @@ export async function listApps(
       const wire = rowToWire(r);
       const summary: AppSummary = {
         ...wire,
-        createdByName: r.createdBy?.name ?? r.createdBy?.email ?? "Unknown",
+        createdByName: r.createdBy?.name ?? "Unknown",
         componentCount: r._count.components,
         instanceCount: r._count.instances,
         canEdit: canEditApp(
@@ -196,6 +199,39 @@ export async function getApp(
     row.permissions,
   );
   return { ok: true, data: { app: rowToWire(row), canEdit } };
+}
+
+// ---------------------------------------------------------------------------
+// One app, for whoever may see or edit it
+// ---------------------------------------------------------------------------
+
+/** The app for somebody who may see it. Any other, and a deleted one, answers like a missing one. */
+export async function loadAppForView(
+  prisma: PrismaClient,
+  appId: string,
+  caller: CallerCtx,
+): Promise<AppResult<{ id: string; workspaceId: string; canEdit: boolean }>> {
+  const app = await prisma.app.findUnique({
+    where: { id: appId },
+    include: { permissions: { where: { userId: caller.userId }, select: { userId: true, level: true } } },
+  });
+  if (!app || app.deletedAt || !canViewApp(caller, app, app.permissions)) {
+    return { ok: false, error: { code: "NOT_FOUND", message: "App not found" } };
+  }
+  return { ok: true, data: { id: app.id, workspaceId: app.workspaceId, canEdit: canEditApp(caller, app, app.permissions) } };
+}
+
+/** The same for what only editors of the app do or see. */
+export async function loadAppForEdit(
+  prisma: PrismaClient,
+  appId: string,
+  caller: CallerCtx,
+): Promise<AppResult<{ id: string; workspaceId: string }>> {
+  const app = await loadAppForView(prisma, appId, caller);
+  if (app.ok && !app.data.canEdit) {
+    return { ok: false, error: { code: "FORBIDDEN", message: "You don't have permission to edit this app" } };
+  }
+  return app;
 }
 
 // ---------------------------------------------------------------------------
@@ -355,116 +391,47 @@ export type DeleteAppOptions = {
   cascadePrimitives?: "none" | "created-by-app" | "all";
 };
 
+/** What deleting the app would delete with it, and what would stay: deleteApp decides with the same answer. */
+export async function appDeletionPreview(
+  prisma: PrismaClient,
+  appId: string,
+  { cascadePrimitives = "none" }: DeleteAppOptions,
+  caller: CallerCtx,
+): Promise<AppResult<AppDeletionPreview>> {
+  const app = await loadAppForEdit(prisma, appId, caller);
+  if (!app.ok) return app;
+  const components = await prisma.appComponent.findMany({
+    where: { appId, ...(cascadePrimitives === "created-by-app" ? { createdByApp: true } : {}) },
+    select: { kind: true, primitiveId: true },
+    orderBy: { sortOrder: "asc" },
+  });
+  const person = { userId: caller.userId, role: caller.role, workspaceId: app.data.workspaceId };
+  return { ok: true, data: await partsToDelete(prisma, person, cascadePrimitives === "none" ? [] : components.flatMap(partsOfComponent)) };
+}
+
 export async function deleteApp(
   prisma: PrismaClient,
   socketService: SocketService | null,
   appId: string,
   options: DeleteAppOptions,
   caller: CallerCtx,
-): Promise<
-  AppResult<{ id: string; deletedAt: string; deletedPrimitives: Array<{ kind: string; id: string }>; keptPrimitives: KeptPart[] }>
-> {
-  const row = await prisma.app.findUnique({
-    where: { id: appId },
-    include: {
-      permissions: { where: { userId: caller.userId }, select: { userId: true, level: true } },
-      components: { select: { id: true, kind: true, primitiveId: true, createdByApp: true } },
-    },
-  });
-  if (!row || row.deletedAt) return { ok: false, error: { code: "NOT_FOUND", message: "App not found" } };
-
-  const appCtx = { createdById: row.createdById, editScope: row.editScope, useScope: row.useScope };
-  if (!canEditApp({ userId: caller.userId, role: caller.role }, appCtx, row.permissions)) {
-    return { ok: false, error: { code: "FORBIDDEN", message: "You don't have permission to delete this app" } };
-  }
-
-  const cascade = options.cascadePrimitives ?? "none";
-  const chosen =
-    cascade === "all"
-      ? row.components
-      : cascade === "created-by-app"
-        ? row.components.filter((c) => c.createdByApp)
-        : [];
-  const { isDeleted, kept } = await partsToDelete(
-    prisma,
-    { userId: caller.userId, role: caller.role, workspaceId: row.workspaceId },
-    chosen.flatMap(partsOfComponent),
-  );
-  const componentsToDelete = chosen.filter((c) => partsOfComponent(c).every(isDeleted));
+): Promise<AppResult<AppDeleteResult>> {
+  const app = await loadAppForEdit(prisma, appId, caller);
+  if (!app.ok) return app;
+  const preview = await appDeletionPreview(prisma, appId, options, caller);
+  if (!preview.ok) return preview;
+  const { workspaceId } = app.data;
 
   const deletedAt = new Date();
-  const deletedPrimitives: Array<{ kind: string; id: string }> = [];
+  await prisma.app.update({ where: { id: appId }, data: { deletedAt, deletedById: caller.userId } });
+  const person = { userId: caller.userId, role: caller.role, workspaceId };
+  const { deleted, kept } = await deleteParts(prisma, person, preview.data.deleted, socketService);
 
-  await prisma.$transaction(async (tx) => {
-    await tx.app.update({
-      where: { id: appId },
-      data: { deletedAt, deletedById: caller.userId },
-    });
-
-    for (const comp of componentsToDelete) {
-      // Soft-delete the underlying primitive in a kind-specific way. Each
-      // primitive table has its own deletedAt column; we never hard-delete.
-      // The pushed entry exposes the PRIMITIVE id, not the AppComponent id.
-      const entry = { kind: comp.kind, id: comp.primitiveId };
-      try {
-        switch (comp.kind) {
-          case "FORM":
-            await tx.form.update({ where: { id: comp.primitiveId }, data: { deletedAt } });
-            deletedPrimitives.push(entry);
-            break;
-          case "PROJECT":
-            await tx.project.update({ where: { id: comp.primitiveId }, data: { deletedAt, deletedById: caller.userId } });
-            deletedPrimitives.push(entry);
-            break;
-          case "PROCESS":
-            // FormProcessTemplate has no soft-delete column — set status=ARCHIVED instead.
-            await tx.formProcessTemplate.update({ where: { id: comp.primitiveId }, data: { status: "ARCHIVED" } });
-            deletedPrimitives.push(entry);
-            break;
-          case "SUB_CALENDAR":
-            await tx.subCalendar.update({
-              where: { id: comp.primitiveId },
-              data: { deletedAt, deletedById: caller.userId },
-            });
-            deletedPrimitives.push(entry);
-            break;
-          case "PAGE":
-            await tx.page.update({
-              where: { id: comp.primitiveId },
-              data: { deletedAt, deletedById: caller.userId },
-            });
-            deletedPrimitives.push(entry);
-            break;
-          case "WORKFLOW":
-            // Workflow has no soft-delete column; leave it alone.
-            break;
-        }
-      } catch {
-        // Primitive may already be deleted from outside the app — skip silently.
-      }
-    }
-  });
-
-  // Pages that went with the app: the live page rooms re-check them at once.
-  for (const entry of deletedPrimitives) {
-    if (entry.kind === "PAGE") notifyPageAccessChanged(entry.id);
-    else if (entry.kind === "PROJECT") await publishProjectDeleted({ id: entry.id, workspaceId: row.workspaceId });
-  }
-
-  emitAppEvent(socketService, "app:deleted", {
-    workspaceId: row.workspaceId,
-    appId: row.id,
-    deletedAt: deletedAt.toISOString(),
-  });
+  emitAppEvent(socketService, "app:deleted", { workspaceId, appId, deletedAt: deletedAt.toISOString() });
 
   return {
     ok: true,
-    data: {
-      id: row.id,
-      deletedAt: deletedAt.toISOString(),
-      deletedPrimitives,
-      keptPrimitives: kept,
-    },
+    data: { id: appId, deletedAt: deletedAt.toISOString(), deletedPrimitives: deleted, keptPrimitives: [...preview.data.kept, ...kept] },
   };
 }
 
@@ -482,7 +449,7 @@ export async function duplicateApp(
   appId: string,
   newName: string | undefined,
   caller: CallerCtx,
-): Promise<AppResult<App>> {
+): Promise<AppResult<AppCopy>> {
   const source = await prisma.app.findUnique({
     where: { id: appId },
     include: {
@@ -507,9 +474,21 @@ export async function duplicateApp(
   const isOpen = await openParts(prisma, await appReader(prisma, caller.userId, source.workspaceId), parts);
   const components = source.components.filter((c) => partsOfComponent(c).every(isOpen));
   const isCopied = (componentId: string | null) => componentId === null || components.some((c) => c.id === componentId);
-  const wires = source.wires.filter(
-    (w) => isCopied(w.sourceComponentId) && isCopied(w.targetComponentId) && partsOfWire(settingsOf(w)).every(isOpen),
-  );
+  const person = { prisma, ownerId: caller.userId, workspaceId: source.workspaceId };
+  const wires: typeof source.wires = [];
+  const leftOutWires: AppCopy["leftOut"]["wires"] = [];
+  for (const wire of source.wires) {
+    const settings = settingsOf(wire);
+    const isWhole = isCopied(wire.sourceComponentId) && isCopied(wire.targetComponentId) && partsOfWire(settings).every(isOpen);
+    // The caller becomes the one who saved the wire, so they are asked what is asked at every save.
+    const refusal = isWhole ? await wireCapabilityRefusal(person, settings.targetAction, settings.actionConfig) : CLOSED_REFUSED.message;
+    if (refusal === null) wires.push(wire);
+    else leftOutWires.push({ id: wire.id, reason: refusal });
+  }
+  const leftOut = {
+    components: source.components.filter((c) => !components.includes(c)).map(({ id, kind }) => ({ id, kind })),
+    wires: leftOutWires,
+  };
 
   const targetName = (newName ?? `${source.name} (copy)`).slice(0, 80);
   const slug = await generateUniqueSlug(prisma, source.workspaceId, targetName);
@@ -562,6 +541,7 @@ export async function duplicateApp(
           isPrimaryActionWire: w.isPrimaryActionWire,
           sortOrder: w.sortOrder,
           enabled: w.enabled,
+          savedById: caller.userId,
         },
       });
     }
@@ -581,5 +561,5 @@ export async function duplicateApp(
 
   const wire = rowToWire(newApp);
   emitAppEvent(socketService, "app:created", { workspaceId: source.workspaceId, app: { id: wire.id } });
-  return { ok: true, data: wire };
+  return { ok: true, data: { ...wire, leftOut } };
 }

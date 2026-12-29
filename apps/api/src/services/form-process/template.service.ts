@@ -8,6 +8,9 @@ import type { FormProcessTemplateSpec, FormProcessNodeDef, FormProcessEdgeDef, V
 import { findUnknownOperators, KNOWN_OPERATORS } from "../../lib/form-conditions.js";
 import { extractFieldRefs, extractNamePartsRefs } from "../../lib/name-template.js";
 import { getProjectAccess, projectWhere } from "../project-access/index.js";
+import { tableOpens } from "../base/table-access.js";
+import { makerRefusal } from "../space/maker-right.service.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
 
 // ─── List Templates ─────────────────────────────────────────
 
@@ -93,10 +96,10 @@ export async function getTemplate(
 // scopes all of its row lookups by the workspace so dry-run/publish never
 // echo foreign slugs or field keys either.
 
-type SpecIdRefusal = { error: "NOT_FOUND"; message: string };
+type SpecIdRefusal = { error: "NOT_FOUND" | "FORBIDDEN"; message: string };
 
-/** Who saves a spec, and the stages the template has already. */
-type SpecAuthor = { userId: string; storedNodes: readonly FormProcessNodeDef[] };
+/** Who saves a spec, and the stages and the table the template has already. */
+type SpecAuthor = { userId: string; storedNodes: readonly FormProcessNodeDef[]; storedTableId?: string };
 
 type CopiesProcesses = Pick<FormProcessNodeDef, "processTemplateId" | "onCompleteActions">;
 
@@ -170,6 +173,12 @@ async function assertSpecIdsInWorkspace(
   };
 
   if (!(await owned(tableIds, "baseTable"))) return { error: "NOT_FOUND", message: "Not found" };
+  // Every run writes its record into this table, so whoever names it must be able to write there (spec 088).
+  if (spec.masterTableId && spec.masterTableId !== author.storedTableId) {
+    if (!(await tableOpens(prisma, author.userId, spec.masterTableId))) return { error: "NOT_FOUND", message: "Not found" };
+    const refusal = await spaceWriteRefusal(prisma, spec.masterTableId, author.userId, { kind: "contribute" });
+    if (refusal !== null) return { error: "FORBIDDEN", message: refusal };
+  }
   if (!(await owned(formIds, "form"))) return { error: "NOT_FOUND", message: "Not found" };
   if ((await unknownProcesses(prisma, workspaceId, spec.nodes ?? [], author)).size > 0) return { error: "NOT_FOUND", message: "Not found" };
   if (!(await owned(checklistIds, "processChecklistTemplate"))) return { error: "NOT_FOUND", message: "Not found" };
@@ -227,6 +236,23 @@ export async function createFromSpec(
 
 // ─── Update from Spec ───────────────────────────────────────
 
+/**
+ * Whether the process writes for the person who saves it from now on (spec 088): they choose another table, or the person it
+ * wrote for may not write there any more and they may. Otherwise nothing changes, so somebody without the role can go on
+ * changing the steps.
+ */
+async function takesOverTable(
+  prisma: PrismaClient,
+  template: { masterTableId: string; tableSetById: string | null; createdById: string },
+  userId: string,
+  tableId: string,
+): Promise<boolean> {
+  if (tableId !== template.masterTableId) return true;
+  const makerId = template.tableSetById ?? template.createdById;
+  if ((await makerRefusal(prisma, { tableId, makerId, write: { kind: "contribute" } })) === null) return false;
+  return (await tableOpens(prisma, userId, tableId)) && (await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" })) === null;
+}
+
 export async function updateFromSpec(
   prisma: PrismaClient,
   templateId: string,
@@ -240,7 +266,7 @@ export async function updateFromSpec(
   // Only the ids THIS request supplies are checked — a template stored before
   // the tenancy fix keeps its stored ids, which trigger/submit re-check at
   // use time (see engine.service.ts).
-  const author: SpecAuthor = { userId, storedNodes: template.nodes as FormProcessNodeDef[] };
+  const author: SpecAuthor = { userId, storedNodes: template.nodes as FormProcessNodeDef[], storedTableId: template.masterTableId };
   if (!dryRun) {
     const refusal = await assertSpecIdsInWorkspace(prisma, template.workspaceId, author, spec);
     if (refusal) return refusal;
@@ -282,7 +308,10 @@ export async function updateFromSpec(
     const triggerNode = (spec.nodes ?? template.nodes as FormProcessNodeDef[]).find(n => n.ref === spec.triggerFormRef);
     if (triggerNode) data.triggerFormId = triggerNode.formId;
   }
-  if (spec.masterTableId !== undefined) data.masterTableId = spec.masterTableId;
+  if (spec.masterTableId !== undefined) {
+    data.masterTableId = spec.masterTableId;
+    if (await takesOverTable(prisma, template, userId, spec.masterTableId)) data.tableSetById = userId;
+  }
   if (spec.nameTemplate !== undefined) data.nameTemplate = spec.nameTemplate;
   if (spec.nameParts !== undefined) {
     // Pass null explicitly to clear the structured config; Prisma needs JsonNull for that.

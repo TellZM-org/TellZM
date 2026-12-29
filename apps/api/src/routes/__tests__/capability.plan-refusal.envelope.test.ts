@@ -232,7 +232,7 @@ describe("plan refusals answer 403 with the standard envelope", () => {
         const res = await app.inject({
           method: "POST",
           url: `/workspaces/${workspaceId}/page-schedules`,
-          payload: { templateId: pageId, cron: "0 0 * * *" },
+          payload: { templateId: pageId, name: "Weekly", cronExpression: "0 0 * * *", timezone: "UTC", variableExpressions: {} },
         });
         expectPlanEnvelope(res.statusCode, res.json());
       },

@@ -15,6 +15,7 @@ import { WorkflowList } from "../../../../src/components/workflows/WorkflowList"
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
+import { withAccess } from "../../../../src/components/access/withAccess";
 
 type WorkflowFromAPI = {
   id: string;
@@ -34,7 +35,7 @@ type WorkflowForList = {
   runCount: number;
 };
 
-export default function WorkflowsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+function WorkflowsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
   const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
@@ -106,3 +107,5 @@ export default function WorkflowsPage(props: { params: Promise<{ workspaceSlug: 
     </div>
   );
 }
+
+export default withAccess({ notForGuests: true }, WorkflowsPage);

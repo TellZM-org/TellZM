@@ -35,11 +35,10 @@ beforeEach(async () => {
   world = await seedTwoWorkspaces();
   workspaceId = world.b.workspace.id;
   ownerId = world.b.owner.id;
-  // A built-in MEMBER: no manage_workflows, no manage_integrations, edit_tasks only on their own tasks.
+  // No manage_workflows, no manage_integrations, edit_tasks only on their own tasks.
   editorId = await addMember(workspaceId);
-  // Rights come only from a role: the editor gets the built-in Member role (edit_tasks on their own tasks).
-  const memberRole = await prisma.workspaceRole.findUniqueOrThrow({
-    where: { workspaceId_name: { workspaceId, name: BUILT_IN_ROLE_DEFAULTS.MEMBER.name } },
+  const memberRole = await prisma.workspaceRole.create({
+    data: { workspaceId, name: "Own tasks", capabilities: { ...BUILT_IN_ROLE_DEFAULTS.MEMBER.capabilities, edit_tasks: "own" } },
   });
   await prisma.workspaceMember.update({
     where: { workspaceId_userId: { workspaceId, userId: editorId } },
@@ -70,7 +69,7 @@ async function taskIn(projectId: string, creatorId: string): Promise<WireItem> {
   const row = await prisma.task.create({
     data: { projectId, workspaceId, title: "T", status: "todo", creatorId },
   });
-  return { creatorId: row.creatorId, projectId };
+  return { id: row.id, projectId };
 }
 
 describe("default deny: an action with no row is refused", () => {
@@ -155,6 +154,21 @@ describe("task.move_project: edit_tasks on the item, and the creator must see th
     );
   });
 
+  it("refused when the creator sees the target project and may not add tasks to it", async () => {
+    const [from, to] = [await projectIn(workspaceId), await projectIn(workspaceId)];
+    const reader = await prisma.workspaceRole.create({
+      data: { workspaceId, name: "No new tasks", capabilities: { view_projects: "workspace", edit_tasks: "workspace" } },
+    });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId, userId: editorId }, data: { roleId: reader.id } });
+    expect(
+      await wireAuthority(
+        creatorOf(editorId),
+        { targetAction: "task.move_project", actionConfig: { projectId: to } },
+        await taskIn(from, ownerId),
+      ),
+    ).toBe(WIRE_CANNOT_MOVE_TO_PROJECT);
+  });
+
   it("refused when the creator's edit_tasks scope ('own') does not cover the task", async () => {
     const project = await projectIn(workspaceId);
     const item = await taskIn(project, ownerId);
@@ -182,7 +196,7 @@ describe("task.create with no projectId: the event task's project is checked too
 
   it("refused when the event task's project is not one the creator sees", async () => {
     const foreignProject = await projectIn(world.a.workspace.id);
-    const item: WireItem = { creatorId: ownerId, projectId: foreignProject };
+    const item: WireItem = { id: "none", projectId: foreignProject };
     expect(await wireAuthority(creatorOf(ownerId), { targetAction: "task.create", actionConfig: { title: "Child" } }, item)).toBe(
       WIRE_CANNOT_CREATE_IN_PROJECT,
     );

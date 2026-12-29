@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { Play, Square, Plus, Trash2, Clock } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api-client";
-import { useViewOnly } from "../access/ViewOnly";
+import { useGuest } from "../access/ViewOnly";
 
 type TimeEntry = {
   id: string;
@@ -66,7 +66,7 @@ function formatDuration(minutes: number): string {
 
 export function TimeTracker({ taskId }: TimeTrackerProps) {
   const queryClient = useQueryClient();
-  const isViewOnly = useViewOnly();
+  const isGuest = useGuest();
   const [timerState, setTimerState] = useState<TimerState | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [showManual, setShowManual] = useState(false);
@@ -197,7 +197,7 @@ export function TimeTracker({ taskId }: TimeTrackerProps) {
       </div>
 
       {/* Timer controls */}
-      {!isViewOnly && (
+      {!isGuest && (
         <div className="flex items-center gap-2 mb-3">
           {timerState?.isRunning ? (
             <>
@@ -320,7 +320,7 @@ export function TimeTracker({ taskId }: TimeTrackerProps) {
               <span className="text-xs text-text-muted shrink-0">
                 {new Date(entry.createdAt).toLocaleDateString()}
               </span>
-              {!isViewOnly && (
+              {!isGuest && (
                 <button
                   onClick={() => deleteEntry.mutate(entry.id)}
                   className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-danger transition-opacity shrink-0"

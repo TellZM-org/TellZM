@@ -1,9 +1,9 @@
-// Admin-only workspace CAPTCHA settings (feature 072).
+// Workspace CAPTCHA settings (feature 072), for whoever may change the settings of the workspace.
 import type { FastifyInstance } from "fastify";
 import { UpdateWorkspaceCaptchaSchema } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
 import { validate } from "../lib/validate.js";
-import { isWorkspaceAdmin } from "../services/process/permissions.js";
+import { refuseWithoutRight } from "../services/administrators.js";
 import {
   getWorkspaceCaptchaSettings,
   updateWorkspaceCaptchaSettings,
@@ -16,14 +16,8 @@ export default async function workspaceCaptchaSettingsRoute(fastify: FastifyInst
       if (!request.user) {
         return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       }
-      const admin = await isWorkspaceAdmin(
-        fastify.prisma,
-        request.params.workspaceId,
-        request.user.id,
-      );
-      if (!admin) {
-        return reply.status(403).send(error("FORBIDDEN", "Admin access required"));
-      }
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const data = await getWorkspaceCaptchaSettings(fastify.prisma, request.params.workspaceId);
       return reply.send(success(data));
     },
@@ -35,14 +29,8 @@ export default async function workspaceCaptchaSettingsRoute(fastify: FastifyInst
       if (!request.user) {
         return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       }
-      const admin = await isWorkspaceAdmin(
-        fastify.prisma,
-        request.params.workspaceId,
-        request.user.id,
-      );
-      if (!admin) {
-        return reply.status(403).send(error("FORBIDDEN", "Admin access required"));
-      }
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const input = validate(UpdateWorkspaceCaptchaSchema, request.body ?? {});
       const result = await updateWorkspaceCaptchaSettings(
         fastify.prisma,

@@ -437,6 +437,17 @@ export default async function dataTableApiPublicRoute(fastify: FastifyInstance) 
           // auth-401 and 404-scope are the high-value signals (required above).
           return reply.status(400).send(error(result.error, result.message));
         }
+        if (result.error === "FORBIDDEN") {
+          void writeSvc.logWriteDenial(fastify.prisma, {
+            apiId: endpoint.id,
+            operation: "create",
+            outcome: "denied",
+            keyId: auth.keyId,
+            ip: clientIpFrom(request),
+            userAgent,
+          }).catch(() => {});
+          return reply.status(403).send(error(result.error, result.message));
+        }
         if (result.error === "NOT_FOUND") {
           void writeSvc.logWriteDenial(fastify.prisma, {
             apiId: endpoint.id,
@@ -510,6 +521,18 @@ export default async function dataTableApiPublicRoute(fastify: FastifyInstance) 
         if (result.error === "VALIDATION_ERROR") {
           return reply.status(400).send(error(result.error, result.message));
         }
+        if (result.error === "FORBIDDEN") {
+          void writeSvc.logWriteDenial(fastify.prisma, {
+            apiId: endpoint.id,
+            operation: "update",
+            outcome: "denied",
+            keyId: auth.keyId,
+            ip: clientIpFrom(request),
+            userAgent,
+            recordId: request.params.recordId,
+          }).catch(() => {});
+          return reply.status(403).send(error(result.error, result.message));
+        }
         if (result.error === "NOT_FOUND") {
           void writeSvc.logWriteDenial(fastify.prisma, {
             apiId: endpoint.id,
@@ -581,6 +604,18 @@ export default async function dataTableApiPublicRoute(fastify: FastifyInstance) 
         { keyId: auth.keyId, ip: clientIpFrom(request), userAgent },
       );
       if ("error" in result) {
+        if (result.error === "FORBIDDEN") {
+          void writeSvc.logWriteDenial(fastify.prisma, {
+            apiId: endpoint.id,
+            operation: "delete",
+            outcome: "denied",
+            keyId: auth.keyId,
+            ip: clientIpFrom(request),
+            userAgent,
+            recordId: request.params.recordId,
+          }).catch(() => {});
+          return reply.status(403).send(error(result.error, result.message));
+        }
         if (result.error === "NOT_FOUND") {
           void writeSvc.logWriteDenial(fastify.prisma, {
             apiId: endpoint.id,

@@ -320,6 +320,19 @@ export function SocketBridge() {
     void queryClient.invalidateQueries();
   });
 
+  // Only what the person may do changed (spec 088): the answers that hold it, and none of the data.
+  useSocketEvent("access:changed", (change) => {
+    if (change["only"] !== "rights") return;
+    const workspaceId = change["workspaceId"];
+    for (const holder of ["myCapabilities", "members", "projects"]) {
+      void queryClient.invalidateQueries({ queryKey: [holder, workspaceId] });
+    }
+    // The start page says where tasks may be added, the bin what may be brought back.
+    for (const holder of ["dashboard", "myDeletedItems", "workspaceDeletedItems"]) {
+      void queryClient.invalidateQueries({ queryKey: [holder] });
+    }
+  });
+
   if (!ready) return null;
   return <SocketBridgeInner />;
 }

@@ -1,7 +1,7 @@
 /**
  * Review round R3 (spec 078 T076, F3) — draft co-edit rooms must be tied to
  * the socket's workspace AND to the same access rule the REST draft routes
- * use (`assertCallerIsDraftMember` from process-instance-drafts.route.ts).
+ * use (`openDraft` in services/form-process/draft-access.ts).
  *
  * Before the fix a socket connected for workspace B could emit
  * `draft:join { draftId: <A's draft> }` and be joined to `draft:<id>` —
@@ -25,6 +25,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../../__tests__/setup.js";
 import socketPlugin from "../socket.plugin.js";
 import processInstanceDraftsRoute from "../../routes/process-instance-drafts.route.js";
+import { projectAccessChanged } from "../../services/project-access/index.js";
 import { seedTwoWorkspaces } from "../../routes/__tests__/authz-harness.js";
 
 
@@ -51,6 +52,8 @@ let aOwnerClerkId = "";
 let aMemberClerkId = "";
 let bOwnerClerkId = "";
 let bothClerkId = "";
+let aMemberId = "";
+let aGuestClerkId = "";
 
 let attacker: ClientSocket | null = null;
 let insider: ClientSocket | null = null;
@@ -78,6 +81,8 @@ beforeEach(async () => {
   bothClerkId = both.clerkId;
   aOwnerClerkId = world.a.owner.clerkId;
   aMemberClerkId = world.a.member.clerkId;
+  aMemberId = world.a.member.id;
+  aGuestClerkId = world.a.guest.clerkId;
   bOwnerClerkId = world.b.owner.clerkId;
   const aMemberRole = await prisma.workspaceRole.findUniqueOrThrow({
     where: { workspaceId_name: { workspaceId: aWorkspaceId, name: "Member" } },
@@ -237,6 +242,25 @@ describe("draft rooms — foreign workspaces are refused (F3)", () => {
     });
     const received = await insiderReceived;
     expect(received, "insider received draft:typing relayed from a foreign-workspace socket").toBeUndefined();
+  });
+
+  it("a guest without \"Trigger Processes\" does not join a draft of their own workspace (spec 088)", async () => {
+    attacker = await connect(aGuestClerkId, aWorkspaceId);
+    expect(await joinDraft(attacker, aDraftId)).toBe(false);
+    const leaked = onceEvent(attacker, "draft:updated");
+    await patchDraftAsOwner(`edited-${sfx()}`);
+    expect(await leaked).toBeUndefined();
+  });
+
+  it("somebody who loses \"Trigger Processes\" leaves the room at once (spec 088)", async () => {
+    second = await connect(aMemberClerkId, aWorkspaceId);
+    expect(await joinDraft(second, aDraftId)).toBe(true);
+    const guestRole = await prisma.workspaceRole.findUniqueOrThrow({ where: { workspaceId_name: { workspaceId: aWorkspaceId, name: "Guest" } } });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: aWorkspaceId, userId: aMemberId }, data: { roleId: guestRole.id } });
+    await projectAccessChanged({ workspaceId: aWorkspaceId, userIds: [aMemberId], rights: true });
+    const leaked = onceEvent(second, "draft:updated");
+    await patchDraftAsOwner(`edited-${sfx()}`);
+    expect(await leaked).toBeUndefined();
   });
 
   it("CONTROL — an A member joins A's draft and receives draft:updated", async () => {

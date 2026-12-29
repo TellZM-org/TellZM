@@ -24,10 +24,11 @@ import {
   assertFormSourceEntityInWorkspace,
   assertOptionSourceInWorkspace,
 } from "./tenancy.js";
-import { throwMcpIfPlanError } from "../errors.js";
+import { throwMcpIfPlanError, toolError } from "../errors.js";
 import * as elemService from "../../form-elements.service.js";
 import * as optionService from "../../option-source.service.js";
 import * as autoService from "../../form-automation.service.js";
+import { getVisiblePeople, withoutAddress } from "../../visible-people.service.js";
 
 export function getFormTools(): ToolDefinition[] {
   return [
@@ -50,7 +51,7 @@ export function getFormTools(): ToolDefinition[] {
         const r = await formService.listForms(ctx.prisma, ctx.connection.workspaceId, {
           status: stringArg(args, "status"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -75,7 +76,7 @@ export function getFormTools(): ToolDefinition[] {
         const r = formId
           ? await formService.getForm(ctx.prisma, formId, ctx.connection.userId)
           : await formService.getFormBySlug(ctx.prisma, ctx.connection.workspaceId, slug!, ctx.connection.userId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -123,7 +124,7 @@ export function getFormTools(): ToolDefinition[] {
           defaultLanguage: stringArg(args, "default_language"),
         });
         throwMcpIfPlanError(r);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -160,7 +161,7 @@ export function getFormTools(): ToolDefinition[] {
           { ...schema, defaultLanguage: schema.default_language },
           boolArg(args, "dry_run") ?? false,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -191,7 +192,7 @@ export function getFormTools(): ToolDefinition[] {
           icon: stringArg(args, "icon"),
           defaultLanguage: stringArg(args, "default_language"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -209,7 +210,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.transitionFormStatus(ctx.prisma, args.form_id as string, "published");
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -227,7 +228,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.transitionFormStatus(ctx.prisma, args.form_id as string, "archived");
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -258,7 +259,7 @@ export function getFormTools(): ToolDefinition[] {
           : action === "disable" ? await formService.disableFormPublic(ctx.prisma, formId)
           : action === "rotate" ? await formService.rotateFormPublicToken(ctx.prisma, formId)
           : await formService.getFormPublicState(ctx.prisma, formId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -284,7 +285,7 @@ export function getFormTools(): ToolDefinition[] {
           slug: stringArg(args, "slug"),
         });
         throwMcpIfPlanError(r);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -302,7 +303,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.deleteForm(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -341,7 +342,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.getForm(ctx.prisma, args.form_id as string, ctx.connection.userId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         const form = r.data as any;
         const lang = stringArg(args, "language") ?? form.defaultLanguage ?? "en";
         return {
@@ -372,7 +373,7 @@ export function getFormTools(): ToolDefinition[] {
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: async (_args, ctx) => {
         const r = await optionService.listOptionSources(ctx.prisma, ctx.connection.workspaceId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -390,7 +391,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertOptionSourceInWorkspace(ctx, args.source_id as string);
         const r = await optionService.getOptionSource(ctx.prisma, args.source_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -429,7 +430,7 @@ export function getFormTools(): ToolDefinition[] {
           entityType: stringArg(args, "entity_type"),
           options: args.options as any,
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -458,7 +459,7 @@ export function getFormTools(): ToolDefinition[] {
           description: stringArg(args, "description"),
           options: args.options as any,
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -476,7 +477,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertOptionSourceInWorkspace(ctx, args.source_id as string);
         const r = await optionService.deleteOptionSource(ctx.prisma, args.source_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -554,7 +555,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertOptionSourceInWorkspace(ctx, args.source_id as string);
         const r = await optionService.resolveOptions(ctx.prisma, args.source_id as string, ctx.connection.workspaceId, ctx.connection.userId, args.filters as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -588,7 +589,7 @@ export function getFormTools(): ToolDefinition[] {
           operator: (args.operator as string) ?? "equals",
           emptyParentBehavior: (args.on_parent_empty as string) ?? "disable",
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -610,7 +611,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.removeCascadeRule(ctx.prisma, args.form_id as string, args.child_field_key as string, args.parent_field_key as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -628,7 +629,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.listCascadeRules(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -650,7 +651,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.testCascade(ctx.prisma, args.form_id as string, args.child_field_key as string, args.parent_values as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -699,7 +700,7 @@ export function getFormTools(): ToolDefinition[] {
             rowLabelTemplate: stringArg(args, "row_label_template"),
           },
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -731,7 +732,7 @@ export function getFormTools(): ToolDefinition[] {
           reorderable: boolArg(args, "reorderable"),
           rowLabelTemplate: stringArg(args, "row_label_template"),
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -749,7 +750,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.deleteField(ctx.prisma, args.form_id as string, args.group_key as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -783,7 +784,7 @@ export function getFormTools(): ToolDefinition[] {
           options: args.options as string[] | undefined, optionSourceId: stringArg(args, "option_source_id"),
           maxLength: numberArg(args, "max_length"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -808,7 +809,7 @@ export function getFormTools(): ToolDefinition[] {
           label: stringArg(args, "label"), labelAr: stringArg(args, "label_ar"),
           required: boolArg(args, "required"), maxLength: numberArg(args, "max_length"),
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -826,7 +827,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.deleteTableGroupSubfield(ctx.prisma, args.form_id as string, args.group_key as string, args.subfield_key as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -856,7 +857,7 @@ export function getFormTools(): ToolDefinition[] {
           description: stringArg(args, "description"), descriptionAr: stringArg(args, "description_ar"),
           icon: stringArg(args, "icon"), ownerRole: stringArg(args, "owner_role"), position: numberArg(args, "position"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -883,7 +884,7 @@ export function getFormTools(): ToolDefinition[] {
           description: stringArg(args, "description"), descriptionAr: stringArg(args, "description_ar"),
           icon: stringArg(args, "icon"), ownerRole: stringArg(args, "owner_role"), position: numberArg(args, "position"),
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -901,7 +902,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.deleteSection(ctx.prisma, args.form_id as string, args.block_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -919,7 +920,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.reorderSections(ctx.prisma, args.form_id as string, args.block_ids as string[]);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -937,7 +938,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.addPageBreak(ctx.prisma, args.form_id as string, args.after_position as number);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -961,7 +962,7 @@ export function getFormTools(): ToolDefinition[] {
           content: args.content as string, contentAr: stringArg(args, "content_ar"),
           variant: stringArg(args, "variant"), position: numberArg(args, "position"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -982,7 +983,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.setColumnLayout(ctx.prisma, args.form_id as string, args.field_keys as string[], args.columns as 2 | 3);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1003,7 +1004,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.setSectionVisibility(ctx.prisma, args.form_id as string, args.section_id as string, args.rule as any ?? null);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1031,7 +1032,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.addConditionalRule(ctx.prisma, args.form_id as string, args.target as string, args.rule_type as string, args.rule as any, stringArg(args, "message"));
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1052,7 +1053,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.addConditionalRule(ctx.prisma, args.form_id as string, args.target as string, args.rule_type as string, args.rule as any, stringArg(args, "message"));
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1070,7 +1071,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.removeConditionalRule(ctx.prisma, args.form_id as string, args.target as string, args.rule_type as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1088,7 +1089,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.listConditionalRules(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1105,7 +1106,7 @@ export function getFormTools(): ToolDefinition[] {
       },
       handler: async (args, ctx) => {
         const r = await elemService.testExpression(ctx.prisma, args.rule as any, args.values as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1135,7 +1136,7 @@ export function getFormTools(): ToolDefinition[] {
           labelAr: stringArg(args, "label_ar"), required: false, sectionId: stringArg(args, "section_id"),
           checklistConfig: { items: [], blockSubmitUntilComplete: boolArg(args, "block_submit_until_complete") ?? false },
         } as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1161,7 +1162,7 @@ export function getFormTools(): ToolDefinition[] {
           mandatory: boolArg(args, "mandatory") ?? false, owner: stringArg(args, "owner"),
           conditionalExpression: stringArg(args, "conditional_expression"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1179,7 +1180,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.reorderChecklistItems(ctx.prisma, args.form_id as string, args.checklist_key as string, args.order as number[]);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1197,7 +1198,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.deleteChecklistItem(ctx.prisma, args.form_id as string, args.checklist_key as string, args.item_index as number);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1222,7 +1223,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.addApprovalStep(ctx.prisma, args.form_id as string, args as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1250,7 +1251,7 @@ export function getFormTools(): ToolDefinition[] {
           locksOnApprove: args.locks_on_approve as string[] | undefined, clearsOnReject: args.clears_on_reject as string[] | undefined,
           label: stringArg(args, "label"), labelAr: stringArg(args, "label_ar"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1268,7 +1269,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.deleteApprovalStep(ctx.prisma, args.form_id as string, args.field_key as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1302,7 +1303,7 @@ export function getFormTools(): ToolDefinition[] {
           conditions: args.condition ? [args.condition] : undefined,
           actions: args.actions as any[],
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1331,7 +1332,7 @@ export function getFormTools(): ToolDefinition[] {
         if (args.actions !== undefined) input.actions = args.actions;
         if (args.is_active !== undefined) input.isActive = args.is_active;
         const r = await autoService.updateAutomation(ctx.prisma, args.automation_id as string, ctx.connection.userId, input);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1349,7 +1350,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormAutomationInWorkspace(ctx, args.automation_id as string);
         const r = await autoService.deleteAutomation(ctx.prisma, args.automation_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1367,7 +1368,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await autoService.listAutomations(ctx.prisma, args.form_id as string, ctx.connection.userId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1389,7 +1390,7 @@ export function getFormTools(): ToolDefinition[] {
         await assertFormInWorkspace(ctx, args.form_id as string);
         // List matching automations and return what they would do
         const listed = await autoService.listAutomations(ctx.prisma, args.form_id as string, ctx.connection.userId);
-        if ("error" in listed) throw new Error(listed.message);
+        if ("error" in listed) throw toolError(listed);
         const automations = listed.data.filter((a) => a.isActive && a.triggerType === args.trigger);
         return {
           matchingAutomations: automations.length,
@@ -1440,7 +1441,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.getTranslationCoverage(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1461,7 +1462,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.bulkImportTranslations(ctx.prisma, args.form_id as string, args.translations as any[]);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1479,7 +1480,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.exportTranslations(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1497,7 +1498,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await elemService.getTranslationCoverage(ctx.prisma, args.form_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         const data = r.data as any;
         return {
           untranslatedCount: data.missing.length,
@@ -1536,7 +1537,7 @@ export function getFormTools(): ToolDefinition[] {
           dateFrom: stringArg(args, "date_from"), dateTo: stringArg(args, "date_to"),
           limit: numberArg(args, "limit"), cursor: stringArg(args, "cursor"),
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1559,9 +1560,10 @@ export function getFormTools(): ToolDefinition[] {
         });
         const [sub] = await formService.hideClosedSources(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId, stored);
         if (!sub) throw new Error("Submission not found");
+        const visible = await getVisiblePeople(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
         return {
           id: sub.id, formId: sub.formId, values: sub.values, status: sub.status,
-          language: sub.language, submitter: sub.submitter,
+          language: sub.language, submitter: sub.submitter && withoutAddress(visible, sub.submitter),
           sourceType: sub.sourceType, sourceEntityId: sub.sourceEntityId, sourceEntityName: sub.sourceEntityName,
           approvals: sub.approvals.map((a: any) => ({ action: a.action, approverId: a.approverId, comment: a.comment, createdAt: a.createdAt.toISOString() })),
           createdAt: sub.createdAt.toISOString(), updatedAt: sub.updatedAt.toISOString(),
@@ -1599,7 +1601,7 @@ export function getFormTools(): ToolDefinition[] {
           entityName: args.source_entity_name as string ?? "",
         } : undefined;
         const r = await formService.submitForm(ctx.prisma, args.form_id as string, ctx.connection.userId, args.values as any, source, stringArg(args, "language"));
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         // Fire automations
         const frm = await ctx.prisma.form.findUnique({ where: { id: args.form_id as string }, select: { workspaceId: true } });
         if (frm) {
@@ -1628,7 +1630,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormSubmissionInWorkspace(ctx, args.submission_id as string);
         const r = await formService.updateSubmissionValues(ctx.prisma, args.submission_id as string, args.values as any);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1649,7 +1651,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormSubmissionInWorkspace(ctx, args.submission_id as string);
         const r = await formService.transitionSubmissionStatus(ctx.prisma, args.submission_id as string, args.new_status as any, ctx.connection.userId);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1667,7 +1669,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormSubmissionInWorkspace(ctx, args.submission_id as string);
         const r = await formService.deleteSubmission(ctx.prisma, args.form_id as string, args.submission_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1691,7 +1693,7 @@ export function getFormTools(): ToolDefinition[] {
         const r = await formService.exportSubmissionsCsv(ctx.prisma, args.form_id as string, ctx.connection.userId, {
           status: stringArg(args, "status") as any, dateFrom: stringArg(args, "date_from"), dateTo: stringArg(args, "date_to"),
         }, (stringArg(args, "language") as "en" | "ar" | "both") ?? "en");
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1717,7 +1719,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.linkForm(ctx.prisma, args.form_id as string, ctx.connection.userId, args.entity_type as string, args.entity_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1739,7 +1741,7 @@ export function getFormTools(): ToolDefinition[] {
       handler: async (args, ctx) => {
         await assertFormInWorkspace(ctx, args.form_id as string);
         const r = await formService.unlinkForm(ctx.prisma, args.form_id as string, ctx.connection.userId, args.entity_type as string, args.entity_id as string);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1813,7 +1815,7 @@ export function getFormTools(): ToolDefinition[] {
           description: stringArg(args, "description"),
           fields: schema.fields ?? [], layout: schema.layout, settings: schema.settings,
         });
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1853,7 +1855,7 @@ export function getFormTools(): ToolDefinition[] {
           options: f.options, optionsAr: f.options_ar, optionSourceId: f.option_source_id, sectionId: f.section_id,
           columnSpan: f.column_span,
         } as any, numberArg(args, "position"));
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1896,7 +1898,7 @@ export function getFormTools(): ToolDefinition[] {
         if (u.options !== undefined) patch.options = u.options;
         if (u.options_ar !== undefined) patch.optionsAr = u.options_ar;
         const r = await formService.updateField(ctx.prisma, args.form_id as string, args.field_key as string, patch);
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },
@@ -1919,7 +1921,7 @@ export function getFormTools(): ToolDefinition[] {
         const r = await formService.deleteField(
           ctx.prisma, args.form_id as string, args.field_key as string,
         );
-        if ("error" in r) throw new Error(r.message);
+        if ("error" in r) throw toolError(r);
         return r.data;
       },
     },

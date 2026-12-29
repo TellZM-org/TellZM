@@ -142,6 +142,7 @@ describe("template-instantiation random assignment", () => {
       },
     });
 
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: wsA, userId: ali }, data: { role: "ADMIN" } });
     const result = await instantiateTemplate(prisma, template.id, ali, {
       workspaceId: wsA,
       variables: {},

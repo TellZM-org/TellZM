@@ -204,6 +204,8 @@ export type WikiDTO = {
 
 /** Wiki detail from `GET /wikis/:wikiId` — pages use {@link WikiPageDTO.pageTitle}, not `title`. */
 export type WikiDetailDTO = WikiDTO & {
+  /** Whether the caller may change the wiki: its maker, an owner or an admin (spec 088). */
+  mayChange: boolean;
   pages: WikiPageDTO[];
 };
 

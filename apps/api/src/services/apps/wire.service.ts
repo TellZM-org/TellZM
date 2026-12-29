@@ -6,7 +6,7 @@
 // previewDispatch — given a hypothetical trigger, returns the wires that would
 // fire (used by the WireEditor UI's "this wire fires when X happens" hint).
 
-import { Prisma, type MemberRole, type PrismaClient } from "@prisma/client";
+import { Prisma, type AppComponentKind, type MemberRole, type PrismaClient } from "@prisma/client";
 import type {
   AppWire,
   CreateWireInput,
@@ -18,7 +18,9 @@ import { canEditApp, canViewApp } from "./permissions.js";
 import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
 import { checkWireCondition } from "../../lib/workflow/wire-condition.js";
-import { wireCapabilityRefusal } from "../workflow/authority.service.js";
+import { WIRE_NOT_MEMBER, wireAuthority, wireCapabilityRefusal, type WireActor } from "../workflow/authority.service.js";
+import { itemOpens, type Item } from "../workflow/item-access.js";
+import { tellStopped } from "../stopped-notice.service.js";
 import { appReader, CLOSED_REFUSED, openParts, partsOfWire, seenWire, type AppReader, type SeenWire } from "./parts.js";
 
 export type CallerCtx = { userId: string; role: MemberRole };
@@ -100,6 +102,7 @@ type WireRow = {
   isPrimaryActionWire: boolean;
   sortOrder: number;
   enabled: boolean;
+  savedById: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -119,6 +122,7 @@ function rowToWire(row: WireRow): AppWire {
     isPrimaryActionWire: row.isPrimaryActionWire,
     sortOrder: row.sortOrder,
     enabled: row.enabled,
+    savedById: row.savedById,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -274,7 +278,8 @@ export async function createWire(
   const shape = validateWireShape(input);
   if (shape) return { ok: false, error: shape };
 
-  // I4: the person saving must hold the capability the action needs. The wire then runs as the app's creator.
+  // I4: the person saving must hold the capability the action needs. The wire then runs as the app's creator, and only
+  // where this person could do the same (spec 088).
   const lacks = await wireCapabilityRefusal(
     { prisma, ownerId: caller.userId, workspaceId },
     input.targetAction,
@@ -344,6 +349,7 @@ export async function createWire(
       instancePointerField: input.instancePointerField ?? null,
       isPrimaryActionWire: input.isPrimaryActionWire ?? false,
       sortOrder,
+      savedById: caller.userId,
     },
   });
 
@@ -438,7 +444,7 @@ export async function updateWire(
     };
   }
 
-  const data: Record<string, unknown> = {};
+  const data: Record<string, unknown> = { savedById: caller.userId };
   const changedFields: string[] = [];
   for (const key of [
     "sourceComponentId",
@@ -511,12 +517,102 @@ export async function deleteWire(
 // List
 // ---------------------------------------------------------------------------
 
-export async function listWires(prisma: PrismaClient, appId: string, reader: AppReader): Promise<SeenWire[]> {
+type Source = { kind: AppComponentKind; primitiveId: string };
+
+/** What the events of a source are about. Null for a workflow, whose events are asked one by one. */
+function itemOfSource({ kind, primitiveId }: Source): Item | null {
+  switch (kind) {
+    case "PROJECT":
+      return { kind: "project", id: primitiveId };
+    case "PAGE":
+      return { kind: "page", id: primitiveId };
+    case "FORM":
+      return { kind: "submission", id: null, sourceId: primitiveId };
+    case "SUB_CALENDAR":
+      return { kind: "event", id: null, sourceId: primitiveId };
+    case "PROCESS":
+      return { kind: "process", id: primitiveId };
+    case "WORKFLOW":
+      return null;
+  }
+}
+
+/**
+ * Why a wire does not run at all, or null (spec 088): one of the two people behind it left, cannot open what starts it any
+ * more, or lost the right to its action. The worker asks the same for every event.
+ */
+async function whyStopped(
+  prisma: PrismaClient,
+  { workspaceId, creatorId, active, source }: { workspaceId: string; creatorId: string; active: ReadonlySet<string>; source: Source | null | undefined },
+  wire: AppWire,
+): Promise<string | null> {
+  if (!wire.enabled) return null;
+  const people: { who: WireActor; userId: string }[] = [{ who: "creator", userId: creatorId }];
+  if (wire.savedById && wire.savedById !== creatorId) people.push({ who: "saver", userId: wire.savedById });
+  const item = source == null ? null : itemOfSource(source);
+  for (const { who, userId } of people) {
+    if (!active.has(userId)) return who === "creator" ? WIRE_NOT_MEMBER : "The person who last changed this step is not an active member of this workspace";
+    if (item !== null && !(await itemOpens(prisma, userId, workspaceId, item))) {
+      return `${who === "creator" ? "The person who made this app" : "The person who last changed this step"} cannot open what starts it`;
+    }
+    const refusal = await wireAuthority({ prisma, ownerId: userId, workspaceId }, wire, "any", who);
+    if (refusal !== null) return refusal;
+  }
+  return null;
+}
+
+/** After the worker refused an event: if the wire is stopped for good, the two people behind it learn it. */
+export async function tellWireStopped(prisma: PrismaClient, wireId: string): Promise<void> {
+  const row = await prisma.appWire.findUnique({
+    where: { id: wireId },
+    include: { app: { select: { id: true, name: true, workspaceId: true, createdById: true } }, sourceComponent: { select: { kind: true, primitiveId: true } } },
+  });
+  if (row === null) return;
+  const { app, sourceComponent: source } = row;
+  const wire = rowToWire(row);
+  const userIds = [app.createdById, ...(wire.savedById ? [wire.savedById] : [])];
+  const members = await prisma.workspaceMember.findMany({ where: { workspaceId: app.workspaceId, isActive: true, userId: { in: userIds } }, select: { userId: true } });
+  const active = new Set(members.map((member) => member.userId));
+  const stopped = await whyStopped(prisma, { workspaceId: app.workspaceId, creatorId: app.createdById, active, source }, wire);
+  if (stopped === null) return;
+  await tellStopped(prisma, {
+    typeKey: "app.step_stopped",
+    key: wireId,
+    userIds,
+    workspaceId: app.workspaceId,
+    title: `A step of the app "${app.name}" stopped`,
+    body: `${stopped}.`,
+    data: { appId: app.id, wireId },
+  });
+}
+
+/** For the people who may change the app: who saved each wire last, and why one does not run. */
+async function forEditor(prisma: PrismaClient, appId: string, wires: AppWire[]): Promise<AppWire[]> {
+  if (wires.length === 0) return wires;
+  const { workspaceId, createdById } = await prisma.app.findUniqueOrThrow({ where: { id: appId }, select: { workspaceId: true, createdById: true } });
+  const saverIds = [...new Set(wires.flatMap((wire) => wire.savedById ?? []))];
+  const [savers, members, components] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: saverIds } }, select: { id: true, name: true } }),
+    prisma.workspaceMember.findMany({ where: { workspaceId, isActive: true, userId: { in: [createdById, ...saverIds] } }, select: { userId: true } }),
+    prisma.appComponent.findMany({ where: { appId }, select: { id: true, kind: true, primitiveId: true } }),
+  ]);
+  const sources = new Map(components.map((component) => [component.id, component]));
+  const names = new Map(savers.map((user) => [user.id, user.name]));
+  const active = new Set(members.map((member) => member.userId));
+  return Promise.all(
+    wires.map(async (wire) => {
+      const stopped = await whyStopped(prisma, { workspaceId, creatorId: createdById, active, source: sources.get(wire.sourceComponentId ?? "") }, wire);
+      return { ...wire, savedByName: names.get(wire.savedById ?? "") ?? null, ...(stopped === null ? {} : { stopped }) };
+    }),
+  );
+}
+
+export async function listWires(prisma: PrismaClient, appId: string, reader: AppReader, canEdit = false): Promise<SeenWire[]> {
   const rows = await prisma.appWire.findMany({
     where: { appId },
     orderBy: { sortOrder: "asc" },
   });
-  const wires = rows.map(rowToWire);
+  const wires = canEdit ? await forEditor(prisma, appId, rows.map(rowToWire)) : rows.map(rowToWire);
   const isOpen = await openParts(prisma, reader, wires.flatMap(partsOfWire));
   return wires.map((wire) => seenWire(wire, isOpen));
 }

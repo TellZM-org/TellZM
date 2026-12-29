@@ -2,6 +2,7 @@ import type { PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { SpaceCommentDTO } from "@axon/shared-types";
 import { checkSpaceAccess } from "./space-role.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 function commentFromDb(row: {
   id: string;
@@ -10,14 +11,13 @@ function commentFromDb(row: {
   content: unknown;
   parentCommentId: string | null;
   createdAt: Date;
-  author: { name: string | null; email: string };
+  author: { name: string | null };
 }): SpaceCommentDTO {
   return {
     id: row.id,
     entryId: row.entryId,
     authorId: row.authorId,
     authorName: row.author.name,
-    authorEmail: row.author.email,
     content: row.content,
     parentCommentId: row.parentCommentId,
     createdAt: row.createdAt.toISOString(),
@@ -70,10 +70,10 @@ export async function addComment(
         userId: { in: requested },
         isActive: true,
       },
-      select: { user: { select: { id: true, name: true, email: true } } },
+      select: { user: { select: PERSON } },
     });
     for (const m of members) {
-      mentions.push({ userId: m.user.id, name: m.user.name ?? m.user.email });
+      mentions.push({ userId: m.user.id, name: m.user.name ?? "Somebody" });
     }
   }
 
@@ -91,7 +91,7 @@ export async function addComment(
       content: storedContent as object,
       parentCommentId: input.parentCommentId ?? null,
     },
-    include: { author: { select: { name: true, email: true } } },
+    include: { author: { select: PERSON } },
   });
 
   return {
@@ -108,7 +108,7 @@ export async function listComments(
 ): Promise<ServiceResult<SpaceCommentDTO[]>> {
   const comments = await prisma.spaceComment.findMany({
     where: { entryId, deletedAt: null },
-    include: { author: { select: { name: true, email: true } } },
+    include: { author: { select: PERSON } },
     // Ascending, deliberately: replies are grouped from this same result, and a
     // thread must read in the order it was written. Only the top-level list is
     // reversed below, so newest discussions surface first without turning each

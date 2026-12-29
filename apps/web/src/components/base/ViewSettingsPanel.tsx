@@ -17,6 +17,8 @@ import {
   publicFormFieldOmissionMessage,
   publicFormFieldOmissionReason,
 } from "@axon/shared-types";
+import type { FormPublishing } from "../../hooks/usePublishedForms";
+import { Refused } from "../access/ViewOnly";
 import { visibleFieldIdsFor } from "../spaces/contentTypeOverrides";
 import { FilterValueInput, hasFilterValue } from "./FilterValueInput";
 
@@ -28,6 +30,8 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   restoreFocusFallbackRef?: RefObject<HTMLElement | null>;
   onSave: (patch: { config: BaseViewConfig }) => Promise<unknown> | void;
+  /** Opens and closes the public address of a form (`useFormPublishing`). */
+  publishing: FormPublishing;
   /**
    * 062 FR-008 — the space's content types, when this view belongs to a space.
    *
@@ -112,6 +116,7 @@ function ViewSettingsBody({
   onOpenChange,
   restoreFocusFallbackRef,
   onSave,
+  publishing,
   contentTypes,
 }: Props) {
   const close = () => onOpenChange(false);
@@ -223,12 +228,11 @@ function ViewSettingsBody({
   const [formRepeatPolicy, setFormRepeatPolicy] = useState<"allow" | "reject" | "update">(
     formCfgInitial?.repeatPolicy ?? "allow",
   );
-  // FR-002 — carries the acknowledgement the API requires on the
-  // private → public transition. Seeded from the stored value so re-saving an
-  // already-published form does not demand a fresh confirmation.
-  const [formPublishAckAt, setFormPublishAckAt] = useState<string | undefined>(
-    formCfgInitial?.publishAcknowledgedAt,
-  );
+  const isPublic = formCfgInitial?.requiresAuth === false;
+  // Spec 088: a form becomes public through its own route, never through the ordinary save.
+  const goesPublic = view.type === "form" && !isPublic && !formRequiresAuth;
+  /** A public form is changed only by somebody who may write into the space; everybody may close it. */
+  const refusedPublic = isPublic && !formRequiresAuth ? publishing.refusal : undefined;
   // 058 US 10 T058 — track if relation fields changed since the last save (the
   // existing token gives access to the new relation tables, so admin should
   // rotate to keep historical exposure consistent).
@@ -372,13 +376,12 @@ function ViewSettingsBody({
               successMessage: formSuccessMessage || undefined,
               // Form's visibleFieldIds mirrors the panel's "Visible columns" picker.
               visibleFieldIds: visibleIds.length > 0 ? visibleIds : formVisibleFieldIds,
-              requiresAuth: formRequiresAuth,
+              requiresAuth: formRequiresAuth || goesPublic,
               // Cleared together: a repeat policy with no identifier has nothing
               // to deduplicate on, and the API refuses the combination rather
               // than silently behaving as "allow".
               identifierFieldId: formIdentifierFieldId || undefined,
               repeatPolicy: formIdentifierFieldId ? formRepeatPolicy : undefined,
-              publishAcknowledgedAt: formRequiresAuth ? undefined : formPublishAckAt,
               contentTypeId: formContentTypeId || undefined,
             }
           : view.type === "pivot" && view.config.typeConfig.type === "pivot"
@@ -411,6 +414,7 @@ function ViewSettingsBody({
           typeConfig: newTypeConfig,
         },
       });
+      if (goesPublic) await publishing.publish();
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Save failed");
@@ -696,30 +700,34 @@ function ViewSettingsBody({
                     />
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs text-text">
+                {publishing.refusal !== undefined && (
+                  <p role="note" className="text-xs text-text-muted">
+                    {isPublic ? "This form is public. You can close it, not change it." : "You cannot make this form public."} {publishing.refusal}.
+                  </p>
+                )}
+                <Refused reason={isPublic ? undefined : publishing.refusal}><label className="inline-flex items-center gap-2 text-xs text-text">
                   <input
                     type="checkbox"
                     checked={formRequiresAuth}
+                    disabled={!isPublic && publishing.refusal !== undefined}
                     onChange={(e) => {
                       // 062 FR-002 — unchecking this PUBLISHES the form. State
                       // the consequence before it happens, not in help text
                       // someone reads afterwards.
-                      if (!e.target.checked) {
+                      if (!e.target.checked && !isPublic) {
                         const ok = confirm(
                           "Publish this form?\n\nAnyone with the link will be able to submit entries into this space, without an account. The link is unguessable, but it is the only thing protecting the form — treat it like a password.\n\nYou can unpublish at any time.",
                         );
                         if (!ok) return;
-                        setFormPublishAckAt(new Date().toISOString());
-                      } else {
-                        // Re-privatising clears the acknowledgement, so
-                        // publishing again asks again.
-                        setFormPublishAckAt(undefined);
                       }
                       setFormRequiresAuth(e.target.checked);
                     }}
                   />
                   Require sign-in to submit
-                </label>
+                </label></Refused>
+                {isPublic && formRequiresAuth && (
+                  <p className="text-xs text-warning">Saving closes the form. Its link stops working for good.</p>
+                )}
 
                 {/* 062 FR-008 — which kind of entry this form files. Offered
                     only when the view belongs to a space; plain data tables have
@@ -858,28 +866,17 @@ function ViewSettingsBody({
                       type="button"
                       onClick={async () => {
                         if (!confirm("Rotate the form token? Existing public URLs will stop working immediately.")) return;
-                        const newToken =
-                          typeof window !== "undefined" && window.crypto?.getRandomValues
-                            ? (() => {
-                                const buf = new Uint8Array(24);
-                                window.crypto.getRandomValues(buf);
-                                return btoa(String.fromCharCode(...buf))
-                                  .replace(/\+/g, "-")
-                                  .replace(/\//g, "_")
-                                  .replace(/=+$/, "");
-                              })()
-                            : Math.random().toString(36).slice(2);
-                        await onSave({
-                          config: {
-                            ...view.config,
-                            typeConfig: {
-                              ...view.config.typeConfig,
-                              token: newToken,
-                            } as typeof view.config.typeConfig,
-                          },
-                        });
+                        // The address belongs to the publishing: a new one comes from closing and publishing again.
+                        setError(null);
+                        try {
+                          await publishing.unpublish();
+                          await publishing.publish();
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : "The link was not changed");
+                        }
                       }}
-                      className="mt-1 text-[10px] text-accent hover:underline"
+                      disabled={publishing.refusal !== undefined}
+                      className="mt-1 text-[10px] text-accent hover:underline disabled:opacity-50"
                     >
                       Rotate token
                     </button>
@@ -1212,7 +1209,8 @@ function ViewSettingsBody({
             <button
               type="button"
               onClick={() => void save()}
-              disabled={saving}
+              disabled={saving || refusedPublic !== undefined}
+              title={refusedPublic}
               className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded bg-accent text-white hover:bg-accent-hover disabled:opacity-50"
             >
               <Save size={11} />

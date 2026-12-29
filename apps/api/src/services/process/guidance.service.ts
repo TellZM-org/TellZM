@@ -45,7 +45,7 @@ export async function updateTaskGuidance(
   userId: string,
   guidance: ProcessGuidance | null,
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   // Reject malformed Tiptap docs (e.g. raw HTML strings) before they hit the DB

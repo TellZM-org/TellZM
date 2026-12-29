@@ -43,6 +43,7 @@ function detail(ruleActive: boolean): WorkflowDetailView {
         summary: "When a task is created",
       },
     ],
+    waitingAddresses: [],
     approval: { state: "not_needed", elevatedSteps: [] },
     permissions: { canEdit: true, canDelete: true, canApprove: false, canChangeOwner: true },
   };

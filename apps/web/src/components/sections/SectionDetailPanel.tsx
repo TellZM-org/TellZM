@@ -3,7 +3,9 @@
 import { useState, useEffect } from "react";
 import { X, Save, Trash2, Palette, Clock, Tag } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { ViewOnly, useRights, useViewOnlyReason } from "../access/ViewOnly";
+import { useToast } from "../ui/Toast";
 import { DatePicker } from "../ui/DatePicker";
 import { MemberPicker } from "../ui/MemberPicker";
 import { BucketPicker } from "../buckets/BucketPicker";
@@ -33,13 +35,31 @@ type Props = {
   onClose: () => void;
 };
 
+const dayOf = (date: string) => new Date(date).toLocaleDateString();
+
 const COLORS = [
   "#7C6FF7", "#34D399", "#FBBF24", "#F87171", "#60A5FA",
   "#A78BFA", "#F472B6", "#FB923C", "#888884", "#2DD4BF",
 ];
 
-export function SectionDetailPanel({ section, onClose }: Props) {
+/** Everybody who sees the project may read a section. Changing it needs the right to sections. */
+export function SectionDetailPanel(props: Props) {
+  const mayManage = useRights().mayManageSections(props.section.projectId);
+  return (
+    <ViewOnly reason={mayManage.reason}>
+      <SectionPanel {...props} />
+    </ViewOnly>
+  );
+}
+
+function SectionPanel({ section: opened, onClose }: Props) {
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const refusal = useViewOnlyReason();
+  const isViewOnly = refusal !== undefined;
+  const { data: allSections = [] } = useSections(opened.projectId);
+  // What is stored now: the screen that opened the panel gave a copy, some of them without all fields.
+  const section: SectionData = { ...opened, ...allSections.find((one) => one.id === opened.id) };
   const [name, setName] = useState(section.name);
   const [color, setColor] = useState(section.color ?? "#7C6FF7");
   const [description, setDescription] = useState(section.description ?? "");
@@ -55,16 +75,19 @@ export function SectionDetailPanel({ section, onClose }: Props) {
   });
   const workspaceId = section.workspaceId ?? project?.workspaceId;
   const { data: members = [] } = useWorkspaceMembers(workspaceId);
-  const { data: allSections = [] } = useSections(section.projectId);
   const parentSections = (allSections as Array<{ id: string; name: string; parentSectionId?: string | null }>)
     .filter((s) => !s.parentSectionId && s.id !== section.id);
 
-  useEffect(() => {
+  const showStored = () => {
     setName(section.name);
     setColor(section.color ?? "#7C6FF7");
     setDescription(section.description ?? "");
     setEstimateDraft(section.estimateMinutes ? String(section.estimateMinutes) : "");
+  };
+  useEffect(() => {
+    showStored();
     setDeleteConfirm(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a stored value changed, not at every keystroke
   }, [section.id, section.name, section.color, section.description, section.estimateMinutes]);
 
   const updateSection = useMutation({
@@ -72,6 +95,10 @@ export function SectionDetailPanel({ section, onClose }: Props) {
       api.patch(`/sections/${section.id}`, data),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["sections", section.projectId] });
+    },
+    onError: (err) => {
+      showStored();
+      toast("error", errorText(err, "The section could not be saved."));
     },
   });
 
@@ -81,6 +108,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
       void qc.invalidateQueries({ queryKey: ["sections", section.projectId] });
       onClose();
     },
+    onError: (err) => toast("error", errorText(err, "The section could not be deleted.")),
   });
 
   const save = (patch: Record<string, unknown>) => { updateSection.mutate(patch); };
@@ -139,8 +167,10 @@ export function SectionDetailPanel({ section, onClose }: Props) {
             {section.isMilestone ? "Milestone" : "Section"}
           </span>
         </div>
+        {refusal !== undefined && <p className="mb-2 text-xs text-text-muted">{refusal}</p>}
         <input
           value={name}
+          readOnly={isViewOnly}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => { if (name.trim() && name !== section.name) save({ name: name.trim() }); }}
           onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
@@ -151,6 +181,15 @@ export function SectionDetailPanel({ section, onClose }: Props) {
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
         {/* Field row 1: Assignee, Due date, Start date */}
+        {isViewOnly ? (
+          <p className="text-sm text-text">
+            {[
+              memberData.find((m) => m.userId === section.assigneeId)?.name ?? (section.assigneeId ? "Somebody" : "No assignee"),
+              section.dueDate ? `Due ${dayOf(section.dueDate)}` : "No due date",
+              section.startDate ? `Starts ${dayOf(section.startDate)}` : "No start date",
+            ].join(" · ")}
+          </p>
+        ) : (
         <div className="flex flex-wrap items-center gap-2">
           <MemberPicker
             members={memberData}
@@ -171,6 +210,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
             placeholder="Start date"
           />
         </div>
+        )}
 
         {/* Field row 2: Estimate, Bucket, Team */}
         <div className="flex flex-wrap items-center gap-2">
@@ -186,7 +226,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
               className="w-20 px-2 py-1 text-xs bg-surface-2 border border-border rounded text-text outline-none"
             />
           ) : (
-            <button type="button" onClick={() => setEstimateEditing(true)} className="flex items-center gap-1 px-2 py-1 text-xs text-text-muted hover:bg-surface-2 rounded-md">
+            <button type="button" disabled={isViewOnly} onClick={() => setEstimateEditing(true)} className="flex items-center gap-1 px-2 py-1 text-xs text-text-muted hover:bg-surface-2 rounded-md">
               <Clock size={12} />
               {estimateDisplay ?? "Estimate"}
             </button>
@@ -198,6 +238,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
               entityType="section"
               entityId={section.id}
               currentTeamId={section.teamId ?? null}
+              viewOnlyReason={refusal}
               compact
             />
           )}
@@ -209,6 +250,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
             <label className="block text-[10px] uppercase tracking-wide text-text-muted mb-1 font-medium">Parent Section</label>
             <select
               value={section.parentSectionId ?? ""}
+              disabled={isViewOnly}
               onChange={(e) => save({ parentSectionId: e.target.value || null })}
               className="w-full px-2 py-1.5 text-sm bg-bg border border-border rounded text-text outline-none"
             >
@@ -226,6 +268,8 @@ export function SectionDetailPanel({ section, onClose }: Props) {
               <button
                 key={c}
                 type="button"
+                disabled={isViewOnly}
+                aria-label={`Color ${c}`}
                 onClick={() => { setColor(c); save({ color: c }); }}
                 className={`w-7 h-7 rounded-md border-2 transition-colors ${color === c ? "border-accent" : "border-transparent hover:border-border"}`}
                 style={{ backgroundColor: c }}
@@ -239,6 +283,7 @@ export function SectionDetailPanel({ section, onClose }: Props) {
           <label className="block text-[10px] uppercase tracking-wide text-text-muted mb-1 font-medium">Description</label>
           <textarea
             value={description}
+            readOnly={isViewOnly}
             onChange={(e) => setDescription(e.target.value)}
             onBlur={() => { if (description !== (section.description ?? "")) save({ description: description || null }); }}
             placeholder="Add a description..."
@@ -248,12 +293,12 @@ export function SectionDetailPanel({ section, onClose }: Props) {
         </div>
 
         {/* Linked Data (cross-entity relations) */}
-        {workspaceId && (
+        {workspaceId && !isViewOnly && (
           <CrossEntityLinkedData entityType="section" entityId={section.id} workspaceId={workspaceId} />
         )}
 
         {/* Delete */}
-        <div className="border-t border-border pt-4">
+        <div className={isViewOnly ? "hidden" : "border-t border-border pt-4"}>
           {!deleteConfirm ? (
             <button
               type="button"

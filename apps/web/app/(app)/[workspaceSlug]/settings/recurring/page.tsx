@@ -5,7 +5,9 @@ import { useState, use } from "react";
 import { RefreshCw, Pause, Play, Trash2, Loader2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useWorkspaces } from "../../../../../src/hooks/useWorkspace";
-import { api } from "../../../../../src/lib/api-client";
+import { useWorkRights } from "../../../../../src/hooks/useWorkRights";
+import { useToast } from "../../../../../src/components/ui/Toast";
+import { api, errorText } from "../../../../../src/lib/api-client";
 import { qk } from "../../../../../src/lib/queryKeys";
 import { isFeatureHidden } from "../../../../../src/lib/hidden-features";
 
@@ -29,6 +31,9 @@ type RecurringRuleFromAPI = {
     title: string;
     projectId: string;
     status: string;
+    creatorId: string;
+    assigneeId: string | null;
+    parentTaskId: string | null;
   }>;
 };
 
@@ -65,6 +70,10 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
   const workspaceId = workspace?.id ?? "";
 
+  const rights = useWorkRights(workspace?.id);
+  const { toast } = useToast();
+  const onError = (err: unknown) => toast("error", errorText(err, "The rule could not be changed."));
+
   const [showActiveOnly, setShowActiveOnly] = useState(false);
 
   const { data: rules, isLoading: rulesLoading } = useQuery({
@@ -84,6 +93,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
         queryKey: qk.recurringRules(workspaceId),
       });
     },
+    onError,
   });
 
   const resumeMutation = useMutation({
@@ -94,6 +104,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
         queryKey: qk.recurringRules(workspaceId),
       });
     },
+    onError,
   });
 
   const deleteMutation = useMutation({
@@ -104,6 +115,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
         queryKey: qk.recurringRules(workspaceId),
       });
     },
+    onError,
   });
 
   const isLoading = wsLoading || rulesLoading;
@@ -222,6 +234,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
               const taskName =
                 rule.tasks[0]?.title ?? "Unknown task";
               const isPastDue = new Date(rule.nextRunAt) < new Date();
+              const mayChange = rule.tasks[0] === undefined || rights.mayEditTask(rule.tasks[0]).allowed;
 
               return (
                 <tr
@@ -281,7 +294,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
 
                   {/* Actions */}
                   <td className="px-4 py-3">
-                    <div className="flex items-center gap-1">
+                    {mayChange && <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => handleTogglePause(rule)}
@@ -322,7 +335,7 @@ export default function RecurringSettingsPage(props: { params: Promise<{ workspa
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
-                    </div>
+                    </div>}
                   </td>
                 </tr>
               );

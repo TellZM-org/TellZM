@@ -47,6 +47,9 @@ it("open without the right is 403", async () => {
 
 it("an admin with a limit has it too", async () => {
   const admin = await w.person("Admin", { type: "ADMIN", view: "own" });
-  expect((await ask("DELETE", await w.project([admin]), admin))[0]).toBe(200);
+  const mine = await w.project([admin]);
+  expect((await ask("GET", mine, admin))[0]).toBe(200);
+  // The type opens nothing more: changing a project is a right of the role, which the service asks (spec 088).
+  expect((await ask("DELETE", mine, admin))[0]).toBe(403);
   expect((await ask("DELETE", await w.project([w.owner]), admin))[0]).toBe(404);
 });

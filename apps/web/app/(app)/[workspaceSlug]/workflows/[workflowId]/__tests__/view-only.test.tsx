@@ -65,6 +65,7 @@ function detailWith(permissions: WorkflowDetailView["permissions"]): WorkflowDet
     lastEditedBy: { id: "u-2", name: "Ana" },
     lastEditedAt: "2026-12-01T10:00:00.000Z",
     rules: [RULE],
+    waitingAddresses: [],
     approval: { state: "not_needed", elevatedSteps: [] },
     permissions,
   };

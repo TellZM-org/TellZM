@@ -14,8 +14,10 @@ import { ChevronLeft, ChevronRight, Loader2, ZoomIn, ZoomOut } from "lucide-reac
 import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDetailPanel";
 import { flattenTaskTree } from "../../../../../../src/lib/task-hierarchy";
 import { PRIORITY_FILL_TEXT } from "../../../../../../src/lib/priority-colors";
-import { api } from "../../../../../../src/lib/api-client";
-import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
+import { api, errorText } from "../../../../../../src/lib/api-client";
+import { useToast } from "../../../../../../src/components/ui/Toast";
+import { useTaskPanel } from "../../../../../../src/hooks/useTaskPanel";
+import { useRights } from "../../../../../../src/components/access/ViewOnly";
 
 
 type Task = {
@@ -25,6 +27,7 @@ type Task = {
   priority: string;
   startDate: string | null;
   dueDate: string | null;
+  creatorId?: string;
   assigneeId: string | null;
   sectionId: string | null;
   parentTaskId?: string | null;
@@ -55,6 +58,9 @@ type DragState = {
   deltaDays: number;
   originalStart: Date;
   originalEnd: Date;
+  /** As stored: a bar is also drawn for a task with one date only. */
+  storedStart: string | null;
+  storedDue: string | null;
 };
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -108,7 +114,9 @@ function assignLanes(tasks: Task[]): Task[][] {
 
 export default function TimelinePage(props: { params: Promise<{ projectId: string }> }) {
   const params = use(props.params);
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
+  const { toast } = useToast();
+  const { openTask } = useTaskPanel();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [links, setLinks] = useState<TaskLink[]>([]);
@@ -252,6 +260,8 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
     return { sectionLayouts, taskPos, totalHeight };
   }, [tasks, sections, viewStart, dayWidth]);
 
+  const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+
   // ─── Drag handling (mouse events, rAF throttled) ──────────────
   const flushDrag = useCallback(() => {
     rafRef.current = null;
@@ -273,6 +283,8 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
         deltaDays: 0,
         originalStart: bounds.start,
         originalEnd: bounds.end,
+        storedStart: task.startDate,
+        storedDue: task.dueDate,
       };
       dragRef.current = state;
       pendingDeltaRef.current = 0;
@@ -343,15 +355,15 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
           startDate: newStart.toISOString(),
           dueDate: newEnd.toISOString(),
         });
-      } catch {
-        // rollback
+      } catch (err) {
+        toast("error", errorText(err, "The dates could not be saved."));
         setTasks((prev) =>
           prev.map((t) =>
             t.id === current.taskId
               ? {
                   ...t,
-                  startDate: current.originalStart.toISOString(),
-                  dueDate: current.originalEnd.toISOString(),
+                  startDate: current.storedStart,
+                  dueDate: current.storedDue,
                 }
               : t,
           ),
@@ -365,7 +377,7 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [drag, dayWidth, flushDrag]);
+  }, [drag, dayWidth, flushDrag, toast]);
 
   const navigateWeek = (direction: number) => {
     setViewStart((prev) => addDays(prev, direction * 7));
@@ -637,6 +649,7 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
                     const pos = layout.taskPos.get(task.id);
                     if (!pos || !pos.hasBar) return null;
                     const preview = previewFor(task.id);
+                    const mayEdit = rights.mayEditTask(task, tasksById);
                       const left = preview ? preview.left : pos.x;
                       const width = Math.max(dayWidth - 4, preview ? preview.width : pos.width);
                       const isDragging = drag?.taskId === task.id;
@@ -653,13 +666,23 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
                             width,
                             height: LANE_HEIGHT - 8,
                             backgroundColor: color,
-                            cursor: isViewOnly ? "default" : isDragging ? "grabbing" : "grab",
+                            cursor: !mayEdit.allowed ? "pointer" : isDragging ? "grabbing" : "grab",
                           }}
-                          title={`${task.title}${task.startDate ? ` | ${format(new Date(task.startDate), "MMM d")}` : ""}${task.dueDate ? ` → ${format(new Date(task.dueDate), "MMM d")}` : ""}`}
-                          onMouseDown={isViewOnly ? undefined : (e) => onMouseDownBar(e, task, "move")}
+                          title={`${task.title}${task.startDate ? ` | ${format(new Date(task.startDate), "MMM d")}` : ""}${task.dueDate ? ` → ${format(new Date(task.dueDate), "MMM d")}` : ""}${mayEdit.reason ? ` | ${mayEdit.reason}` : ""}`}
+                          onMouseDown={mayEdit.allowed ? (e) => onMouseDownBar(e, task, "move") : undefined}
+                          {...(mayEdit.allowed
+                            ? {}
+                            : {
+                                role: "button",
+                                tabIndex: 0,
+                                onClick: () => openTask(task.id),
+                                onKeyDown: (e: React.KeyboardEvent) => {
+                                  if (e.key === "Enter") openTask(task.id);
+                                },
+                              })}
                         >
                           {/* Left resize handle */}
-                          {!isViewOnly && (
+                          {mayEdit.allowed && (
                             <div
                               className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-l-md"
                               onMouseDown={(e) => onMouseDownBar(e, task, "resize-start")}
@@ -669,7 +692,7 @@ export default function TimelinePage(props: { params: Promise<{ projectId: strin
                             {width > 60 ? task.title : ""}
                           </div>
                           {/* Right resize handle */}
-                          {!isViewOnly && (
+                          {mayEdit.allowed && (
                             <div
                               className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-white/30 rounded-r-md"
                               onMouseDown={(e) => onMouseDownBar(e, task, "resize-end")}

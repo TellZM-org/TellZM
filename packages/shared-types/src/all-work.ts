@@ -48,6 +48,9 @@ export type TaskNode = {
   title: string;
   status: string;
   priority: string;
+  creatorId: string;
+  /** The task above. Left out where that one can be closed to the person. */
+  parentTaskId?: string | null;
   assigneeId: string | null;
   assigneeName: string | null;
   assigneeAvatarUrl: string | null;

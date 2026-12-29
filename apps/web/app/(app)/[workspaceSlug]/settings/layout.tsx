@@ -82,7 +82,9 @@ export default function SettingsLayout(
     (item) => item.href !== "recurring" || !isFeatureHidden("recurring_tasks"),
   );
   const capabilityGated = fullNav.filter((item) => {
-    if (item.href === "mcp-access") return hasCapability("access_settings");
+    if (item.href === "mcp-access" || item.href === "board-defaults") return hasCapability("access_settings");
+    if (item.href === "permissions") return hasCapability("manage_members");
+    if (item.href === "uploads") return hasCapability("manage_integrations");
     if (item.href === "deleted") return hasCapability("manage_deleted_items");
     if (item.href === "roles/audit") return hasCapability("view_audit_log");
     return true;

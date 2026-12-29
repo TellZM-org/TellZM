@@ -16,7 +16,7 @@
  * space check passes; only verifying the entry against S_B's table catches it.
  *
  * "Reach" deliberately mirrors who can already use a space today — an active
- * workspace member, or a space creator / role holder — so it closes the
+ * workspace member, or a holder of a role in the space — so it closes the
  * cross-workspace hole without changing what any legitimate user can do.
  * Per-role limits inside a workspace (viewer vs contributor vs manager) are a
  * separate, stricter policy and are not decided here.
@@ -68,8 +68,8 @@ export async function isActiveWorkspaceMember(
 /**
  * The live space, if the caller may reach it:
  *   - an active member of its workspace, or
- *   - someone with NO membership row who holds an explicit role on it (or created
- *     it) — an external collaborator. Production has such people, so this path
+ *   - someone with NO membership row who holds an explicit role on it — an
+ *     external collaborator. Production has such people, so this path
  *     must keep working.
  * A DEACTIVATED member is refused outright: the role / creator rows that outlive
  * an offboarding must not keep the door open.

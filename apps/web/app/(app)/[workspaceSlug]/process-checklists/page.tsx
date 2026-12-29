@@ -4,7 +4,7 @@ import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus, ListChecks, Play, Trash2, Loader2 } from "lucide-react";
-import { useWorkspaceBySlug, useMe, useWorkspaceMembers } from "../../../../src/hooks/useWorkspace";
+import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import {
   useChecklistTemplates,
   useCreateChecklistTemplate,
@@ -12,7 +12,10 @@ import {
   useStartChecklistRun,
 } from "../../../../src/hooks/useProcessChecklists";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
-import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
+import { useMyCapabilities, useReach } from "../../../../src/hooks/useCapabilities";
+import { Refused } from "../../../../src/components/access/ViewOnly";
+import { errorText } from "../../../../src/lib/api-client";
+import { NO_NEW_RUNS } from "../../../../src/lib/right-reasons";
 
 export default function ProcessChecklistsPage(props: { params: Promise<{ workspaceSlug: string }> }) {
   const params = use(props.params);
@@ -21,13 +24,10 @@ export default function ProcessChecklistsPage(props: { params: Promise<{ workspa
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const workspaceId = workspace?.id;
   const { data: templates, isLoading } = useChecklistTemplates(workspaceId);
-  const { hasCapability } = useMyCapabilities(workspaceId);
-  const { data: me } = useMe();
-  const { data: members } = useWorkspaceMembers(workspaceId);
-  const myRole = members?.find((m) => m.userId === me?.id)?.role;
-  // The server makes, changes and deletes checklists for a workspace owner or admin with the right
-  // (process-checklist.service.ts, requireAdminOrOwner).
-  const canCreate = hasCapability("edit_processes") && (myRole === "OWNER" || myRole === "ADMIN");
+  const { hasCapability, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId);
+  const runRefused = isRightsKnown && !hasCapability("trigger_processes") ? NO_NEW_RUNS : undefined;
+  const canCreate = hasCapability("edit_processes");
+  const deleteRefusal = useReach(workspaceId, "delete_processes", "checklists");
   const createMut = useCreateChecklistTemplate(workspaceId ?? "");
   const [createError, setCreateError] = useState<string | null>(null);
   const deleteMut = useDeleteChecklistTemplate(workspaceId ?? "");
@@ -49,8 +49,12 @@ export default function ProcessChecklistsPage(props: { params: Promise<{ workspa
   };
 
   const handleStart = async (templateId: string) => {
-    const r = await startRun.mutateAsync(templateId);
-    router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/process-checklist-runs/${r.runId}`);
+    try {
+      const r = await startRun.mutateAsync(templateId);
+      router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/process-checklist-runs/${r.runId}`);
+    } catch {
+      // Shown above the list.
+    }
   };
 
   return (
@@ -105,6 +109,10 @@ export default function ProcessChecklistsPage(props: { params: Promise<{ workspa
           ) : null}
         </div>
 
+        {(deleteMut.error ?? startRun.error) && (
+          <p role="alert" className="text-sm text-danger">{errorText(deleteMut.error ?? startRun.error, "That did not work. Try again.")}</p>
+        )}
+
         {isLoading ? (
           <div className="flex items-center justify-center py-12 text-sm text-text-muted">
             <Loader2 className="animate-spin mr-2" size={14} /> Loading templates…
@@ -132,15 +140,15 @@ export default function ProcessChecklistsPage(props: { params: Promise<{ workspa
                     {t._count.runs === 1 ? "" : "s"}
                   </div>
                 </Link>
-                <button
+                <Refused reason={runRefused}><button
                   onClick={() => void handleStart(t.id)}
-                  disabled={startRun.isPending || t._count.items === 0}
+                  disabled={startRun.isPending || t._count.items === 0 || runRefused !== undefined}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded border border-accent/40 text-accent hover:bg-accent/10 disabled:opacity-40"
-                  title={t._count.items === 0 ? "Add at least one item before running" : "Start a new run"}
+                  title={runRefused ?? (t._count.items === 0 ? "Add at least one item before running" : "Start a new run")}
                 >
                   <Play size={12} /> Start run
-                </button>
-                {canCreate && (
+                </button></Refused>
+                {deleteRefusal(t.createdById) === undefined && (
                   <button
                     type="button"
                     aria-label={`Delete ${t.name}`}

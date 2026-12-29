@@ -22,10 +22,14 @@ type Stub = {
 function stubPrisma(d: Stub): PrismaClient {
   const ws = d.workspace ?? { id: "ws1", timezone: "Asia/Riyadh" };
   return {
-    workspace: { findUnique: async () => ws },
+    workspace: { findUnique: async () => ws, findFirst: async () => null },
     // The caller owns the workspace: every project is open. Closed ones: calendar.closed-project.test.ts.
     // The people of the workspace, for the access rule: an owner sees every project.
     $queryRaw: async () => [{ userId: "u1", role: "OWNER", roleId: null, capabilities: null }],
+    workspaceMember: {
+      findUnique: async () => ({ role: "OWNER", isActive: true, workspaceRole: null, workspace: { deletedAt: null }, user: { deletedAt: null } }),
+    },
+    teamMember: { findMany: async () => [] },
     task: {
       findMany: async () => d.tasks,
       groupBy: async () => d.taskGroupBy ?? [],

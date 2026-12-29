@@ -10,9 +10,10 @@ type Props = {
   onSubmit: (values: Record<string, unknown>) => void;
   onClose: () => void;
   isLoading?: boolean;
+  error?: string;
 };
 
-export default function TemplateWizard({ templateName, variables, onSubmit, onClose, isLoading }: Props) {
+export default function TemplateWizard({ templateName, variables, onSubmit, onClose, isLoading, error }: Props) {
   const [values, setValues] = useState<Record<string, unknown>>(() => {
     const defaults: Record<string, unknown> = {};
     for (const v of variables) {
@@ -75,6 +76,8 @@ export default function TemplateWizard({ templateName, variables, onSubmit, onCl
             ))
           )}
         </div>
+
+        {error && <p role="alert" className="px-6 pb-4 text-sm text-danger">{error}</p>}
 
         <div className="flex items-center justify-end gap-2 px-6 py-4 border-t border-border">
           <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-text-muted hover:text-text rounded-lg hover:bg-surface-2">

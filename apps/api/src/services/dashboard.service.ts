@@ -1,13 +1,15 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type {
-  DashboardSummaryDTO,
-  DashboardTaskDTO,
-  ProjectInsightDTO,
-  AtRiskProcessDTO,
-  TaskListFilters,
+import {
+  mayWork,
+  type DashboardSummaryDTO,
+  type DashboardTaskDTO,
+  type ProjectInsightDTO,
+  type AtRiskProcessDTO,
+  type TaskListFilters,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
-import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "./project-access/index.js";
+import { canOpen, getProjectAccess, getProjectAccessAndPerson, projectWhere, taskWhere, type ProjectAccess } from "./project-access/index.js";
+import { hasCapability } from "./permission-resolver.service.js";
 import { nameOfRun, RUN_NAME_TEMPLATE } from "./form-process/run-projects.js";
 
 // SLA tier the dashboard widget paints rows by. Mirrors the status-page banner
@@ -20,8 +22,8 @@ function elapsedToUrgency(elapsedPct: number): "approaching" | "overdue" | "brea
 
 /**
  * List process instances at >= 80% of their SLA window or already SLA_BREACHED,
- * scoped to the workspaces the user belongs to. Used by the workspace home page
- * widget. Always returns an array (empty when nothing is at risk).
+ * in the workspaces where the person may view processes, and elsewhere those with a
+ * step of their own. Used by the workspace home page widget. Always returns an array (empty when nothing is at risk).
  *
  * Excludes COMPLETED / CANCELLED so the widget doesn't bloat with finished work
  * that happened to breach before completion. SLA_BREACHED instances stay until
@@ -29,13 +31,19 @@ function elapsedToUrgency(elapsedPct: number): "approaching" | "overdue" | "brea
  */
 export async function listAtRiskProcesses(
   prisma: PrismaClient,
+  userId: string,
   accesses: readonly ProjectAccess[],
   limit = 25,
 ): Promise<AtRiskProcessDTO[]> {
   if (accesses.length === 0) return [];
+  const workspaceIds = accesses.map((access) => access.workspaceId);
+  const mayView = await Promise.all(workspaceIds.map((id) => hasCapability(prisma, userId, id, "view_processes")));
   const candidates = await prisma.formProcessInstance.findMany({
     where: {
-      workspaceId: { in: accesses.map((access) => access.workspaceId) },
+      OR: [
+        { workspaceId: { in: workspaceIds.filter((_, i) => mayView[i]) } },
+        { workspaceId: { in: workspaceIds }, activeAssigneeIds: { has: userId } },
+      ],
       status: { in: ["ACTIVE", "SLA_BREACHED"] },
       slaDeadline: { not: null },
     },
@@ -192,7 +200,11 @@ export async function getDashboardSummary(
     };
   }
 
-  const accesses = await accessOf(prisma, userId, workspaceIds);
+  const seen = await Promise.all(workspaceIds.map((id) => getProjectAccessAndPerson(prisma, userId, id, "create_tasks")));
+  const accesses = seen.map(({ access }) => access);
+  const mayCreateIn = new Set(
+    seen.flatMap(({ access, person }) => (person !== null && mayWork(person, "create_tasks", []) ? [access.workspaceId] : [])),
+  );
 
   const now = new Date();
   const todayStart = startOfDay(now);
@@ -435,6 +447,7 @@ export async function getDashboardSummary(
       projectCount: w.projects.length,
       memberCount: w._count.members,
       projects: w.projects,
+      mayCreateTasks: mayCreateIn.has(w.id),
     })),
     routines: routinesData.map((r) => ({
       id: r.id,
@@ -444,7 +457,7 @@ export async function getDashboardSummary(
       hasActiveRun: r.runs.length > 0,
     })),
     projectInsights: limitedInsights,
-    atRiskProcesses: await listAtRiskProcesses(prisma, accesses),
+    atRiskProcesses: await listAtRiskProcesses(prisma, userId, accesses),
   };
 
   return { data: summary };

@@ -5,7 +5,6 @@ import { validate } from "../lib/validate.js";
 import { isServiceError } from "../lib/service-result.js";
 import { workspaceGuard } from "../lib/workspace-guard.js";
 import * as crossEntityService from "../services/base/cross-entity.service.js";
-import { spaceRecordWriteRefusal } from "../services/space/space-permissions.service.js";
 
 const CreateLinkSchema = z.object({
   recordId: z.string().min(1),
@@ -30,7 +29,7 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
   // requires an active membership, then the §2a write right ("member other than
   // guest") as minRole MEMBER. POST/GET carry every id in the body or query,
   // which the guard cannot see — they are in `except` here. The record side is
-  // membership-checked by the assert* functions in cross-entity.service.ts, the
+  // checked in cross-entity.service.ts, for a change by the service itself, the
   // entity side by the service functions themselves (it must be open to the
   // person). Every refusal before the right check is the same 404 body as a
   // missing id.
@@ -47,13 +46,6 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
   fastify.post("/cross-entity-links", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const data = validate(CreateLinkSchema, request.body);
-    const access = await crossEntityService.assertCreateLinkAccess(fastify.prisma, request.user.id, {
-      recordId: data.recordId,
-      fieldId: data.fieldId,
-    });
-    if (access) return reply.status(statusFor(access.error)).send(error(access.error, access.message));
-    const refusal = await spaceRecordWriteRefusal(fastify.prisma, data.recordId, request.user.id, "contribute");
-    if (refusal) return reply.status(403).send(error("FORBIDDEN", refusal));
     const result = await crossEntityService.createCrossEntityLink(fastify.prisma, request.user.id, {
       recordId: data.recordId,
       fieldId: data.fieldId,
@@ -121,16 +113,7 @@ export default async function crossEntityRoute(fastify: FastifyInstance) {
     "/cross-entity-links/:linkId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const link = await fastify.prisma.crossEntityLink.findUnique({
-        where: { id: request.params.linkId },
-        select: { recordId: true },
-      });
-      const refusal = link && (await spaceRecordWriteRefusal(fastify.prisma, link.recordId, request.user.id, "contribute"));
-      if (refusal) return reply.status(403).send(error("FORBIDDEN", refusal));
-      const result = await crossEntityService.deleteCrossEntityLink(
-        fastify.prisma,
-        request.params.linkId,
-      );
+      const result = await crossEntityService.deleteCrossEntityLink(fastify.prisma, request.user.id, request.params.linkId);
       if (isServiceError(result))
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));

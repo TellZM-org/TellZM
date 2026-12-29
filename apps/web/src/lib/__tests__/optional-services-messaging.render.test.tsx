@@ -39,6 +39,10 @@ vi.mock("../../hooks/useRoles", () => ({
   useAssignMemberRole: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+vi.mock("../../hooks/useCapabilities", () => ({
+  useMyCapabilities: () => ({ hasCapability: () => true }),
+}));
+
 vi.mock("../../hooks/useCompanies", () => ({
   useCompany: () => ({ data: { id: "co_1" } }),
 }));

@@ -16,6 +16,7 @@ import {
   Archive,
   ArchiveRestore,
 } from "lucide-react";
+import { Refused } from "../access/ViewOnly";
 import { ConnectIntegrationModal } from "./ConnectIntegrationModal";
 
 type Integration = {
@@ -47,6 +48,8 @@ type IntegrationListProps = {
   onTogglePause?: (id: string, nextActive: boolean) => void;
   onToggleArchive?: (id: string, nextArchived: boolean) => void;
   onCreated?: () => void;
+  /** Why this person may only look; nothing = they may change all. */
+  refusal?: string;
 };
 
 const PROVIDER_ICONS: Record<string, typeof Plug> = {
@@ -131,6 +134,7 @@ export function IntegrationList({
   onTogglePause,
   onToggleArchive,
   onCreated,
+  refusal,
 }: IntegrationListProps) {
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -144,13 +148,14 @@ export function IntegrationList({
         <p className="text-sm text-text-muted mb-4 max-w-sm">
           Connect external services to sync data, receive webhooks, and push notifications.
         </p>
-        <button
+        <Refused reason={refusal}><button
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+          disabled={refusal !== undefined}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
           <Plus size={16} />
           Connect Integration
-        </button>
+        </button></Refused>
         <ConnectIntegrationModal
           open={modalOpen}
           onOpenChange={setModalOpen}
@@ -181,13 +186,14 @@ export function IntegrationList({
               {showArchived ? "Hide archived" : "Show archived"}
             </button>
           )}
-          <button
+          <Refused reason={refusal}><button
             onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+            disabled={refusal !== undefined}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors disabled:opacity-50"
           >
             <Plus size={14} />
             Add
-          </button>
+          </button></Refused>
         </div>
       </div>
 
@@ -242,16 +248,17 @@ export function IntegrationList({
                   <>
                     <button
                       onClick={() => onSync?.(integration.id)}
-                      disabled={!integration.isActive}
+                      disabled={refusal !== undefined || !integration.isActive}
                       className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                      title={integration.isActive ? "Sync now" : "Resume to sync"}
+                      title={refusal ?? (integration.isActive ? "Sync now" : "Resume to sync")}
                     >
                       <RefreshCw size={16} />
                     </button>
                     <button
                       onClick={() => onTogglePause?.(integration.id, !integration.isActive)}
-                      className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
-                      title={integration.isActive ? "Pause" : "Resume"}
+                      disabled={refusal !== undefined}
+                      className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                      title={refusal ?? (integration.isActive ? "Pause" : "Resume")}
                     >
                       {integration.isActive ? <Pause size={16} /> : <Play size={16} />}
                     </button>
@@ -266,15 +273,17 @@ export function IntegrationList({
                 )}
                 <button
                   onClick={() => onToggleArchive?.(integration.id, !archived)}
-                  className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
-                  title={archived ? "Restore from archive" : "Archive (hide from list)"}
+                  disabled={refusal !== undefined}
+                  className="p-2 rounded-md text-text-muted hover:text-text hover:bg-surface-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  title={refusal ?? (archived ? "Restore from archive" : "Archive (hide from list)")}
                 >
                   {archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
                 </button>
                 <button
                   onClick={() => onDisconnect?.(integration.id)}
-                  className="p-2 rounded-md text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
-                  title="Disconnect (delete)"
+                  disabled={refusal !== undefined}
+                  className="p-2 rounded-md text-text-muted hover:text-danger hover:bg-danger/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  title={refusal ?? "Disconnect (delete)"}
                 >
                   <Trash2 size={16} />
                 </button>

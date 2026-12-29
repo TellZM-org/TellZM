@@ -2,11 +2,10 @@
 
 import { useState, use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Loader2, Search, ArrowLeft, Download, Globe, Wand2 } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
-import { useGalleryTemplates, useTemplateCategories, usePageTemplate, useInstantiateTemplate } from "../../../../../src/hooks/usePageTemplates";
-import TemplateWizard from "../../../../../src/components/pages/templates/TemplateWizard";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
+import { useGalleryTemplates, useTemplateCategories, usePageTemplate } from "../../../../../src/hooks/usePageTemplates";
+import { UseTemplateDialog } from "../../../../../src/components/pages/templates/UseTemplateDialog";
 import type { TemplateVariableDef } from "@axon/shared-types";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
@@ -31,33 +30,17 @@ export default function TemplateGalleryPage(props: { params: Promise<{ workspace
   const params = use(props.params);
   const companySlug = useCompanySlug();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
-  const router = useRouter();
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [locale, setLocale] = useState<string | null>(null);
   const [wizardTemplateId, setWizardTemplateId] = useState<string | null>(null);
 
   const { data: wizardTemplate } = usePageTemplate(wizardTemplateId ?? undefined);
-  const instantiate = useInstantiateTemplate(wizardTemplateId ?? "");
+  const isGuest = useIsGuest(workspace?.id);
 
   const wizardData = wizardTemplate as Record<string, unknown> | undefined;
   const versionData = wizardData?.currentVersionData as Record<string, unknown> | undefined;
   const wizardVariables = (versionData?.variables ?? []) as TemplateVariableDef[];
-
-  const handleInstantiate = (values: Record<string, unknown>) => {
-    instantiate.mutate(
-      { variableValues: values },
-      {
-        onSuccess: (result: unknown) => {
-          setWizardTemplateId(null);
-          const res = result as { page?: { id?: string } };
-          if (res?.page?.id) {
-            router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/pages/${res.page.id}`);
-          }
-        },
-      },
-    );
-  };
 
   const filters: Record<string, string> = {};
   if (search) filters.search = search;
@@ -189,14 +172,16 @@ export default function TemplateGalleryPage(props: { params: Promise<{ workspace
                       {template.authorName && <span>{template.authorName}</span>}
                       <span>{template.installCount ?? 0} installs</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setWizardTemplateId(template.id)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
-                    >
-                      <Wand2 size={12} />
-                      Use Template
-                    </button>
+                    {!isGuest && (
+                      <button
+                        type="button"
+                        onClick={() => setWizardTemplateId(template.id)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors"
+                      >
+                        <Wand2 size={12} />
+                        Use Template
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -223,12 +208,14 @@ export default function TemplateGalleryPage(props: { params: Promise<{ workspace
         </div>
       </div>
       {wizardTemplateId && wizardData && (
-        <TemplateWizard
+        <UseTemplateDialog
+          key={wizardTemplateId}
+          templateId={wizardTemplateId}
           templateName={(wizardData.name as string) ?? "Template"}
           variables={wizardVariables}
-          onSubmit={handleInstantiate}
+          workspaceId={workspace?.id}
+          pagesHref={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/pages`}
           onClose={() => setWizardTemplateId(null)}
-          isLoading={instantiate.isPending}
         />
       )}
     </div>

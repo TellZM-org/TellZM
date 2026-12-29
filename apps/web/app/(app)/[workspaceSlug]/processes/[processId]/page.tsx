@@ -15,6 +15,7 @@ import {
   ExternalLink,
   BarChart3,
 } from "lucide-react";
+import { personName } from "../../../../../src/lib/person-name";
 import {
   useProcessTemplate,
   useOwnerHistory,
@@ -26,6 +27,9 @@ import {
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { ProcessChangelogTimeline } from "../../../../../src/components/process/ProcessChangelogTimeline";
 import { AssignedToCard } from "../../../../../src/components/assignments/AssignedToCard";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { NO_NEW_PROJECTS } from "../../../../../src/lib/right-reasons";
 import { ApiError } from "../../../../../src/lib/api-client";
 
 const CADENCE_LABELS: Record<string, string> = {
@@ -48,6 +52,9 @@ export default function ProcessDetailPage() {
   const { data: changelog } = useProcessChangelog(params?.processId);
   const updateMutation = useUpdateProcessTemplate(workspaceId);
   const cloneMutation = useCloneProcessTemplate(workspaceId);
+  // Running a process copies its project.
+  const { mayCreateProjects, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId || undefined);
+  const cloneRefused = isRightsKnown && !mayCreateProjects ? NO_NEW_PROJECTS : undefined;
 
   if (isLoading) {
     return <div className="p-6 text-sm text-text-muted">Loading…</div>;
@@ -108,13 +115,13 @@ export default function ProcessDetailPage() {
             <BarChart3 size={14} /> Improvement dashboard
           </Link>
           {!archived && (
-            <button
+            <Refused reason={cloneRefused}><button
               onClick={clone}
-              disabled={cloneMutation.isPending}
+              disabled={cloneMutation.isPending || cloneRefused !== undefined}
               className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover disabled:opacity-50"
             >
               <Copy size={14} /> {cloneMutation.isPending ? "Cloning…" : "Run this process"}
-            </button>
+            </button></Refused>
           )}
           {mayChange && (
             <button
@@ -160,7 +167,7 @@ export default function ProcessDetailPage() {
         </Card>
         <Card label="Responsible" icon={<User size={14} />}>
           <div className="text-text font-medium text-sm">
-            {template.responsibleUser.name ?? template.responsibleUser.email}
+            {personName(template.responsibleUser)}
           </div>
         </Card>
       </div>
@@ -231,7 +238,7 @@ function Card({
 
 function HistoryEntry({ entry }: { entry: OwnerHistoryEntry }) {
   const when = new Date(entry.changedAt).toLocaleString();
-  const actor = entry.changedBy.name ?? entry.changedBy.email;
+  const actor = personName(entry.changedBy);
 
   let body: React.ReactNode;
   if (entry.field === "TEAM") {
@@ -257,7 +264,7 @@ function HistoryEntry({ entry }: { entry: OwnerHistoryEntry }) {
       body = (
         <>
           <strong className="text-text">{actor}</strong> assigned{" "}
-          <strong className="text-text">{entry.newUser.name ?? entry.newUser.email}</strong> as
+          <strong className="text-text">{personName(entry.newUser)}</strong> as
           responsible
         </>
       );
@@ -265,8 +272,8 @@ function HistoryEntry({ entry }: { entry: OwnerHistoryEntry }) {
       body = (
         <>
           <strong className="text-text">{actor}</strong> changed responsible from{" "}
-          <strong className="text-text">{entry.oldUser.name ?? entry.oldUser.email}</strong> to{" "}
-          <strong className="text-text">{entry.newUser.name ?? entry.newUser.email}</strong>
+          <strong className="text-text">{personName(entry.oldUser)}</strong> to{" "}
+          <strong className="text-text">{personName(entry.newUser)}</strong>
         </>
       );
     } else {

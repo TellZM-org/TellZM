@@ -18,6 +18,7 @@
 // The package index does not export that file, so the list is kept here by hand;
 // `Record<PickerKind, …>` below makes a missing adapter a compile error.
 
+import { personName } from "../../../lib/person-name";
 import type { ComboboxOption } from "../../ui/Combobox";
 import { useProjects } from "../../../hooks/useProjects";
 import { useSections } from "../../../hooks/useSections";
@@ -170,7 +171,7 @@ const member: PickerAdapter = {
         .filter((m) => m.status === "active")
         .map((m) => ({
           value: m.user.id,
-          label: m.user.name ?? m.user.email,
+          label: personName(m.user),
           sub: m.user.name ? m.user.email : undefined,
         })),
     ),

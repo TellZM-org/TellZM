@@ -108,20 +108,19 @@ export const CAPABILITY_NAMES = [
   "view_formulas", "create_formulas", "edit_formulas", "delete_formulas",
   "view_reports", "create_reports", "manage_reports",
   "manage_integrations", "manage_workflows", "use_mcp_tools",
-  "access_settings", "manage_billing", "manage_roles",
+  "access_settings", "manage_roles",
   "view_audit_log", "manage_deleted_items",
-  // Company parent entity (feature: companies):
-  //   manage_companies — Company-level admin actions (create/rename, members,
-  //   issue access grants, move workspaces between Companies).
-  //   manage_assignments — agency-member self-claim of assets to their own
-  //   Company (workspace admins always pass via access_settings).
-  "manage_companies", "manage_assignments",
 ] as const;
 
 export type Capability = (typeof CAPABILITY_NAMES)[number];
 
+/** The name of a right as the role editor shows it: "Manage Teams". */
+export function capabilityName(capability: Capability): string {
+  return capability.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 // Capabilities that support scoped access (content-related)
-export const SCOPED_CAPABILITIES: ReadonlySet<string> = new Set<string>([
+const SCOPED = [
   "view_projects", "edit_projects", "delete_projects",
   "edit_tasks", "delete_tasks", "manage_sections",
   "view_routines", "manage_routines",
@@ -135,16 +134,29 @@ export const SCOPED_CAPABILITIES: ReadonlySet<string> = new Set<string>([
   "submit_forms", "manage_form_submissions",
   // Formulas scoped caps (feature 074)
   "view_formulas", "edit_formulas", "delete_formulas",
-]);
+] as const satisfies readonly Capability[];
+
+export const SCOPED_CAPABILITIES: ReadonlySet<string> = new Set<string>(SCOPED);
 
 /**
- * View rights that reach the whole workspace or nothing (owner decision, 2026-12-20). Reading a form, report,
+ * Rights that reach the whole workspace or nothing. The view rights by decision of the owner, 2026-12-20: reading a form, report,
  * process, routine or formula is not limited to its maker or their team, so "own" and "team" are not
  * offered; a stored one means the whole workspace, which is what it always did.
  */
-export const WORKSPACE_OR_NONE_CAPABILITIES: ReadonlySet<string> = new Set<string>([
+const WORKSPACE_OR_NONE = [
   "view_forms", "view_reports", "view_processes", "view_routines", "view_formulas",
-]);
+  // Filling in a form or starting a process makes something new, so there is nothing of a team in it (spec 088, FR-021).
+  "submit_forms", "trigger_processes",
+] as const satisfies readonly Capability[];
+
+export const WORKSPACE_OR_NONE_CAPABILITIES: ReadonlySet<string> = new Set<string>(WORKSPACE_OR_NONE);
+
+/**
+ * Rights that can be limited to one's own things or those of one's team. Whoever asks one of them says whose thing it
+ * is, or writes down why the reach has no meaning there (spec 088, FR-021).
+ */
+export type ReachCapability = Exclude<(typeof SCOPED)[number], (typeof WORKSPACE_OR_NONE)[number]>;
+export type PlainCapability = Exclude<Capability, ReachCapability>;
 
 /** The scopes a scoped right can be given. */
 export function scopeChoices(capability: string): readonly CapabilityScope[] {
@@ -204,9 +216,8 @@ const ALL_WORKSPACE: Capabilities = {
   view_formulas: "workspace", create_formulas: true, edit_formulas: "workspace", delete_formulas: "workspace",
   view_reports: "workspace", create_reports: true, manage_reports: "workspace",
   manage_integrations: true, manage_workflows: true, use_mcp_tools: true,
-  access_settings: true, manage_billing: true, manage_roles: true,
+  access_settings: true, manage_roles: true,
   view_audit_log: true, manage_deleted_items: true,
-  manage_companies: true, manage_assignments: true,
 };
 
 export const BUILT_IN_ROLE_DEFAULTS = {
@@ -228,7 +239,7 @@ export const BUILT_IN_ROLE_DEFAULTS = {
       create_tasks: true, edit_tasks: "workspace", delete_tasks: "team", manage_sections: "workspace",
       view_members: true, invite_members: true, manage_members: false, manage_teams: true,
       view_routines: "workspace", create_routines: true, manage_routines: "workspace",
-      view_processes: "workspace", manage_processes: "team",
+      view_processes: "workspace", manage_processes: "workspace",
       create_processes: true, edit_processes: "team", delete_processes: "team",
       manage_process_status: "team", trigger_processes: "workspace", act_on_process_stages: "workspace",
       view_forms: "workspace", create_forms: true, edit_forms: "team", delete_forms: "team",
@@ -236,30 +247,28 @@ export const BUILT_IN_ROLE_DEFAULTS = {
       view_formulas: "workspace", create_formulas: true, edit_formulas: "team", delete_formulas: "team",
       view_reports: "workspace", create_reports: true, manage_reports: "workspace",
       manage_integrations: false, manage_workflows: true, use_mcp_tools: true,
-      access_settings: true, manage_billing: false, manage_roles: false,
+      access_settings: true, manage_roles: false,
       view_audit_log: true, manage_deleted_items: true,
-      manage_companies: true, manage_assignments: true,
     },
   },
   TEAM_LEADER: {
     name: "Team Leader",
     description: "Team-scoped leadership. Can view workspace, manage team content, and moderate team members' work.",
     capabilities: {
-      view_projects: "workspace", create_projects: true, edit_projects: "team", delete_projects: "team",
-      create_tasks: true, edit_tasks: "team", delete_tasks: "team", manage_sections: "team",
+      view_projects: "workspace", create_projects: true, edit_projects: "workspace", delete_projects: "team",
+      create_tasks: true, edit_tasks: "workspace", delete_tasks: "team", manage_sections: "workspace",
       view_members: true, invite_members: false, manage_members: false, manage_teams: false,
       view_routines: "workspace", create_routines: true, manage_routines: "team",
       view_processes: "workspace", manage_processes: false,
       create_processes: true, edit_processes: "team", delete_processes: "team",
-      manage_process_status: "team", trigger_processes: "team", act_on_process_stages: "team",
+      manage_process_status: "team", trigger_processes: "workspace", act_on_process_stages: "team",
       view_forms: "workspace", create_forms: true, edit_forms: "team", delete_forms: "team",
-      submit_forms: "team", manage_form_submissions: "team",
+      submit_forms: "workspace", manage_form_submissions: "team",
       view_formulas: "workspace", create_formulas: true, edit_formulas: "team", delete_formulas: "team",
       view_reports: "workspace", create_reports: true, manage_reports: "team",
       manage_integrations: false, manage_workflows: false, use_mcp_tools: true,
-      access_settings: false, manage_billing: false, manage_roles: false,
+      access_settings: false, manage_roles: false,
       view_audit_log: false, manage_deleted_items: false,
-      manage_companies: false, manage_assignments: true,
     },
   },
   MEMBER: {
@@ -267,9 +276,9 @@ export const BUILT_IN_ROLE_DEFAULTS = {
     description: "Standard member. Sees every project, unless an admin limits \"View Projects\".",
     capabilities: {
       // "workspace" by the owner's decision of 2026-12-24 (spec 086): new members see all projects, an admin
-      // limits the role later on purpose.
-      view_projects: "workspace", create_projects: false, edit_projects: "own", delete_projects: "own",
-      create_tasks: true, edit_tasks: "own", delete_tasks: "own", manage_sections: "none",
+      // limits the role later on purpose. The same for changing tasks, projects and sections (spec 088, 2026-12-27).
+      view_projects: "workspace", create_projects: false, edit_projects: "workspace", delete_projects: "own",
+      create_tasks: true, edit_tasks: "workspace", delete_tasks: "own", manage_sections: "workspace",
       view_members: true, invite_members: false, manage_members: false, manage_teams: false,
       view_routines: "workspace", create_routines: false, manage_routines: "own",
       view_processes: "workspace", manage_processes: "none",
@@ -278,15 +287,14 @@ export const BUILT_IN_ROLE_DEFAULTS = {
       // of 2026-12-11 (spec 078 T209): a member acts on their own steps and
       // their teammates'. Roles stored before that date are raised by
       // apps/api/src/scripts/raise-member-step-scope.ts (T227).
-      manage_process_status: "none", trigger_processes: "team", act_on_process_stages: "team",
+      manage_process_status: "none", trigger_processes: "workspace", act_on_process_stages: "team",
       view_forms: "workspace", create_forms: false, edit_forms: "own", delete_forms: "own",
-      submit_forms: "team", manage_form_submissions: "own",
+      submit_forms: "workspace", manage_form_submissions: "own",
       view_formulas: "workspace", create_formulas: false, edit_formulas: "own", delete_formulas: "own",
       view_reports: "workspace", create_reports: false, manage_reports: "own",
       manage_integrations: false, manage_workflows: false, use_mcp_tools: false,
-      access_settings: false, manage_billing: false, manage_roles: false,
+      access_settings: false, manage_roles: false,
       view_audit_log: false, manage_deleted_items: false,
-      manage_companies: false, manage_assignments: false,
     },
   },
   GUEST: {
@@ -307,9 +315,8 @@ export const BUILT_IN_ROLE_DEFAULTS = {
       view_formulas: "none", create_formulas: false, edit_formulas: "none", delete_formulas: "none",
       view_reports: "none", create_reports: false, manage_reports: "none",
       manage_integrations: false, manage_workflows: false, use_mcp_tools: false,
-      access_settings: false, manage_billing: false, manage_roles: false,
+      access_settings: false, manage_roles: false,
       view_audit_log: false, manage_deleted_items: false,
-      manage_companies: false, manage_assignments: false,
     },
   },
 } as const satisfies Record<string, { name: string; description: string; capabilities: Capabilities }>;
@@ -319,17 +326,31 @@ export const BUILT_IN_ROLE_DEFAULTS = {
 export const CapabilityEnum = z.enum(CAPABILITY_NAMES);
 const CapabilityValueSchema = z.union([z.boolean(), CapabilityScopeEnum]);
 
+/**
+ * Rights that nothing asked and that left the roles with spec 088. The role editor sends every right it knows, so a tab
+ * from before the release still names them. Can go with the release after 1.2.0.
+ */
+const RETIRED_CAPABILITIES: ReadonlySet<string> = new Set(["manage_companies", "manage_assignments", "manage_billing"]);
+
+const RoleCapabilitiesSchema = z.preprocess(
+  (sent) =>
+    sent !== null && typeof sent === "object"
+      ? Object.fromEntries(Object.entries(sent).filter(([name]) => !RETIRED_CAPABILITIES.has(name)))
+      : sent,
+  z.partialRecord(CapabilityEnum, CapabilityValueSchema),
+);
+
 export const CreateRoleSchema = z.object({
   name: z.string().min(1).max(100),
   description: z.string().max(500).optional(),
-  capabilities: z.partialRecord(CapabilityEnum, CapabilityValueSchema),
+  capabilities: RoleCapabilitiesSchema,
 });
 export type CreateRoleInput = z.output<typeof CreateRoleSchema>;
 
 export const UpdateRoleSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().max(500).optional(),
-  capabilities: z.partialRecord(CapabilityEnum, CapabilityValueSchema).optional(),
+  capabilities: RoleCapabilitiesSchema.optional(),
 });
 export type UpdateRoleInput = z.output<typeof UpdateRoleSchema>;
 

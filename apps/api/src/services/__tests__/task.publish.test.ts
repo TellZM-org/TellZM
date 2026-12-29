@@ -62,6 +62,14 @@ function publishedTypes(): string[] {
   return vi.mocked(publishWorkflowEvents).mock.calls.flatMap((call) => call[1].map((e) => e.type));
 }
 
+it("no address of a person goes to those who have the project open (spec 088)", async () => {
+  const made = await taskService.createTask(prisma, ownerId, { workspaceId, projectId, title: "New", status: "todo", assigneeId: ownerId } as Parameters<typeof taskService.createTask>[2]);
+  expect("error" in made).toBe(false);
+  const sent = JSON.stringify(emitToProject.mock.calls);
+  expect(sent).toContain(world.a.owner.id);
+  expect(sent).not.toContain(world.a.owner.email);
+});
+
 describe("updateTask publishes each change once", () => {
   it("emits one task:updated, leaving out the sender, and the completed outbound once", async () => {
     const task = await makeTask();

@@ -19,6 +19,7 @@ import type {
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
+import { reachesAnyOf } from "./permission-resolver.service.js";
 
 // Day-of-week keys indexed by JS getDay() (0=Sun..6=Sat)
 const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
@@ -55,6 +56,8 @@ export async function getRadarData(
       creator: {
         select: { id: true, name: true, avatarUrl: true },
       },
+      // The step that toggleDailyCompletion asks about.
+      tasks: { where: { deletedAt: null }, take: 1, select: { assigneeId: true } },
     },
   });
 
@@ -132,6 +135,7 @@ export async function getRadarData(
       ownerName: routine.creator?.name ?? null,
       ownerAvatar: routine.creator?.avatarUrl ?? null,
       participantIds: routine.participants.map((p) => p.userId),
+      stepHolderId: routine.tasks[0]?.assigneeId ?? null,
       processTemplateId: null,
       daysOfWeek: routine.daysOfWeek,
       tags: [], // Tags are workspace-level, not per-routine
@@ -255,10 +259,13 @@ export async function toggleDailyCompletion(
   // Verify routine exists
   const routine = await prisma.routine.findUnique({
     where: { id: routineId },
-    include: { tasks: { where: { deletedAt: null }, take: 1 } },
+    include: {
+      tasks: { where: { deletedAt: null }, take: 1 },
+      participants: { where: { userId }, select: { id: true } },
+    },
   });
 
-  if (!routine) {
+  if (!routine || routine.deletedAt !== null) {
     return { error: "NOT_FOUND", message: "Routine not found" };
   }
 
@@ -268,6 +275,12 @@ export async function toggleDailyCompletion(
   // missing one.
   if (expectedWorkspaceId !== undefined && routine.workspaceId !== expectedWorkspaceId) {
     return { error: "NOT_FOUND", message: "Routine not found" };
+  }
+
+  // Taking part or holding the step is enough; otherwise the right has to reach the maker (spec 088).
+  const invited = routine.participants.length > 0 || routine.tasks[0]?.assigneeId === userId;
+  if (!invited && !(await reachesAnyOf(prisma, userId, routine.workspaceId, "manage_routines", [routine.creatorId]))) {
+    return { error: "FORBIDDEN", message: "Your role allows this only for your own routines" };
   }
 
   // Find or create RoutineRun for the date
@@ -548,7 +561,7 @@ function computeQuarterlyBucket(nextRunAt: Date | null, now: Date): QuarterlyBuc
 export const resolveRadarPreset: WorkspaceResolver = async (prisma, id) => {
   const row = await prisma.radarFilterPreset.findUnique({
     where: { id },
-    select: { workspaceId: true },
+    select: { workspaceId: true, createdById: true },
   });
-  return row ? { workspaceId: row.workspaceId } : null;
+  return row ? { workspaceId: row.workspaceId, ownerId: row.createdById } : null;
 };

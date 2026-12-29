@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { Plus, MoreHorizontal, GripVertical } from "lucide-react";
+import { Plus, GripVertical } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useViewOnly } from "../access/ViewOnly";
+import { useRights } from "../access/ViewOnly";
 import { TaskCard } from "./TaskCard";
 import { AddTaskInline } from "./AddTaskInline";
 
@@ -52,7 +52,7 @@ export function KanbanColumn({
   columnDragHandleProps,
   hideAddButton = false,
 }: KanbanColumnProps) {
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
   const [isAdding, setIsAdding] = useState(false);
 
   const { setNodeRef, isOver } = useDroppable({
@@ -76,7 +76,7 @@ export function KanbanColumn({
       {/* Column header */}
       <div className="flex items-center justify-between px-3 py-2">
         <div className="flex items-center gap-2">
-          {columnDragHandleProps && !isViewOnly && (
+          {columnDragHandleProps && rights.mayManageSections(projectId).allowed && (
             <button
               type="button"
               {...columnDragHandleProps}
@@ -96,20 +96,15 @@ export function KanbanColumn({
             {tasks.length}
           </span>
         </div>
-        {!hideAddButton && !isViewOnly && (
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setIsAdding(true)}
-              aria-label={`Add a task to ${section.name}`}
-              data-guide="add-task"
-              className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
-            >
-              <Plus size={16} />
-            </button>
-            <button className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors">
-              <MoreHorizontal size={16} />
-            </button>
-          </div>
+        {!hideAddButton && rights.mayCreateTask.allowed && (
+          <button
+            onClick={() => setIsAdding(true)}
+            aria-label={`Add a task to ${section.name}`}
+            data-guide="add-task"
+            className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+          >
+            <Plus size={16} />
+          </button>
         )}
       </div>
 
@@ -151,6 +146,7 @@ export function KanbanColumn({
           <MilestoneBox
             key={m.id}
             milestone={m}
+            projectId={projectId}
             tasks={getTasksForMilestone?.(m.id) ?? []}
             onTaskClick={onTaskClick}
             visibleCustomFields={visibleCustomFields}
@@ -166,6 +162,7 @@ export function KanbanColumn({
 
 function MilestoneBox({
   milestone,
+  projectId,
   tasks,
   onTaskClick,
   visibleCustomFields,
@@ -174,6 +171,7 @@ function MilestoneBox({
   onToggleSelect,
 }: {
   milestone: Milestone;
+  projectId: string;
   tasks: TaskRecord[];
   onTaskClick?: (taskId: string) => void;
   visibleCustomFields?: VisibleCustomField[];
@@ -181,7 +179,7 @@ function MilestoneBox({
   selectedIds?: Set<string>;
   onToggleSelect?: (taskId: string) => void;
 }) {
-  const isViewOnly = useViewOnly();
+  const mayMove = useRights().mayManageSections(projectId).allowed;
   // Outer: sortable wrapper so milestone boxes can be reordered (and
   // eventually moved across columns) via the same DnD pipeline as columns.
   // data.type "section" + kind "milestone" lets the kanban onDragEnd dispatch
@@ -195,7 +193,7 @@ function MilestoneBox({
     isDragging,
   } = useSortable({
     id: milestone.id,
-    disabled: isViewOnly,
+    disabled: { draggable: !mayMove, droppable: false },
     data: { type: "section", kind: "milestone", parentSectionId: milestone.parentSectionId },
   });
 
@@ -222,7 +220,7 @@ function MilestoneBox({
     >
       <div ref={setDroppableNodeRef}>
       <div className="flex items-center gap-2 mb-1.5">
-        {!isViewOnly && (
+        {mayMove && (
           <button
             type="button"
             {...(listeners ?? {})}

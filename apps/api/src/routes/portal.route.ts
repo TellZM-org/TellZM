@@ -31,6 +31,7 @@ export default async function portalRoute(fastify: FastifyInstance) {
         "POST /workspaces/:workspaceId/portals": { capability: "access_settings" },
         "PATCH /portals/:portalId": { capability: "access_settings" },
         "DELETE /portals/:portalId": { capability: "access_settings" },
+        "GET /portals/:portalId/guests": { capability: "access_settings" },
         "POST /portals/:portalId/guests": { capability: "access_settings" },
         "DELETE /portals/:portalId/guests/:guestId": { capability: "access_settings" },
       },

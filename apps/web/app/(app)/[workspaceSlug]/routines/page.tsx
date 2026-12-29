@@ -3,7 +3,7 @@
 import { useState, use } from "react";
 import { useRouter } from "next/navigation";
 import { useWorkspaces, useMe } from "../../../../src/hooks/useWorkspace";
-import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
+import { useMyCapabilities, useReach } from "../../../../src/hooks/useCapabilities";
 import { useRoutines, useCreateRoutine, useDeleteRoutine } from "../../../../src/hooks/useRoutines";
 import { Plus, Loader2, RefreshCw, MoreHorizontal, Trash2, Calendar, Users, CheckSquare } from "lucide-react";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
@@ -12,6 +12,7 @@ import { RoutineFilterBar } from "../../../../src/components/routines/RoutineFil
 import { RoutineQuickFilters } from "../../../../src/components/routines/RoutineQuickFilters";
 import { applyRoutineFilters } from "../../../../src/components/routines/applyRoutineFilters";
 import { isFilterActive } from "../../../../src/components/routines/routineFilterState";
+import { withAccess } from "../../../../src/components/access/withAccess";
 
 const PRIORITY_COLORS: Record<string, string> = {
   URGENT: "#F87171",
@@ -32,7 +33,7 @@ const FREQUENCY_LABELS: Record<string, string> = {
   YEARLY: "Yearly",
 };
 
-export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: string }> }) {
+function RoutinesPage(props: { params: Promise<{ workspaceSlug: string }> }) {
   const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
@@ -42,6 +43,7 @@ export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: s
 
   const { data: routines, isLoading } = useRoutines(workspaceId);
   const mayCreate = useMyCapabilities(workspaceId || undefined).hasCapability("create_routines");
+  const refusalFor = useReach(workspaceId || undefined, "manage_routines", "routines");
   const createMutation = useCreateRoutine(workspaceId);
   const deleteMutation = useDeleteRoutine(workspaceId);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
@@ -243,10 +245,11 @@ export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: s
                 )}
 
                 {/* Menu */}
-                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                {refusalFor(routine.creatorId) === undefined && <div className="relative" onClick={(e) => e.stopPropagation()}>
                   <button
                     onClick={() => setMenuOpen(menuOpen === routine.id ? null : routine.id)}
-                    className="p-1 rounded opacity-0 group-hover:opacity-100 text-text-muted hover:text-text hover:bg-surface-2 transition-all"
+                    aria-label={`Actions for ${routine.name}`}
+                    className="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-text-muted hover:text-text hover:bg-surface-2 transition-all"
                   >
                     <MoreHorizontal size={16} />
                   </button>
@@ -264,7 +267,7 @@ export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: s
                       </button>
                     </div>
                   )}
-                </div>
+                </div>}
               </div>
             ))}
           </div>
@@ -273,3 +276,5 @@ export default function RoutinesPage(props: { params: Promise<{ workspaceSlug: s
     </div>
   );
 }
+
+export default withAccess({ capability: "view_routines" }, RoutinesPage);

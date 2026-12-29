@@ -12,7 +12,10 @@ import { useSocketReady } from "./socket-store";
 export function useAccessMayHaveChanged(handler: () => void): void {
   const handlerRef = useRef(handler);
   handlerRef.current = handler;
-  useSocketEvent("access:changed", handler);
+  // Only another right (spec 088): what the person sees is the same. The rights are loaded again by the socket bridge.
+  useSocketEvent("access:changed", (change) => {
+    if (change["only"] !== "rights") handler();
+  });
   useSocketReconnect(handler);
 
   const ready = useSocketReady();

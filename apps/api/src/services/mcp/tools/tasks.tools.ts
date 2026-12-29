@@ -9,10 +9,11 @@ import {
   assertTaskCommentInWorkspace,
   assertTaskInWorkspace,
 } from "./tenancy.js";
+import { toolError } from "../errors.js";
 
 function summariseTask(t: Record<string, unknown>) {
   const assignee = t["assignee"] as
-    | { id: string; name: string | null; email: string }
+    | { id: string; name: string | null }
     | null
     | undefined;
   const tags = (t["tags"] as Array<{ tag?: { id: string; name: string; color?: string | null } }> | undefined) ?? [];
@@ -26,7 +27,7 @@ function summariseTask(t: Record<string, unknown>) {
     parentTaskId: t["parentTaskId"],
     projectId: t["projectId"],
     teamId: t["teamId"] ?? null,
-    assignee: assignee ? { id: assignee.id, name: assignee.name, email: assignee.email } : null,
+    assignee: assignee ? { id: assignee.id, name: assignee.name } : null,
     dueDate: t["dueDate"] ? new Date(t["dueDate"] as string).toISOString() : null,
     startDate: t["startDate"] ? new Date(t["startDate"] as string).toISOString() : null,
     tags: tags.map((tt) => tt.tag).filter(Boolean),
@@ -81,7 +82,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           filters,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const tasks = result.data as Array<Record<string, unknown>>;
         return {
           items: tasks.map(summariseTask),
@@ -227,7 +228,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           data as Parameters<typeof taskService.createTask>[2],
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return summariseTask(result.data as Record<string, unknown>);
       },
     },
@@ -296,7 +297,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           patch as Parameters<typeof taskService.updateTask>[3],
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return summariseTask(result.data as Record<string, unknown>);
       },
     },
@@ -334,7 +335,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           data as Parameters<typeof taskService.moveTask>[3],
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -357,7 +358,7 @@ export function getTasksTools(): ToolDefinition[] {
           taskId,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -379,7 +380,7 @@ export function getTasksTools(): ToolDefinition[] {
         if (!taskId) throw new Error("taskId is required");
         await assertTaskInWorkspace(ctx, taskId);
         const result = await commentService.listComments(ctx.prisma, taskId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { items: result.data, total: result.data.length };
       },
     },
@@ -416,7 +417,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           body as never,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -452,7 +453,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           body as never,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -472,7 +473,7 @@ export function getTasksTools(): ToolDefinition[] {
         if (!commentId) throw new Error("commentId is required");
         await assertTaskCommentInWorkspace(ctx, commentId);
         const result = await commentService.deleteComment(ctx.prisma, commentId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -498,7 +499,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           taskId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { items: result.data, total: result.data.length };
       },
     },
@@ -530,7 +531,7 @@ export function getTasksTools(): ToolDefinition[] {
           { kind: "task", taskId },
           { sourceUrl, ...(name ? { name } : {}) },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -562,7 +563,7 @@ export function getTasksTools(): ToolDefinition[] {
           { kind: "comment", commentId },
           { sourceUrl, ...(name ? { name } : {}) },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -587,7 +588,7 @@ export function getTasksTools(): ToolDefinition[] {
           ctx.connection.userId,
           attachmentId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },

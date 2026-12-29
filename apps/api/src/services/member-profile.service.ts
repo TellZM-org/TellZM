@@ -26,6 +26,7 @@ import { buildInvitePageUrl } from "../lib/invite-public-url.js";
 import { resolveWorkspaceInviteUrlForResponse } from "./workspace-invite-delivery.service.js";
 import { recordInvitationLinkCreated } from "../lib/invitation-link-audit.js";
 import { issueInviteToken } from "./invite.service.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { refuseStrongerPerson } from "./role-limits.js";
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -63,19 +64,9 @@ export async function updateMemberProfile(
 }>> {
   const { workspaceId, targetUserId, actorUserId, patch } = args;
 
-  // 1. Authorize: actor must be an ACTIVE OWNER or ADMIN of a workspace that
-  // is not soft-deleted — a deactivated admin (row kept, isActive false) or a
-  // member of a deleted workspace counts exactly as "not a member".
-  const actor = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId: actorUserId } },
-    include: { workspace: { select: { deletedAt: true } } },
-  });
-  if (!actor || !actor.isActive || actor.workspace.deletedAt) {
-    return { error: "FORBIDDEN", message: "Not a workspace member" };
-  }
-  if (actor.role !== "OWNER" && actor.role !== "ADMIN") {
-    return { error: "FORBIDDEN", message: "Only workspace owners and admins can edit member profiles" };
-  }
+  // 1. Authorize: the right "Manage Members", which only an active member of a live workspace has.
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId: actorUserId }, "manage_members");
+  if (refused) return refused;
 
   // 2. Target must be a member of this workspace too.
   const target = await prisma.workspaceMember.findUnique({
@@ -87,6 +78,12 @@ export async function updateMemberProfile(
   const user = target.user;
   if (user.deletedAt) {
     return { error: "NOT_FOUND", message: "Target user is not a member of this workspace" };
+  }
+  // Nobody changes the name, address or phone of somebody with more rights. For an invitation it is also the address its
+  // role goes to: with another one it could be the acting person themselves.
+  if (actorUserId !== targetUserId) {
+    const tooWide = await refuseStrongerPerson(prisma, { workspaceId, actorId: actorUserId }, target);
+    if (tooWide) return tooWide;
   }
   const isPlaceholder = user.clerkId.startsWith("placeholder_");
 
@@ -123,9 +120,6 @@ export async function updateMemberProfile(
             "This person also has a pending invitation somewhere else, so their email cannot be changed here. Remove them from this workspace and invite the correct address instead.",
         };
       }
-      // Whoever gets the invitation gets its role: with another address it could be the acting person themselves.
-      const tooWide = await refuseStrongerPerson(prisma, { workspaceId, actorId: actorUserId }, target);
-      if (tooWide) return tooWide;
     }
     const dbUpdate: Record<string, unknown> = {};
     if (patch.name !== undefined) dbUpdate["name"] = patch.name.trim();

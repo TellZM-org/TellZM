@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../__tests__/setup.js";
+import { noteRightAsked } from "../../../lib/right-asked.js";
 import { buildMcpServer } from "../mcp-server.js";
 import type { ResolvedConnection } from "../../oauth.service.js";
 import { seedTwoWorkspaces } from "../../../routes/__tests__/authz-harness.js";
@@ -59,7 +60,10 @@ vi.mock("../../../edition/entitlements.js", async (importOriginal) => {
 // The scope of a right ("own", "team") is not under test here: every caller holds it fully.
 vi.mock("../../permission-resolver.service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../permission-resolver.service.js")>()),
-  hasCapability: hasCapabilityMock,
+  hasCapability: async (_prisma: unknown, _userId: string, _workspaceId: string, right: string) => {
+    noteRightAsked(right);
+    return hasCapabilityMock();
+  },
   decideScopedAccess: async () => "allowed",
 }));
 vi.mock("../audit.js", async (importOriginal) => {
@@ -287,7 +291,7 @@ async function seedVictimRows(wsId: string, ownerId: string, secret: string): Pr
     data: {
       workspaceId: wsId, slug: `form-${secret}`, name: `Form ${secret}`,
       tableId: table.id, fields: [] as Prisma.InputJsonValue,
-      fieldMappings: [] as Prisma.InputJsonValue, createdById: ownerId,
+      fieldMappings: [] as Prisma.InputJsonValue, createdById: ownerId, status: "published",
     },
   });
   const formSubmission = await prisma.formSubmission.create({
@@ -1178,7 +1182,7 @@ describe("T250 — assign_to_bucket and mark_notification_read require tasks.wri
 
   it("controls: a tasks.write connection still assigns to its bucket and marks its notification read", async () => {
     const notification = await prisma.notification.create({
-      data: { userId: world.a.owner.id, type: "TASK_ASSIGNED", title: `N ${world.secret}` },
+      data: { userId: world.a.owner.id, workspaceId: world.a.workspace.id, type: "TASK_ASSIGNED", title: `N ${world.secret}` },
     });
     const writeConn = await connectWith(world.a.owner.id, world.a.workspace.id, ["tasks.write"]);
     const assigned = await call(writeConn, "assign_to_bucket", {

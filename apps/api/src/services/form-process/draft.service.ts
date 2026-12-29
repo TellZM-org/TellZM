@@ -19,6 +19,7 @@ import type {
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
 import { refuseIncompleteStart, triggerInstance } from "./engine.service.js";
 import { snapshotBeforePatch } from "./draft-revision.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 // Socket-emit indirection: routes pass an emitter so the service doesn't
 // import Fastify or Socket.io directly. Defaults to a no-op so unit tests
@@ -42,8 +43,8 @@ export async function getDraftById(
   const row = await prisma.processInstanceDraft.findUnique({
     where: { id: draftId },
     include: {
-      createdBy: { select: { id: true, name: true, email: true } },
-      lastEditedBy: { select: { id: true, name: true, email: true } },
+      createdBy: { select: PERSON },
+      lastEditedBy: { select: PERSON },
     },
   });
   if (!row) return { data: null };
@@ -83,8 +84,8 @@ export async function createDraft(
       lastEditedById: callerUserId,
     },
     include: {
-      createdBy: { select: { id: true, name: true, email: true } },
-      lastEditedBy: { select: { id: true, name: true, email: true } },
+      createdBy: { select: PERSON },
+      lastEditedBy: { select: PERSON },
     },
   });
   return { data: rowToPayload(row) };
@@ -98,8 +99,8 @@ function rowToPayload(row: {
   fieldUpdatedAt: unknown;
   createdAt: Date;
   updatedAt: Date;
-  createdBy: { id: string; name: string | null; email: string };
-  lastEditedBy: { id: string; name: string | null; email: string };
+  createdBy: { id: string; name: string | null };
+  lastEditedBy: { id: string; name: string | null };
 }): DraftPayload {
   return {
     id: row.id,
@@ -108,9 +109,9 @@ function rowToPayload(row: {
     values: (row.values as unknown as DraftValues) ?? {},
     fieldUpdatedAt: (row.fieldUpdatedAt as unknown as DraftFieldUpdatedAt) ?? {},
     createdAt: row.createdAt.toISOString(),
-    createdBy: { id: row.createdBy.id, name: row.createdBy.name ?? row.createdBy.email },
+    createdBy: { id: row.createdBy.id, name: row.createdBy.name },
     updatedAt: row.updatedAt.toISOString(),
-    lastEditedBy: { id: row.lastEditedBy.id, name: row.lastEditedBy.name ?? row.lastEditedBy.email },
+    lastEditedBy: { id: row.lastEditedBy.id, name: row.lastEditedBy.name },
   };
 }
 
@@ -139,8 +140,8 @@ export async function listDraftsForWorkspace(
     orderBy: { updatedAt: "desc" },
     include: {
       template: { select: { id: true, name: true, nameAr: true, status: true } },
-      createdBy: { select: { id: true, name: true, email: true } },
-      lastEditedBy: { select: { id: true, name: true, email: true } },
+      createdBy: { select: PERSON },
+      lastEditedBy: { select: PERSON },
     },
   });
 
@@ -162,9 +163,9 @@ export async function listDraftsForWorkspace(
         templateStatus: r.template.status as "DRAFT" | "PUBLISHED" | "ARCHIVED",
         populatedFieldCount: populated,
         createdAt: r.createdAt.toISOString(),
-        createdBy: { id: r.createdBy.id, name: r.createdBy.name ?? r.createdBy.email },
+        createdBy: { id: r.createdBy.id, name: r.createdBy.name },
         updatedAt: r.updatedAt.toISOString(),
-        lastEditedBy: { id: r.lastEditedBy.id, name: r.lastEditedBy.name ?? r.lastEditedBy.email },
+        lastEditedBy: { id: r.lastEditedBy.id, name: r.lastEditedBy.name },
       };
     }),
   };
@@ -246,7 +247,7 @@ export async function patchDraftFields(
   // Resolve user name for the emitter payload.
   const editor = await prisma.user.findUnique({
     where: { id: callerUserId },
-    select: { id: true, name: true, email: true },
+    select: PERSON,
   });
 
   emitter(upserted.id, "draft:updated", {
@@ -258,7 +259,7 @@ export async function patchDraftFields(
       by: callerUserId,
       at: nowIso,
     })),
-    lastEditedBy: { id: callerUserId, name: editor?.name ?? editor?.email ?? null },
+    lastEditedBy: { id: callerUserId, name: editor?.name ?? null },
     savedAt: upserted.updatedAt.toISOString(),
   });
 
@@ -288,7 +289,7 @@ export async function discardDraft(
 
   const editor = await prisma.user.findUnique({
     where: { id: callerUserId },
-    select: { id: true, name: true, email: true },
+    select: PERSON,
   });
 
   await prisma.processInstanceDraft.delete({
@@ -297,7 +298,7 @@ export async function discardDraft(
 
   emitter(existing.id, "draft:discarded", {
     draftId: existing.id,
-    by: { id: callerUserId, name: editor?.name ?? editor?.email ?? null },
+    by: { id: callerUserId, name: editor?.name ?? null },
   });
 
   return { data: { discarded: true } };
@@ -362,12 +363,12 @@ export async function submitDraft(
 
   const editor = await prisma.user.findUnique({
     where: { id: callerUserId },
-    select: { id: true, name: true, email: true },
+    select: PERSON,
   });
   emitter(draft.id, "draft:submitted", {
     draftId: draft.id,
     instanceId: result.data.instanceId,
-    by: { id: callerUserId, name: editor?.name ?? editor?.email ?? null },
+    by: { id: callerUserId, name: editor?.name ?? null },
   });
 
   return {
@@ -460,7 +461,7 @@ export async function transferDraftToTemplate(
   // Notify the target room so any open editors refresh.
   const editor = await prisma.user.findUnique({
     where: { id: callerUserId },
-    select: { id: true, name: true, email: true },
+    select: PERSON,
   });
   const flatUpdates: Array<{ stageRef: string; fieldKey: string; value: unknown; by: string; at: string }> = [];
   for (const [stageRef, fieldMap] of Object.entries(copiedValues)) {
@@ -478,7 +479,7 @@ export async function transferDraftToTemplate(
     emitter(upserted.id, "draft:updated", {
       draftId: upserted.id,
       fieldUpdates: flatUpdates,
-      lastEditedBy: { id: callerUserId, name: editor?.name ?? editor?.email ?? null },
+      lastEditedBy: { id: callerUserId, name: editor?.name ?? null },
       savedAt: upserted.updatedAt.toISOString(),
     });
   }
@@ -503,8 +504,8 @@ export async function getDraftForAdminView(
   const row = await prisma.processInstanceDraft.findUnique({
     where: { id: draftId },
     include: {
-      createdBy: { select: { id: true, name: true, email: true } },
-      lastEditedBy: { select: { id: true, name: true, email: true } },
+      createdBy: { select: PERSON },
+      lastEditedBy: { select: PERSON },
     },
   });
   if (!row) return { error: "NOT_FOUND", message: "Draft not found." };
@@ -538,9 +539,9 @@ export async function getDraftForAdminView(
       values: (row.values as unknown as DraftValues) ?? {},
       fieldUpdatedAt: (row.fieldUpdatedAt as unknown as DraftFieldUpdatedAt) ?? {},
       createdAt: row.createdAt.toISOString(),
-      createdBy: { id: row.createdBy.id, name: row.createdBy.name ?? row.createdBy.email },
+      createdBy: { id: row.createdBy.id, name: row.createdBy.name },
       updatedAt: row.updatedAt.toISOString(),
-      lastEditedBy: { id: row.lastEditedBy.id, name: row.lastEditedBy.name ?? row.lastEditedBy.email },
+      lastEditedBy: { id: row.lastEditedBy.id, name: row.lastEditedBy.name },
     },
   };
 }

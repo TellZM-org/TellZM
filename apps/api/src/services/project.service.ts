@@ -9,7 +9,8 @@ import { publishWorkflowEvents } from "./workflow/events.js";
 import { spaceRoleRefusal } from "./space/space-permissions.service.js";
 import { asMissing, getProjectAccess, openProject, projectWhere } from "./project-access/index.js";
 import { nameOfRun, RUN_NAME_TEMPLATE } from "./form-process/run-projects.js";
-import { createProjectWithOwner } from "./project-create.js";
+import { createProjectWithOwner, refuseNewProject } from "./project-create.js";
+import { refuseForeignTeam } from "./team.service.js";
 import { publishProjectsCreated, publishProjectUpdated } from "./project-events.js";
 import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 
@@ -71,11 +72,16 @@ export async function createProject(
   prisma: PrismaClient,
   workspaceId: string,
   userId: string,
-  data: CreateProjectInput,
+  data: CreateProjectInput & { teamId?: string },
 ) {
   const member = await verifyWorkspaceMembership(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
   if (member.role === "GUEST") return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const mayNot = await refuseNewProject(prisma, workspaceId, userId);
+  if (mayNot) return mayNot;
+
+  const foreignTeam = await refuseForeignTeam(prisma, workspaceId, data.teamId);
+  if (foreignTeam) return foreignTeam;
 
   const gate = await assertCanCreate(prisma, { workspaceId }, "project", { actorUserId: userId });
   if (!gate.ok) return gate.error;
@@ -106,6 +112,7 @@ export async function createProject(
     defaultView: data.defaultView ?? "BOARD",
     templateId: data.templateId,
     spaceId,
+    teamId: data.teamId,
   });
 
   await publishProjectsCreated(prisma, workspaceId, [project.id]);
@@ -148,7 +155,7 @@ export async function setProjectSpace(
   userId: string,
 ) {
   const missing = { error: "NOT_FOUND" as const, message: "Project not found in this workspace" };
-  const opened = await openProject(prisma, projectId, userId, "change");
+  const opened = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in opened) return asMissing(opened, missing.message);
   if (opened.project.workspaceId !== workspaceId) return missing;
   // The project is proven to be this workspace's; the SPACE must be too. Without
@@ -177,7 +184,13 @@ export async function getProject(
   const project = await prisma.project.findFirst({
     where: { id: projectId, deletedAt: null },
     include: {
-      _count: { select: { sections: true, tasks: true } },
+      _count: {
+        select: {
+          sections: true,
+          tasks: true,
+          members: { where: { userId, role: { in: ["OWNER", "ADMIN"] } } },
+        },
+      },
       // Cross-type chain origin: when this project was spawned by a form-process
       // instance's clone_project_process action, expose the back-link so the UI
       // can show "Spawned from: <FormProcessTemplate name> · <master record name>".
@@ -217,7 +230,16 @@ export async function getProject(
     masterRecord: origin.masterRecord && { sourceEntityName: nameOfRun(accesses, origin, origin.template.name) },
     workspace: origin.workspace,
   };
-  return { ...project, sourceFormProcessInstance, forecastDueDate: forecast._max.dueDate ?? null };
+  const { members: ownRoles, ...counts } = project._count;
+  const { role } = access.member;
+  return {
+    ...project,
+    _count: counts,
+    // The owner of the workspace, and owners and admins of this project, manage its members without the right `manage_members`.
+    managesMembersAsAdmin: role === "OWNER" || (role !== "GUEST" && ownRoles > 0),
+    sourceFormProcessInstance,
+    forecastDueDate: forecast._max.dueDate ?? null,
+  };
 }
 
 export async function listProjects(
@@ -265,10 +287,12 @@ export async function updateProject(
   prisma: PrismaClient,
   projectId: string,
   userId: string,
-  data: UpdateProjectInput,
+  data: UpdateProjectInput & { teamId?: string | null },
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
+  const foreignTeam = await refuseForeignTeam(prisma, access.project.workspaceId, data.teamId);
+  if (foreignTeam) return foreignTeam;
 
   // Validate assignedToCompanyId before writing it. assertCanAssignTo rejects
   // assignment to a Company that isn't the workspace owner or doesn't hold an
@@ -318,11 +342,8 @@ export async function deleteProject(
   projectId: string,
   userId: string,
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "delete_projects");
   if ("error" in access) return access;
-  if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
-    return { error: "FORBIDDEN" as const, message: "Only owners and admins can delete projects" };
-  }
 
   const { cascadeSoftDelete } = await import("./soft-delete.service.js");
   return cascadeSoftDelete(prisma, "Project", projectId, userId);
@@ -333,11 +354,10 @@ export async function duplicateProject(
   projectId: string,
   userId: string,
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "take_part");
   if ("error" in access) return access;
-  if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
-    return { error: "FORBIDDEN" as const, message: "Only owners and admins can duplicate projects" };
-  }
+  const mayNot = await refuseNewProject(prisma, access.project.workspaceId, userId);
+  if (mayNot) return mayNot;
 
   const original = await prisma.project.findUnique({
     where: { id: projectId },
@@ -426,7 +446,7 @@ export const memberBelongsToProject: BelongsFn = async (prisma, _scope, params) 
 
 /**
  * Who may add, change or remove a project's members (contract §2a, owner
- * decision 2026-12-11): a workspace OWNER or ADMIN, a holder of the
+ * decision 2026-12-11): the owner of the workspace, a holder of the
  * `manage_members` capability, or a person whose own role on this project is
  * OWNER or ADMIN. Plain workspace membership is not enough. The caller's
  * membership of the project's workspace is the floor and is checked here too,
@@ -438,7 +458,7 @@ export async function canManageProjectMembers(
   projectId: string,
   userId: string,
 ): Promise<boolean> {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "take_part");
   if ("error" in access) return false;
   const { project, member } = access;
   return (await whereManagesMembers(prisma, project.workspaceId, userId, member.role))(projectId);
@@ -452,7 +472,7 @@ async function whereManagesMembers(
   type: MemberRole,
 ): Promise<(projectId: string) => boolean> {
   if (type === "GUEST") return () => false;
-  if (type === "OWNER" || type === "ADMIN") return () => true;
+  if (type === "OWNER") return () => true;
   if (await hasCapability(prisma, userId, workspaceId, "manage_members")) return () => true;
   const own = await prisma.projectMember.findMany({
     where: { userId, role: { in: ["OWNER", "ADMIN"] }, project: { workspaceId } },

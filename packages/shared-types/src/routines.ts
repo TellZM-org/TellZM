@@ -152,7 +152,7 @@ export type RoutineTaskDTO = {
   config: Record<string, unknown> | null;
   isActive: boolean;
   requiredWhen: RequiredWhen | null;
-  assignee: { id: string; name: string | null; email: string } | null;
+  assignee: { id: string; name: string | null } | null;
   dependencies: string[];
 };
 
@@ -161,7 +161,7 @@ export type RoutineParticipantDTO = {
   userId: string;
   role: RoutineRole;
   joinedAt: string;
-  user: { id: string; name: string | null; email: string; avatarUrl: string | null };
+  user: { id: string; name: string | null; avatarUrl: string | null };
 };
 
 export type RoutineRunTaskDTO = {
@@ -212,7 +212,7 @@ export type RoutineDTO = {
   updatedAt: string;
   tasks: RoutineTaskDTO[];
   participants: RoutineParticipantDTO[];
-  creator: { id: string; name: string | null; email: string };
+  creator: { id: string; name: string | null };
   _count?: { runs: number };
 };
 

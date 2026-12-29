@@ -16,6 +16,7 @@ import {
   teardownAuthzHarness,
 } from "../../routes/__tests__/authz-harness.js";
 import projectsRoute from "../../routes/projects.route.js";
+import { accessWorld } from "../project-access/__tests__/world.js";
 import permissionPlugin from "../../plugins/permission.plugin.js";
 
 const sfx = (): string => Math.random().toString(36).slice(2, 9);
@@ -134,6 +135,52 @@ describe("T221(a) — project creator becomes OWNER project member", () => {
       where: { projectId_userId: { projectId, userId: world.a.owner.id } },
     });
     expect(membership?.role).toBe("OWNER");
+  });
+});
+
+describe("the owner of a project is changed by an owner or by somebody who manages members (spec 088)", () => {
+  it("an admin of the project gives, takes and removes no owner; an owner does, and the audit log says so", async () => {
+    const w = await accessWorld();
+    const right = async (manage: boolean) =>
+      (await prisma.workspaceRole.create({ data: { workspaceId: w.workspaceId, name: `R ${sfx()}`, capabilities: { view_projects: "workspace", manage_members: manage } } })).id;
+    const person = async (name: string, manage: boolean) => {
+      const userId = await w.person(name);
+      await prisma.workspaceMember.updateMany({ where: { userId }, data: { roleId: await right(manage) } });
+      return userId;
+    };
+    const [boss, admin, helper, manager, other] = [await person("Boss", false), await person("Ada", false), await person("Hal", false), await person("Mona", true), await person("Otto", false)];
+    const projectId = await w.project([admin, helper], { ownerId: boss });
+    const row = (userId: string) => prisma.projectMember.findUniqueOrThrow({ where: { projectId_userId: { projectId, userId } } });
+    await prisma.projectMember.update({ where: { id: (await row(admin)).id }, data: { role: "ADMIN" } });
+
+    const app = await buildAuthzApp([permissionPlugin, projectsRoute]);
+    try {
+      const as = async (userId: string, method: "POST" | "PATCH" | "DELETE", target: string | null, payload?: object) => {
+        setActingUser(await prisma.user.findUniqueOrThrow({ where: { id: userId } }));
+        const url = `/projects/${projectId}/members${target === null ? "" : `/${(await row(target)).id}`}`;
+        return (await app.inject({ method, url, ...(payload ? { payload } : {}) })).statusCode;
+      };
+      expect(await as(admin, "POST", null, { userId: other, role: "OWNER" })).toBe(403);
+      expect(await as(admin, "PATCH", admin, { role: "OWNER" })).toBe(403);
+      expect(await as(admin, "PATCH", boss, { role: "MEMBER" })).toBe(403);
+      expect(await as(admin, "DELETE", boss)).toBe(403);
+      expect((await row(boss)).role).toBe("OWNER");
+      expect(await as(admin, "PATCH", helper, { role: "ADMIN" })).toBe(200);
+
+      expect(await as(boss, "PATCH", helper, { role: "OWNER" })).toBe(200);
+      expect(await as(manager, "PATCH", helper, { role: "MEMBER" })).toBe(200);
+    } finally {
+      await app.close();
+    }
+    const audit = await prisma.permissionAuditLog.findMany({
+      where: { workspaceId: w.workspaceId, roleAction: "project_member_role_changed" },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(audit.map(({ actorId, targetId, before, after }) => ({ actorId, targetId, before, after }))).toEqual([
+      { actorId: admin, targetId: projectId, before: { userId: helper, role: "MEMBER" }, after: { userId: helper, role: "ADMIN" } },
+      { actorId: boss, targetId: projectId, before: { userId: helper, role: "ADMIN" }, after: { userId: helper, role: "OWNER" } },
+      { actorId: manager, targetId: projectId, before: { userId: helper, role: "OWNER" }, after: { userId: helper, role: "MEMBER" } },
+    ]);
   });
 });
 

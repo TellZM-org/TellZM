@@ -13,45 +13,48 @@ import { eventFor } from "./create-actions-fixtures.js";
 
 let world: TwoWorkspaceWorld;
 let seed: Seeded;
-/** A GUEST of workspace B: the role that holds no edit rights on the item task. */
-let guestId: string;
+/** A member of workspace B whose role sees every project and changes no task. */
+let readerId: string;
 
 beforeEach(async () => {
   world = await seedTwoWorkspaces();
   seed = await seedWork(world);
   const user = await prisma.user.create({
-    data: { clerkId: `guest_${seed.ownerId}`, email: `guest-${seed.ownerId}@local`, name: "Guest" },
+    data: { clerkId: `reader_${seed.ownerId}`, email: `reader-${seed.ownerId}@local`, name: "Reader" },
+  });
+  const role = await prisma.workspaceRole.create({
+    data: { workspaceId: seed.workspaceId, name: "Reader", capabilities: { view_projects: "workspace", edit_tasks: "none" } },
   });
   await prisma.workspaceMember.create({
-    data: { workspaceId: seed.workspaceId, userId: user.id, role: "GUEST", isActive: true },
+    data: { workspaceId: seed.workspaceId, userId: user.id, role: "MEMBER", roleId: role.id, isActive: true },
   });
-  guestId = user.id;
+  readerId = user.id;
 });
 
 const approval = { kind: "approved-workflow" as const, approvalId: "approval-1" };
 
 describe("approved authority on the item task (T088)", () => {
-  it("without an approval, a guest owner's scope does not cover the task: the change is refused", async () => {
-    const ctx = await contextFor(seed, {}, { ownerId: guestId });
+  it("without an approval, an owner whose role changes no task is refused", async () => {
+    const ctx = await contextFor(seed, {}, { ownerId: readerId });
 
-    const found = await itemTaskFor(ctx, "edit_tasks");
+    const found = await itemTaskFor(ctx);
 
     expect(found).toEqual({ ok: false, outcome: { status: "failed", plainReason: CANNOT_CHANGE_THIS_TASK } });
   });
 
   it("with an approval, the scope check is skipped and the item task is the one the event names", async () => {
-    const ctx = await contextFor(seed, {}, { ownerId: guestId, approvedAuthority: approval });
+    const ctx = await contextFor(seed, {}, { ownerId: readerId, approvedAuthority: approval });
 
-    const found = await itemTaskFor(ctx, "edit_tasks");
+    const found = await itemTaskFor(ctx);
 
     expect(found.ok).toBe(true);
     if (found.ok) expect(found.value.id).toBe(seed.taskId);
   });
 
   it("with an approval, a step with no item task still fails: there is no task to change", async () => {
-    const base = await contextFor(seed, {}, { ownerId: guestId, approvedAuthority: approval, task: null });
+    const base = await contextFor(seed, {}, { ownerId: readerId, approvedAuthority: approval, task: null });
 
-    const found = await itemTaskFor(base, "edit_tasks");
+    const found = await itemTaskFor(base);
 
     expect(found.ok).toBe(false);
   });

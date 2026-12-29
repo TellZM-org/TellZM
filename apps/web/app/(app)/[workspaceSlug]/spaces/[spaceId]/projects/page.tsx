@@ -12,6 +12,8 @@ import {
   useLinkSpaceProject,
   useUnlinkSpaceProject,
 } from "../../../../../../src/hooks/useProjects";
+import { useMyCapabilities } from "../../../../../../src/hooks/useCapabilities";
+import { useWorkRights } from "../../../../../../src/hooks/useWorkRights";
 
 export default function SpaceProjectsPage() {
   const params = useParams<{ workspaceSlug: string; spaceId: string }>();
@@ -19,6 +21,10 @@ export default function SpaceProjectsPage() {
   const workspaceSlug = params?.workspaceSlug || "";
   const { data: space } = useSpace(spaceId);
   const { canManage } = useSpaceRights(spaceId || undefined);
+  // Beside the role in the space the server asks the right for the project itself.
+  const { mayCreateProjects, isSuccess: isRightsKnown } = useMyCapabilities(space?.workspaceId);
+  const mayCreate = canManage && (!isRightsKnown || mayCreateProjects);
+  const rights = useWorkRights(space?.workspaceId);
   const { data: projects, isLoading } = useSpaceProjects(spaceId || undefined);
   const { data: allProjects } = useProjects(space?.workspaceId);
   const createProject = useCreateSpaceProject(spaceId, space?.workspaceId);
@@ -40,9 +46,12 @@ export default function SpaceProjectsPage() {
     const linkedIds = new Set((projects ?? []).map((p) => p.id));
     const q = linkQuery.trim().toLowerCase();
     return (allProjects ?? [])
-      .filter((p) => !linkedIds.has(p.id))
+      .filter((p) => !linkedIds.has(p.id) && rights.mayEditProject(p.id).allowed)
       .filter((p) => (q ? p.name.toLowerCase().includes(q) : true));
-  }, [allProjects, projects, linkQuery]);
+  }, [allProjects, projects, linkQuery, rights]);
+
+  const mayLinkAll = (allProjects ?? []).every((p) => rights.mayEditProject(p.id).allowed);
+  const mayLink = canManage && (allProjects === undefined || allProjects.length === 0 || allProjects.some((p) => rights.mayEditProject(p.id).allowed));
 
   return (
     <div className="p-6">
@@ -50,8 +59,8 @@ export default function SpaceProjectsPage() {
         <h2 className="text-lg font-semibold text-text flex items-center gap-2">
           <Folder size={18} /> Projects
         </h2>
-        {canManage && <div className="flex items-center gap-2">
-          <Popover.Root open={linkOpen} onOpenChange={(o) => { setLinkOpen(o); if (!o) setLinkQuery(""); }}>
+        <div className="flex items-center gap-2">
+          {mayLink && <Popover.Root open={linkOpen} onOpenChange={(o) => { setLinkOpen(o); if (!o) setLinkQuery(""); }}>
             <Popover.Trigger asChild>
               <button
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-border text-text hover:bg-surface-2 transition-colors"
@@ -80,7 +89,7 @@ export default function SpaceProjectsPage() {
                     <div className="flex justify-center py-4"><Loader2 size={14} className="animate-spin text-text-muted" /></div>
                   ) : linkable.length === 0 ? (
                     <p className="px-2 py-3 text-xs text-text-muted text-center">
-                      {linkQuery ? "No matching projects." : "Every project is already linked."}
+                      {linkQuery ? "No matching projects." : mayLinkAll ? "Every project is already linked." : "Your role does not let you change another project."}
                     </p>
                   ) : (
                     linkable.map((p) => (
@@ -101,14 +110,14 @@ export default function SpaceProjectsPage() {
                 </div>
               </Popover.Content>
             </Popover.Portal>
-          </Popover.Root>
-          <button
+          </Popover.Root>}
+          {mayCreate && <button
             onClick={() => setAdding((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-accent text-white hover:bg-accent-hover transition-colors"
           >
             <Plus size={14} /> New project
-          </button>
-        </div>}
+          </button>}
+        </div>
       </div>
 
       {adding && (
@@ -140,7 +149,9 @@ export default function SpaceProjectsPage() {
         </div>
       ) : !projects || projects.length === 0 ? (
         <p className="text-sm text-text-muted">
-          No projects linked to this space yet.{canManage && " Create one or link an existing project above."}
+          No projects linked to this space yet.{mayCreate && mayLink
+            ? " Create one or link an existing project above."
+            : mayCreate ? " Create one above." : mayLink ? " Link an existing project above." : ""}
         </p>
       ) : (
         <div className="space-y-2">
@@ -156,7 +167,7 @@ export default function SpaceProjectsPage() {
                 <div className="text-sm font-medium text-text truncate">{p.name}</div>
                 {p.description && <div className="text-xs text-text-muted truncate">{p.description}</div>}
               </Link>
-              {canManage && <button
+              {canManage && rights.mayEditProject(p.id).allowed && <button
                 type="button"
                 title="Unlink from this space (the project is kept)"
                 disabled={unlinkProject.isPending}

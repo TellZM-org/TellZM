@@ -11,10 +11,9 @@ import {
   assertProjectInWorkspace,
   assertSectionInWorkspace,
   assertTaskInWorkspace,
-  assertTeamInWorkspace,
   assertWorkspaceMemberUser,
 } from "./tenancy.js";
-import { throwMcpIfPlanError } from "../errors.js";
+import { throwMcpIfPlanError, toolError } from "../errors.js";
 import type { ToolContext } from "./types.js";
 
 /**
@@ -31,7 +30,7 @@ async function assertCanManageProjectMembers(ctx: ToolContext, projectId: string
 
 async function membersOf(ctx: ToolContext, projectId: string) {
   const members = await projectService.listProjectMembers(ctx.prisma, projectId, ctx.connection.userId);
-  if ("error" in members) throw new Error(members.message);
+  if ("error" in members) throw toolError(members);
   return members.data.map(({ id, userId, role, user }) => ({ id, userId, role, name: user.name, email: user.email || null }));
 }
 
@@ -109,7 +108,7 @@ export function getProjectsTools(): ToolDefinition[] {
           throw new Error("Project not found or you do not have access");
         }
         const sections = await sectionService.listSections(ctx.prisma, projectId, ctx.connection.userId);
-        if ("error" in sections) throw new Error(sections.message);
+        if ("error" in sections) throw toolError(sections);
         return {
           id: project.id,
           name: project.name,
@@ -169,17 +168,12 @@ export function getProjectsTools(): ToolDefinition[] {
               | "TIMELINE"
               | "CALENDAR"
               | undefined,
+            teamId: stringArg(args, "teamId"),
           },
         );
         throwMcpIfPlanError(result);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const p = result.data;
-        // Set teamId separately (not in the typed service input)
-        const teamId = stringArg(args, "teamId");
-        if (teamId) {
-          await assertTeamInWorkspace(ctx, teamId);
-          await ctx.prisma.project.update({ where: { id: p.id }, data: { teamId } });
-        }
         return {
           id: p.id,
           name: p.name,
@@ -230,7 +224,7 @@ export function getProjectsTools(): ToolDefinition[] {
           ctx.connection.userId,
           patch as Parameters<typeof projectService.updateProject>[3],
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         const p = result.data;
         return {
           id: p.id,
@@ -282,15 +276,10 @@ export function getProjectsTools(): ToolDefinition[] {
             parentSectionId: stringArg(args, "parentSectionId") ?? null,
             isMilestone: (args["isMilestone"] as boolean | undefined) ?? false,
             sortOrder: typeof args["sortOrder"] === "number" ? (args["sortOrder"] as number) : undefined,
+            teamId: stringArg(args, "teamId"),
           },
         );
-        if ("error" in result) throw new Error(result.message);
-        // Set teamId separately
-        const teamId = stringArg(args, "teamId");
-        if (teamId && result.data?.id) {
-          await assertTeamInWorkspace(ctx, teamId);
-          await ctx.prisma.section.update({ where: { id: result.data.id }, data: { teamId } });
-        }
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -325,8 +314,6 @@ export function getProjectsTools(): ToolDefinition[] {
         await assertSectionInWorkspace(ctx, sectionId);
         const assigneeId = stringArg(args, "assigneeId");
         if (assigneeId) await assertWorkspaceMemberUser(ctx, assigneeId);
-        const teamId = stringArg(args, "teamId");
-        if (teamId) await assertTeamInWorkspace(ctx, teamId);
         const patch: Record<string, unknown> = { startDate: dateArg(args, "startDate"), dueDate: dateArg(args, "dueDate") };
         for (const key of [
           "name", "description", "color", "isCollapsed", "parentSectionId", "isMilestone", "assigneeId", "estimateMinutes", "teamId", "sortOrder",
@@ -339,7 +326,7 @@ export function getProjectsTools(): ToolDefinition[] {
           ctx.connection.userId,
           patch as Parameters<typeof sectionService.updateSection>[3],
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -363,7 +350,7 @@ export function getProjectsTools(): ToolDefinition[] {
           sectionId,
           ctx.connection.userId,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -419,7 +406,7 @@ export function getProjectsTools(): ToolDefinition[] {
         await assertWorkspaceMemberUser(ctx, userId);
         const role = stringArg(args, "role") as "OWNER" | "ADMIN" | "MEMBER" | "GUEST" | undefined;
         const member = await addProjectMember(ctx.prisma, projectId, { userId, role }, ctx.connection.userId);
-        if ("error" in member) throw new Error(member.message);
+        if ("error" in member) throw toolError(member);
         return { id: member.data.id, projectId, userId, role: member.data.role };
       },
     },
@@ -468,7 +455,7 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!projectId) throw new Error("projectId is required");
         await assertProjectInWorkspace(ctx, projectId);
         const result = await customFieldService.getFieldsForProject(ctx.prisma, projectId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { fields: result.data };
       },
     },
@@ -513,7 +500,7 @@ export function getProjectsTools(): ToolDefinition[] {
             isRequired: args["isRequired"] === true,
           } as never,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { fieldId: result.data.id, name: result.data.name, type: result.data.type };
       },
     },
@@ -559,7 +546,7 @@ export function getProjectsTools(): ToolDefinition[] {
 
 
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { fieldId: result.data.id, name: result.data.name, updated: true };
       },
     },
@@ -579,7 +566,7 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!fieldId) throw new Error("fieldId is required");
         await assertProjectFieldInWorkspace(ctx, fieldId);
         const result = await customFieldService.deleteField(ctx.prisma, fieldId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { deleted: true };
       },
     },
@@ -605,7 +592,7 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!taskId || !fieldId) throw new Error("taskId and fieldId are required");
         await assertTaskInWorkspace(ctx, taskId);
         const result = await customFieldService.setValue(ctx.prisma, taskId, fieldId, ctx.connection.userId, args["value"]);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { taskId, fieldId, value: args["value"], updated: true };
       },
     },
@@ -634,7 +621,7 @@ export function getProjectsTools(): ToolDefinition[] {
         if (!projectId) throw new Error("projectId is required");
         await assertProjectInWorkspace(ctx, projectId);
         const result = await projectDocumentService.getProjectDocument(ctx.prisma, projectId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -674,7 +661,7 @@ export function getProjectsTools(): ToolDefinition[] {
         if (content.length > 50000) throw new Error("content exceeds 50,000 characters");
         await assertProjectInWorkspace(ctx, projectId);
         const result = await projectDocumentService.setProjectDocumentSection(ctx.prisma, projectId, ctx.connection.userId, { key, content, title });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { projectId, sections: result.data.sections, updatedKey: key, created: result.data.created };
       },
     },
@@ -726,7 +713,7 @@ export function getProjectsTools(): ToolDefinition[] {
         });
         await assertProjectInWorkspace(ctx, projectId);
         const result = await projectDocumentService.replaceProjectDocument(ctx.prisma, projectId, ctx.connection.userId, sections);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { projectId, sections, sectionCount: sections.length };
       },
     },

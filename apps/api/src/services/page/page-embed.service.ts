@@ -2,8 +2,10 @@ import type { PrismaClient } from "@prisma/client";
 import { resolveTokens } from "../../lib/token-resolver.js";
 import * as recordService from "../base/base-record.service.js";
 import type { FilterTree } from "@axon/shared-types";
+import { hasCapability } from "../permission-resolver.service.js";
 import { openProject } from "../project-access/index.js";
 import { tableOpens } from "../base/table-access.js";
+import { PERSON } from "../../lib/person-select.js";
 
 export async function getEmbedData(
   prisma: PrismaClient,
@@ -102,15 +104,15 @@ export async function getEmbedData(
       }
       const tasks = await prisma.task.findMany({
         where: { projectId: sourceId, deletedAt: null },
-        select: { id: true, title: true, status: true, priority: true, assigneeId: true, dueDate: true, sectionId: true },
+        select: { id: true, title: true, status: true, priority: true, creatorId: true, assigneeId: true, parentTaskId: true, dueDate: true, sectionId: true },
         orderBy: { sortOrder: "asc" },
         take: 200,
       });
       return { fields: [], records: tasks, aggregations: {}, warnings };
     }
     case "report": {
-      const report = await prisma.report.findFirst({ where: { id: sourceId, workspaceId }, include: { widgets: { where: { deletedAt: null } } } });
-      if (!report) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Report not found"] };
+      const report = await prisma.report.findFirst({ where: { id: sourceId, workspaceId, deletedAt: null }, include: { widgets: { where: { deletedAt: null } } } });
+      if (!report || !(await hasCapability(prisma, viewerId, workspaceId, "view_reports"))) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Report not found"] };
       return { fields: [], records: report.widgets, aggregations: {}, warnings, report: { id: report.id, name: report.name } };
     }
     case "space": {
@@ -123,9 +125,9 @@ export async function getEmbedData(
     case "routine": {
       const routine = await prisma.routine.findFirst({
         where: { id: sourceId, workspaceId, deletedAt: null },
-        select: { id: true, name: true, frequency: true, priority: true, isActive: true, nextRunAt: true, timezone: true },
+        select: { id: true, name: true, creatorId: true, frequency: true, priority: true, isActive: true, nextRunAt: true, timezone: true },
       });
-      if (!routine) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Routine not found"] };
+      if (!routine || !(await hasCapability(prisma, viewerId, workspaceId, "view_routines"))) return { fields: [], records: [], aggregations: {}, warnings: [...warnings, "Routine not found"] };
 
       const runs = await prisma.routineRun.findMany({
         where: { routineId: sourceId, deletedAt: null },
@@ -141,12 +143,12 @@ export async function getEmbedData(
       const tasks = await prisma.routineTask.findMany({
         where: { routineId: sourceId },
         orderBy: { sortOrder: "asc" },
-        select: { id: true, title: true, description: true, sortOrder: true },
+        select: { id: true, title: true, description: true, sortOrder: true, assigneeId: true },
       });
 
       const participants = await prisma.routineParticipant.findMany({
         where: { routineId: sourceId },
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: { user: { select: PERSON } },
       });
 
       const totalRuns = runs.length;

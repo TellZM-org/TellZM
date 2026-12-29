@@ -584,9 +584,7 @@ describe("F4 — body user ids must be active members of the owning workspace", 
     });
 
     expect(res.statusCode).toBe(201);
-    expect((res.json() as { data: { assignee: { email: string } } }).data.assignee.email).toBe(
-      world.b.owner.email,
-    );
+    expect((res.json() as { data: { assignee: { id: string } } }).data.assignee.id).toBe(world.b.owner.id);
   });
 
   it("attack: PATCH /teams/:teamId with a foreign leadId returns A's owner name/email", async () => {

@@ -102,14 +102,14 @@ describe("page-instantiate.service — idempotency key is bound to the target wo
   });
 });
 
-describe("page-schedule.service — system-triggered runs do not depend on the creator's membership", () => {
+describe("page-schedule.service — a run depends on the creator's membership", () => {
   let world: TwoWorkspaceWorld;
 
   beforeEach(async () => {
     world = await seedTwoWorkspaces();
   });
 
-  it("a deactivated creator's schedule still runs with { system: true }; the interactive trigger is refused", async () => {
+  it("a deactivated creator's schedule makes no page; somebody who is there can still run it", async () => {
     const aWsId = world.a.workspace.id;
     const aTemplateId = await seedPublishedTemplate(aWsId, world.a.owner.id, "Schedule template");
     const creatorId = world.a.member.id;
@@ -132,15 +132,13 @@ describe("page-schedule.service — system-triggered runs do not depend on the c
 
     const pagesBefore = await prisma.page.count({ where: { workspaceId: aWsId } });
 
-    // Interactive trigger (the route's call shape): the deactivated creator is
-    // refused and nothing is created.
+    // With the rights of the deactivated creator nothing is created.
     const refused = await triggerSchedule(prisma, schedule.id, creatorId);
     expect("error" in refused).toBe(true);
     expect(await prisma.page.count({ where: { workspaceId: aWsId } })).toBe(pagesBefore);
 
-    // System trigger (the worker's call shape): runs, page lands in A.
-    const system = await triggerSchedule(prisma, schedule.id, creatorId, { system: true });
-    expect("error" in system).toBe(false);
+    const owner = await triggerSchedule(prisma, schedule.id, world.a.owner.id);
+    expect("error" in owner).toBe(false);
     expect(await prisma.page.count({ where: { workspaceId: aWsId } })).toBe(pagesBefore + 1);
   });
 });

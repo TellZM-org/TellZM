@@ -25,6 +25,12 @@ export const docsHelpSection: DocsHelpSection = {
       summary: "What the role setting View Projects opens, how to share one project, and what guests see.",
     },
     {
+      title: "What a role allows",
+      slug: "help/what-a-role-allows",
+      file: "content/docs/help/what-a-role-allows.md",
+      summary: "The rights of a role, what own, team and workspace mean, and what works in somebody's name.",
+    },
+    {
       title: "The history of a report",
       slug: "help/report-history",
       file: "content/docs/help/report-history.md",

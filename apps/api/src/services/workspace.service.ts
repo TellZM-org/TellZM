@@ -1,8 +1,9 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { MemberRole, Prisma, PrismaClient } from "@prisma/client";
 import type { CreateWorkspaceInput, UpdateWorkspaceInput, WorkspaceInviteInput } from "@axon/shared-types";
-import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, type Capability } from "@axon/shared-types";
 import { generateSlug } from "../lib/slugify.js";
 import type { DetailedError, ServiceResult } from "../lib/service-result.js";
+import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { getOrCreatePersonalCompany } from "./company-defaults.service.js";
 import { assertCanCreate } from "../edition/entitlements.js";
 import {
@@ -17,12 +18,15 @@ import {
   normalizeInviteEmail,
 } from "./invite.service.js";
 import { endWorkspaceAccess } from "./access-cutoff.service.js";
-import { canOpen, changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal } from "./project-access/index.js";
+import { refuseWithoutRight } from "./administrators.js";
+import { endWorkOf, forgetMember, switchOffMembership } from "./forget-member.js";
+import { canOpen, changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal, type ClosedByChange } from "./project-access/index.js";
 import { managesMembersOfAll } from "./project.service.js";
 import { refuseStrongerPerson } from "./role-limits.js";
+import { logRoleAudit } from "./role.service.js";
 import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 import { notifyUserAccessChanged } from "./page/live/access-notify.js";
-import { handleOwnerLeft, notifyOwnerLeft, type OwnerLeftNotice } from "./workflow/owner-left.service.js";
+import { notifyOwnerLeft, type OwnerLeftNotice } from "./workflow/owner-left.service.js";
 import { publishMemberJoined } from "./workflow/member-events.js";
 import { assertWorkspaceInviteDeliverable } from "./workspace-invite-delivery.service.js";
 import { INVITE_NEEDS_ADMIN } from "@axon/shared-types";
@@ -241,9 +245,8 @@ export async function updateWorkspace(
     where: { workspaceId, userId, isActive: true },
   });
   if (!member) return { error: "NOT_FOUND", message: "Workspace not found" };
-  if (member.role !== "OWNER" && member.role !== "ADMIN") {
-    return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
-  }
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "access_settings");
+  if (refused) return refused;
 
   if (data.slug) {
     const existing = await prisma.workspace.findFirst({ where: { slug: data.slug } });
@@ -292,6 +295,14 @@ export async function listUserWorkspaces(
     });
 }
 
+const isOpenInvitation = (m: { deactivatedAt: Date | null } & Parameters<typeof isPendingInvite>[0]): boolean =>
+  m.deactivatedAt === null && isPendingInvite(m);
+
+/** For people who may not view the members: the owners and admins, whom they can ask. */
+export function shownRole(role: MemberRole): MemberRole | null {
+  return role === "OWNER" || role === "ADMIN" ? role : null;
+}
+
 export async function listMembers(
   prisma: PrismaClient,
   workspaceId: string,
@@ -336,8 +347,8 @@ export async function listMembers(
   // the invite check comes before the isActive check.
   const now = Date.now();
   const invitedTo = await invitedProjects(prisma, workspaceId, userId, members.flatMap((m) => m.inviteProjectIds));
-  const withStatus = members.filter((m) => seesPerson(visible, m.userId)).map((m) => {
-    const invited = m.deactivatedAt === null && isPendingInvite(m);
+  const withStatus = members.filter((m) => seesPerson(visible, m.userId) && (visible.all || m.userId === userId || !isOpenInvitation(m))).map((m) => {
+    const invited = isOpenInvitation(m);
     const status: "pending" | "expired" | "active" | "deactivated" = invited
       ? m.inviteExpiresAt !== null && m.inviteExpiresAt.getTime() < now
         ? "expired"
@@ -348,8 +359,12 @@ export async function listMembers(
     // Drop clerkId (internal) and the invite token hash (no caller needs it).
     const { clerkId: _clerkId, ...userPublic } = m.user;
     const { inviteTokenHash: _inviteTokenHash, inviteProjectIds, ...memberPublic } = m;
-    const user = withoutAddress(visible, visible.all || m.userId === userId ? userPublic : { ...userPublic, phone: null });
-    return { ...memberPublic, user, status, ...(invited ? invitedTo(inviteProjectIds) : {}) };
+    if (!visible.all && m.userId !== userId) {
+      // Names for choosing somebody, and whom to ask for help.
+      const { id, isActive } = m;
+      return { id, userId: m.userId, isActive, status, role: shownRole(m.role), user: { ...withoutAddress(visible, userPublic), phone: null } };
+    }
+    return { ...memberPublic, user: userPublic, status, ...(invited ? invitedTo(inviteProjectIds) : {}) };
   });
 
   return { data: withStatus };
@@ -417,48 +432,21 @@ export async function leaveWorkspace(
     };
   }
 
-  // Same guard the admin removal path applies: the last owner leaving would
-  // leave the workspace with nobody able to administer it.
-  if (membership.role === "OWNER") {
-    const ownerCount = await prisma.workspaceMember.count({
-      where: { workspaceId, role: "OWNER", isActive: true },
+  let saved;
+  try {
+    saved = await changeAccess(prisma, { workspaceId, actorId: userId, unasked: true }, async (tx) => {
+      if (membership.role === "OWNER") await assertAnotherOwner(tx, workspaceId, membership.id);
+      return switchOffMembership(tx, { memberId: membership.id, workspaceId, userId, reason: "left" });
     });
-    if (ownerCount <= 1) {
-      return {
-        error: "LAST_OWNER",
-        message: "You're the last owner — transfer ownership before leaving",
-      };
-    }
+  } catch (err) {
+    if (err instanceof NoOtherOwner) return { error: "LAST_OWNER", message: "You're the last owner — transfer ownership before leaving" };
+    throw err;
   }
-
-  // Feature 069 (T028) — reconciliation hook: a departing member's own
-  // DataTableApi endpoints in this workspace lose their creator's table
-  // access the instant this membership deactivates, so auto-disable them
-  // rather than leaving a governance gap until someone notices. The read
-  // path's `resolveEndpoint` also rechecks creator access at resolution time
-  // (defence in depth) — this hook exists so the manager UI reflects
-  // "disabled" promptly instead of only the read path silently 404ing.
-  //
-  // Both writes run in one transaction so the membership deactivation and
-  // the endpoint-disable reconciliation commit atomically — matching the
-  // archival/table-delete hooks elsewhere, and avoiding a window where the
-  // membership is gone but a since-orphaned endpoint is still "active".
-  // Feature 080 (T103) — the leaver's workflows pause and pass to the workspace owner in the same transaction.
-  const ownerLeft = await prisma.$transaction(async (tx) => {
-    await tx.workspaceMember.update({
-      where: { id: membership.id },
-      data: { isActive: false, deactivatedAt: new Date() },
-    });
-    await tx.dataTableApi.updateMany({
-      where: { workspaceId, createdById: userId, status: "active" },
-      data: { status: "disabled", disabledReason: "access_lost" },
-    });
-    return handleOwnerLeft(tx, { workspaceId, userId, reason: "left" });
-  });
+  if ("error" in saved) return { error: "CONFLICT", message: saved.message };
 
   void endWorkspaceAccess(userId, workspaceId);
-  await projectAccessChanged({ workspaceId });
-  await notifyOwnerLeft(prisma, ownerLeft);
+  await logRoleAudit(prisma, workspaceId, userId, "member_left", { targetType: "member", targetId: membership.id, before: { userId }, closed: saved.closed });
+  await notifyOwnerLeft(prisma, saved.value);
 
   await syncWorkspaceCompanySeats(prisma, workspaceId);
 
@@ -466,56 +454,93 @@ export async function leaveWorkspace(
 }
 
 /**
- * Deactivates one member of a workspace (an admin removes them). The membership change and the hand-over of
- * the member's workflows (spec 080, T103) commit in one transaction. Returns the owner-left notices for the
- * caller to send after this returns.
+ * Null, or why this person may not do something with a membership: without one of these rights, or with somebody who has
+ * more rights than they have; with an owner only as an owner (spec 088).
  */
-export async function deactivateWorkspaceMember(
+export async function refuseManagingMember(
   prisma: PrismaClient,
-  input: { workspaceId: string; memberId: string; userId: string },
-): Promise<OwnerLeftNotice[]> {
-  const ownerLeft = await prisma.$transaction(async (tx) => {
-    await tx.workspaceMember.update({
-      where: { id: input.memberId },
-      data: { isActive: false, deactivatedAt: new Date() },
+  { workspaceId, actorId, memberId }: { workspaceId: string; actorId: string; memberId: string },
+  rights: readonly Capability[] = ["manage_members"],
+): Promise<{ error: "NOT_FOUND" | "FORBIDDEN"; message: string } | null> {
+  if (!(await isActiveWorkspaceMember(prisma, workspaceId, actorId))) return { error: "NOT_FOUND", message: "Workspace not found" };
+  const lacking = await Promise.all(rights.map((right) => refuseWithoutRight(prisma, { workspaceId, userId: actorId }, right)));
+  if (lacking.every((refusal) => refusal !== null)) return lacking[0] ?? null;
+  const target = await prisma.workspaceMember.findFirst({
+    where: { id: memberId, workspaceId },
+    select: { role: true, roleId: true, userId: true },
+  });
+  return target && refuseStrongerPerson(prisma, { workspaceId, actorId }, target);
+}
+
+/** Thrown inside a change to roll it back: the workspace would have no owner. */
+class MemberGone extends Error {}
+class NoOtherOwner extends Error {}
+
+/** Under the lock of `changeAccess`, so that two owners who go at the same moment do not leave a workspace without one. */
+async function assertAnotherOwner(tx: Prisma.TransactionClient, workspaceId: string, memberId: string): Promise<void> {
+  // One who left or was only invited stays in the list and does not count.
+  const others = await tx.workspaceMember.count({ where: { workspaceId, role: "OWNER", isActive: true, inviteTokenHash: null, id: { not: memberId } } });
+  if (others === 0) throw new NoOtherOwner();
+}
+
+type MemberEnd = { workspaceId: string; memberId: string; userId: string; actorId: string; confirmed?: string | undefined };
+
+/**
+ * Switches one member off. Teammates can lose projects that were open to them through this person, so it can answer with
+ * `ACCESS_LOSS` first (spec 088).
+ */
+export async function deactivateWorkspaceMember(prisma: PrismaClient, input: MemberEnd): Promise<MemberEnded> {
+  const { workspaceId, memberId, userId } = input;
+  return endMember(prisma, input, "member_deactivated", (tx) => switchOffMembership(tx, { memberId, workspaceId, userId, reason: "deactivated" }));
+}
+
+/** Removes one member outright, with everything the membership brought. Asks like `deactivateWorkspaceMember`. */
+export async function removeWorkspaceMember(prisma: PrismaClient, input: MemberEnd): Promise<MemberEnded> {
+  const { workspaceId, memberId, userId } = input;
+  return endMember(prisma, input, "member_removed", async (tx) => {
+    await tx.workspaceMember.delete({ where: { id: memberId } });
+    await forgetMember(tx, workspaceId, userId);
+    return endWorkOf(tx, { workspaceId, userId, reason: "deactivated" });
+  });
+}
+
+type MemberEnded = { data: { ok: true } } | { error: "LAST_OWNER" | "NOT_FOUND"; message: string } | AccessLossRefusal;
+
+/** The role is read again under the lock: ownership may have moved to them, or somebody else removed them, since the request came. */
+async function endMember(
+  prisma: PrismaClient,
+  input: MemberEnd,
+  action: string,
+  end: (tx: Prisma.TransactionClient) => Promise<OwnerLeftNotice[]>,
+): Promise<MemberEnded> {
+  const { workspaceId, memberId, actorId, confirmed } = input;
+  try {
+    const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed }, async (tx) => {
+      const member = await tx.workspaceMember.findUnique({ where: { id: memberId }, select: { role: true } });
+      if (member === null) throw new MemberGone();
+      if (member.role === "OWNER") await assertAnotherOwner(tx, workspaceId, memberId);
+      return end(tx);
     });
-    return handleOwnerLeft(tx, { workspaceId: input.workspaceId, userId: input.userId, reason: "deactivated" });
-  });
-  void endWorkspaceAccess(input.userId, input.workspaceId);
-  await projectAccessChanged({ workspaceId: input.workspaceId });
-  return ownerLeft;
+    if ("error" in saved) return saved;
+    await afterMemberEnd(prisma, input, action, saved);
+    return { data: { ok: true } };
+  } catch (err) {
+    if (err instanceof MemberGone) return { error: "NOT_FOUND", message: "Member not found" };
+    if (err instanceof NoOtherOwner) return { error: "LAST_OWNER", message: "Can't remove the last owner — transfer ownership first" };
+    throw err;
+  }
 }
 
-/**
- * What a membership brought with it goes too: projects, teams, roles held besides, permissions. Otherwise somebody who is
- * removed and later invited as a guest with one project would open all the old ones again (spec 086). A deactivated
- * member keeps everything and gets it back.
- */
-async function forgetMember(tx: Prisma.TransactionClient, workspaceId: string, userId: string): Promise<void> {
-  await tx.projectMember.deleteMany({ where: { userId, project: { workspaceId } } });
-  await tx.teamMember.deleteMany({ where: { userId, team: { workspaceId } } });
-  await tx.team.updateMany({ where: { workspaceId, leadId: userId }, data: { leadId: null } });
-  await tx.workspaceRoleMember.deleteMany({ where: { workspaceId, userId } });
-  await tx.permission.deleteMany({ where: { workspaceId, subjectType: "USER", subjectId: userId } });
-}
-
-/**
- * Removes one member of a workspace outright (an admin's DELETE, spec 080 T103 fix round 29a). The membership row
- * goes and the member's workflows are handed on in the same transaction. Returns the owner-left notices for the
- * caller to send after this returns.
- */
-export async function removeWorkspaceMember(
+async function afterMemberEnd(
   prisma: PrismaClient,
-  input: { workspaceId: string; memberId: string; userId: string },
-): Promise<OwnerLeftNotice[]> {
-  const ownerLeft = await prisma.$transaction(async (tx) => {
-    await tx.workspaceMember.delete({ where: { id: input.memberId } });
-    await forgetMember(tx, input.workspaceId, input.userId);
-    return handleOwnerLeft(tx, { workspaceId: input.workspaceId, userId: input.userId, reason: "deactivated" });
-  });
-  void endWorkspaceAccess(input.userId, input.workspaceId);
-  await projectAccessChanged({ workspaceId: input.workspaceId });
-  return ownerLeft;
+  { workspaceId, memberId, userId, actorId }: MemberEnd,
+  action: string,
+  { value: ownerLeft, closed }: { value: OwnerLeftNotice[]; closed: ClosedByChange },
+): Promise<void> {
+  void endWorkspaceAccess(userId, workspaceId);
+  await logRoleAudit(prisma, workspaceId, actorId, action, { targetType: "member", targetId: memberId, before: { userId }, closed });
+  await notifyOwnerLeft(prisma, ownerLeft);
+  await syncWorkspaceCompanySeats(prisma, workspaceId);
 }
 
 /**
@@ -593,14 +618,14 @@ export async function transferWorkspaceOwnership(
     // The former owner becomes an admin, and the role Admin can show fewer projects.
     const saved = await changeAccess(prisma, { workspaceId, actorId: actorUserId, confirmed }, async (tx) => {
       // Built-in roles are seeded at workspace creation; very old workspaces may
-      // lack them, in which case the enum role still moves and roleId is left
-      // untouched (same tolerance the invite path applies).
+      // lack them. Then the former owner has no role record, which counts as the
+      // role of their type: with the old one they would keep every right.
       const ownerRole = await tx.workspaceRole.findUnique({
-        where: { workspaceId_name: { workspaceId, name: "Owner" } },
+        where: { workspaceId_name: { workspaceId, name: "Owner" }, isBuiltIn: true },
         select: { id: true },
       });
       const adminRole = await tx.workspaceRole.findUnique({
-        where: { workspaceId_name: { workspaceId, name: "Admin" } },
+        where: { workspaceId_name: { workspaceId, name: "Admin" }, isBuiltIn: true },
         select: { id: true },
       });
 
@@ -610,7 +635,7 @@ export async function transferWorkspaceOwnership(
       // role gone and changes nothing — one workspace never ends with two owners.
       const demoted = await tx.workspaceMember.updateMany({
         where: { id: actor.id, role: "OWNER", isActive: true },
-        data: { role: "ADMIN", ...(adminRole ? { roleId: adminRole.id } : {}) },
+        data: { role: "ADMIN", roleId: adminRole?.id ?? null },
       });
       if (demoted.count !== 1) throw new TransferRaced();
       const promoted = await tx.workspaceMember.updateMany({
@@ -695,6 +720,8 @@ export async function inviteWorkspaceMember(
   if (ws.isPersonal) {
     return { error: "FORBIDDEN", message: "Cannot add members to personal workspace" };
   }
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId: actorUserId }, "invite_members");
+  if (refused) return refused;
 
   // Insensitive on purpose: rows written before normalisation may be
   // mixed-case, and a case-differing "new" user would die on the unique
@@ -802,6 +829,12 @@ export async function inviteWorkspaceMember(
   // The hash and the ids of the projects stay in the database: no caller of this function needs them.
   const { inviteTokenHash: _inviteTokenHash, inviteProjectIds: _inviteProjectIds, ...member } = outcome.member;
 
+  await logRoleAudit(prisma, workspaceId, actorUserId, "member_invited", {
+    roleId: member.roleId ?? undefined,
+    targetType: "user",
+    targetId: member.userId,
+    after: { type: member.role },
+  });
   await syncWorkspaceCompanySeats(prisma, workspaceId);
 
   return { data: { member, token: outcome.token } };
@@ -897,6 +930,7 @@ export async function reactivateWorkspaceMember(
   await publishMemberJoined(prisma, [
     { memberId, workspaceId, userId: member.userId, actorId: actorUserId },
   ]);
+  await logRoleAudit(prisma, workspaceId, actorUserId, "member_reactivated", { targetType: "user", targetId: member.userId });
 
   await syncWorkspaceCompanySeats(prisma, workspaceId);
 

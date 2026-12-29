@@ -64,6 +64,7 @@ import templatesRoute from "../templates.route.js";
 import {
   seedTwoWorkspaces,
   buildAuthzApp,
+  grantCapability,
   setActingUser,
   expectRefused,
   expectForbidden,
@@ -991,13 +992,15 @@ describe("work family — controls (owner and plain member keep access)", () => 
   });
 
   it("[radar.route.ts] POST /workspaces/:workspaceId/radar/toggle — owner+member keep access", async () => {
-    await runControls("toggle radar day", world, () =>
-      app.inject({
+    // "Manage Routines: Own" is what a member has, so each one ticks off a routine of their own (spec 088).
+    await runControls("toggle radar day", world, async (actor) => {
+      await prisma.routine.update({ where: { id: rows.aRoutineId }, data: { creatorId: actor.id } });
+      return app.inject({
         method: "POST",
         url: `/workspaces/${rows.aWorkspaceId}/radar/toggle`,
         payload: { routineId: rows.aRoutineId, date: today(), completed: true },
-      }),
-    );
+      });
+    });
   });
 
   it("[radar.route.ts] GET /workspaces/:workspaceId/radar/presets — owner+member keep access", async () => {
@@ -1018,23 +1021,24 @@ describe("work family — controls (owner and plain member keep access)", () => 
   });
 
   it("[radar.route.ts] PATCH /workspaces/:workspaceId/radar/presets/:presetId — owner+member keep access", async () => {
-    await runControls("update radar preset", world, () =>
-      app.inject({
+    await runControls("update radar preset", world, async (actor) => {
+      await prisma.radarFilterPreset.update({ where: { id: rows.aPresetId }, data: { createdById: actor.id } });
+      return app.inject({
         method: "PATCH",
         url: `/workspaces/${rows.aWorkspaceId}/radar/presets/${rows.aPresetId}`,
         payload: { name: `ctl-preset-${sfx()}` },
-      }),
-    );
+      });
+    });
   });
 
   it("[radar.route.ts] DELETE /workspaces/:workspaceId/radar/presets/:presetId — owner+member keep access", async () => {
-    await runControls("delete radar preset", world, async () => {
+    await runControls("delete radar preset", world, async (actor) => {
       const preset = await prisma.radarFilterPreset.create({
         data: {
           workspaceId: rows.aWorkspaceId,
           name: `ctl-${sfx()}`,
           config: await json({}),
-          createdById: world.a.owner.id,
+          createdById: actor.id,
         },
       });
       return app.inject({ method: "DELETE", url: `/workspaces/${rows.aWorkspaceId}/radar/presets/${preset.id}` });
@@ -1147,6 +1151,7 @@ describe("work family — controls (owner and plain member keep access)", () => 
   });
 
   it("[templates.route.ts] POST /templates/:templateId/instantiate — owner+member keep access", async () => {
+    await grantCapability(rows.aWorkspaceId, world.a.member.id, "create_projects");
     const { owner } = await runControls("instantiate template", world, () =>
       app.inject({
         method: "POST",

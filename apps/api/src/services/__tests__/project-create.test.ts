@@ -1,7 +1,7 @@
 /** Spec 086 (T007): whoever makes a project owns it, and projects are created in one place. */
 import { describe, expect, it } from "vitest";
 import { prisma } from "../../__tests__/setup.js";
-import { seedTwoWorkspaces } from "../../routes/__tests__/authz-harness.js";
+import { grantCapability, seedTwoWorkspaces } from "../../routes/__tests__/authz-harness.js";
 import { executeTemplateActions } from "../page/page-template-action.service.js";
 import { countInSources, differences } from "../project-access/__tests__/scan.js";
 import { createProjectWithOwner } from "../project-create.js";
@@ -31,6 +31,7 @@ describe("creating a project", () => {
 
   it("works for a page template that makes a project", async () => {
     const { a } = await seedTwoWorkspaces();
+    await grantCapability(a.workspace.id, a.member.id, "create_projects");
     const actions = [{ type: "create_project", order: 0, config: { name: "Launch", sections: ["Now"], tasks: [{ title: "Call", section: "Now" }] } }];
     const results = await executeTemplateActions(prisma, actions, {}, a.member.id, a.workspace.id);
 

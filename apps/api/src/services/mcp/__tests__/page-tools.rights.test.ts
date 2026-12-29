@@ -55,7 +55,7 @@ const takes = (tool: ToolDefinition, argument: string) => Object.keys(tool.input
 
 /** Need less than the right to edit, as in the app. The two last ones do nothing yet. */
 const LESS = ["duplicate_page", "add_comment", "resolve_comment", "publish_page", "export_page"];
-/** Curated by every member of the workspace; guests are refused below. */
+/** They ask who made the wiki, see below. */
 const WIKI = ["add_wiki_page", "remove_wiki_page"];
 
 describe("somebody who can only read a page", () => {
@@ -82,10 +82,13 @@ describe("somebody who can only read a page", () => {
     expect(await call(w.lena, "update_page", { pageId, title: "Mine" })).toBe("refused: You can read this page but not change it");
   });
 
-  it("still reads and copies it", async () => {
+  it("still reads and copies it, and makes a template of it only with the right to edit", async () => {
     expect(await call(w.lena, "get_page", { pageId })).toMatchObject({ title: "Rules" });
     expect(await call(w.lena, "duplicate_page", { pageId })).toMatchObject({ title: "Rules (copy)", ownerId: w.lena.id });
-    expect(await call(w.lena, "create_template", { sourcePageId: pageId, name: "Rules" })).toMatchObject({ name: "Rules" });
+    const template = () => call(w.lena, "create_template", { sourcePageId: pageId, name: "Rules" });
+    expect(await template()).toBe("refused: You can read this page but not change it");
+    await share(w.lena, "edit");
+    expect(await template()).toMatchObject({ name: "Rules" });
   });
 });
 
@@ -108,7 +111,31 @@ it("a guest changes no wiki and makes no template", async () => {
   expect(writers).toHaveLength(7);
   for (const name of [...writers, "create_template"]) expect(await call(w.gina, name, given), name).toBe("refused: Guests cannot do this");
   expect(await prisma.wiki.count()).toBe(1);
-  expect(String(await call(w.lena, "verify_wiki_page", given))).not.toContain("refused");
+});
+
+it("a wiki is changed by its maker and by owners; the expert of a page verifies it", async () => {
+  const { id: wikiPageId } = await prisma.wikiPage.create({ data: { wikiId: w.wikiId, pageId } });
+  await prisma.wiki.update({ where: { id: w.wikiId }, data: { createdById: w.olaf.id } });
+  const more = await prisma.page.create({ data: { workspaceId: w.workspaceId, title: "More", ownerId: w.olaf.id } });
+  const calls = [
+    ["update_wiki", { wikiId: w.wikiId, name: "Mine" }],
+    ["add_wiki_page", { wikiId: w.wikiId, pageId: more.id }],
+    ["verify_wiki_page", { wikiPageId }],
+    ["unverify_wiki_page", { wikiPageId }],
+    ["remove_wiki_page", { wikiId: w.wikiId, pageId }],
+    ["delete_wiki", { wikiId: w.wikiId }],
+  ] as const;
+  const refused = "refused: Only the person who made this wiki, an owner or an admin can change it.";
+  for (const [name, given] of calls) expect(await call(w.lena, name, given), name).toBe(refused);
+  expect([await prisma.wiki.count(), await prisma.wikiPage.count({ where: { pageId: more.id } })]).toEqual([1, 0]);
+
+  await prisma.wikiPage.update({ where: { id: wikiPageId }, data: { expertOwnerId: w.lena.id } });
+  for (const name of ["verify_wiki_page", "unverify_wiki_page"]) expect(String(await call(w.lena, name, { wikiPageId })), name).not.toContain("refused");
+  expect(await call(w.lena, "remove_wiki_page", { wikiId: w.wikiId, pageId })).toBe(refused);
+
+  await prisma.wiki.update({ where: { id: w.wikiId }, data: { createdById: w.lena.id } });
+  for (const [name, given] of calls) expect(String(await call(w.lena, name, given)), name).not.toContain("refused");
+  expect(await prisma.wiki.count()).toBe(0);
 });
 
 it("a block is changed only on its own page, and nothing on an archived one", async () => {

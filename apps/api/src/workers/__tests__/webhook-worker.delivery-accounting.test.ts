@@ -184,6 +184,8 @@ describe("webhook worker — delivery accounting (T225)", () => {
 
   it("deliverEvent (event subscriptions): an undecryptable secret is recorded and counted before the throw", async () => {
     const id = await makeEndpoint({ secret: "stale-plain", secretEnc: "also-not-enc" });
+    const table = await prisma.baseTable.create({ data: { workspaceId, name: "Answers", createdById: userId } });
+    const form = await prisma.form.create({ data: { workspaceId, slug: `f-${table.id}`, name: "Intake", tableId: table.id, createdById: userId, fields: [], fieldMappings: [] } });
 
     await expect(
       deliverEvent(prisma, id, {
@@ -191,7 +193,7 @@ describe("webhook worker — delivery accounting (T225)", () => {
         workspaceId,
         emittedAt: new Date().toISOString(),
         attemptNumber: 1,
-        data: { n: 1 },
+        data: { n: 1, formId: form.id },
       }),
     ).rejects.toThrow(/cannot resolve signing secret/);
 

@@ -4,7 +4,9 @@
 import { randomBytes } from "crypto";
 import type { PrismaClient } from "@prisma/client";
 import { columnsOfView, optionLabel, rowsOfView, type BaseField, type BaseViewConfig, type BaseViewShareDTO, type FilterLeaf } from "@axon/shared-types";
+import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { isAdministrator } from "../administrators.js";
 import { fieldFromDb } from "./field-types.js";
 
 const USER_RELATIVE_SENTINELS = new Set(["$me", "@current_user"]);
@@ -48,6 +50,16 @@ export function containsUserRelativeFilter(config: BaseViewConfig | null): Filte
   return null;
 }
 
+/** A view that this person may share with the public: administrators only. */
+async function shareableView(prisma: PrismaClient, viewId: string, userId: string): Promise<ServiceResult<{ config: unknown }>> {
+  const view = await prisma.baseView.findFirst({ where: { id: viewId, deletedAt: null }, select: { workspaceId: true, config: true } });
+  if (!view || !(await isActiveWorkspaceMember(prisma, view.workspaceId, userId))) return { error: "NOT_FOUND", message: "View not found" };
+  if (!(await isAdministrator(prisma, { workspaceId: view.workspaceId, userId }))) {
+    return { error: "FORBIDDEN", message: "Only an owner or an admin can share a view" };
+  }
+  return { data: { config: view.config } };
+}
+
 export async function mintShare(
   prisma: PrismaClient,
   viewId: string,
@@ -55,13 +67,13 @@ export async function mintShare(
   expiresAt: string | undefined,
   acknowledged: boolean,
 ): Promise<ServiceResult<BaseViewShareDTO>> {
+  const view = await shareableView(prisma, viewId, userId);
+  if ("error" in view) return view;
   if (!acknowledged) {
     return { error: "ACKNOWLEDGEMENT_REQUIRED", message: "Acknowledgement is required to mint a public share." };
   }
-  const view = await prisma.baseView.findFirst({ where: { id: viewId, deletedAt: null } });
-  if (!view) return { error: "NOT_FOUND", message: "View not found" };
 
-  const offending = containsUserRelativeFilter(view.config as BaseViewConfig);
+  const offending = containsUserRelativeFilter(view.data.config as BaseViewConfig);
   if (offending) {
     return {
       error: "UNSAFE_FILTER",
@@ -99,7 +111,10 @@ export async function mintShare(
 export async function revokeShare(
   prisma: PrismaClient,
   viewId: string,
+  userId: string,
 ): Promise<ServiceResult<{ revoked: true }>> {
+  const view = await shareableView(prisma, viewId, userId);
+  if ("error" in view) return view;
   const existing = await prisma.baseViewShare.findUnique({ where: { viewId } });
   if (!existing) return { data: { revoked: true } }; // idempotent
   await prisma.baseViewShare.update({
@@ -112,7 +127,10 @@ export async function revokeShare(
 export async function getShareForView(
   prisma: PrismaClient,
   viewId: string,
+  userId: string,
 ): Promise<ServiceResult<BaseViewShareDTO | null>> {
+  const view = await shareableView(prisma, viewId, userId);
+  if ("error" in view) return view;
   const row = await prisma.baseViewShare.findUnique({ where: { viewId } });
   return { data: row ? toDTO(row) : null };
 }

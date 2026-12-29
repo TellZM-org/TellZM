@@ -1,4 +1,4 @@
-import type { AccessLoss } from "@axon/shared-types";
+import type { AccessLoss, ConfirmLeavingInput } from "@axon/shared-types";
 import { ApiError } from "./api-client";
 
 /**
@@ -110,7 +110,7 @@ export async function confirmAccessLoss<T>(send: (confirmation: { confirmAccessL
 }
 
 /** The confirmation of a DELETE stands in the address. */
-export function withConfirmation(path: string, confirmation: { confirmAccessLoss?: string }): string {
-  const { confirmAccessLoss: fingerprint } = confirmation;
-  return fingerprint === undefined ? path : `${path}?confirmAccessLoss=${encodeURIComponent(fingerprint)}`;
+export function withConfirmation(path: string, confirmation: ConfirmLeavingInput): string {
+  const given = Object.entries(confirmation).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return given.length === 0 ? path : `${path}?${new URLSearchParams(given)}`;
 }

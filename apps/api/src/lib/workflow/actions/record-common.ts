@@ -16,6 +16,8 @@ import type { ActionSource, Authority, OwnerContext, RefusalKind } from "./regis
 
 const NOT_MEMBER = "The workflow's owner is not a member of this workspace";
 export const CANNOT_WRITE_TABLE = "The workflow's owner cannot write to this table";
+/** A contributor of a space changes what is theirs; which entry it is stands fixed only when the step runs (spec 088). */
+export const OWN_ENTRIES_ONLY = "The workflow's owner may change only their own and assigned entries of this space";
 export const TABLE_ELSEWHERE = "That table is not in this workspace or was deleted";
 export const FIELD_ELSEWHERE = "That field is not a field of this table";
 export const RECORD_ELSEWHERE = "That record is not a record of this table, or was deleted";

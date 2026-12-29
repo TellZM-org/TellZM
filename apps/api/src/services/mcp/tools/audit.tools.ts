@@ -164,7 +164,7 @@ export function getAuditTools(): ToolDefinition[] {
     {
       name: "list_mcp_invocations",
       description:
-        "Read the MCP-tool-invocation audit trail for this workspace — every tool call from every connected assistant, with toolName, paramsSummary, resultStatus (ok|error|insufficient_scope), errorCode, and durationMs. Filters: toolName, resultStatus, connectionId, assistantVendor, since. Parameters about projects the user cannot open are left out. Returns newest-first.",
+        "Read the MCP-tool-invocation audit trail for this workspace — every tool call from every connected assistant, with toolName, paramsSummary, resultStatus (ok|error|insufficient_scope), errorCode, and durationMs. Filters: toolName, resultStatus, connectionId, assistantVendor, since. Without the right to view the audit log only the user's own calls are returned, and `onlyOwnCalls` is true. Parameters about projects the user cannot open are left out. Returns newest-first.",
       requiredScope: "audit.read",
       inputSchema: {
         type: "object",
@@ -186,7 +186,7 @@ export function getAuditTools(): ToolDefinition[] {
         const assistantVendor = stringArg(args, "assistantVendor");
         const since = stringArg(args, "since");
 
-        const where: Prisma.MCPToolInvocationWhereInput = { workspaceId: ctx.connection.workspaceId };
+        const where: Omit<Prisma.MCPToolInvocationWhereInput, "workspaceId"> = {};
         if (toolName) where.toolName = toolName;
         if (resultStatus) where.resultStatus = resultStatus;
         if (connectionId) where.connectionId = connectionId;
@@ -197,8 +197,9 @@ export function getAuditTools(): ToolDefinition[] {
           where.createdAt = { gte: d };
         }
 
-        const items = await listInvocations(ctx.prisma, ctx.connection.userId, where, limit);
-        return { items, total: items.length, limit };
+        const { userId: readerId, workspaceId } = ctx.connection;
+        const { items, onlyOwnCalls } = await listInvocations(ctx.prisma, { readerId, workspaceId }, where, limit);
+        return { items, total: items.length, limit, onlyOwnCalls };
       },
     },
   ];

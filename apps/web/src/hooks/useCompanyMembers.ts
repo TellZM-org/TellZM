@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { withConfirmation } from "../lib/access-loss";
 import { api } from "../lib/api-client";
 import type { InviteDelivery } from "../lib/invite-delivery-message";
 import type {
   AddCompanyMemberInput,
   CompanyMemberDTO,
+  ConfirmLeavingInput,
   UpdateCompanyMemberInput,
 } from "@axon/shared-types";
 
@@ -52,7 +54,8 @@ export function useUpdateCompanyMember(companyId: string, userId: string) {
 export function useRemoveCompanyMember(companyId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (userId: string) => api.delete(`/companies/${companyId}/members/${userId}`),
+    mutationFn: ({ userId, ...confirmation }: ConfirmLeavingInput & { userId: string }) =>
+      api.delete(withConfirmation(`/companies/${companyId}/members/${userId}`, confirmation)),
     onSuccess: () => qc.invalidateQueries({ queryKey: memberKeys.list(companyId) }),
   });
 }

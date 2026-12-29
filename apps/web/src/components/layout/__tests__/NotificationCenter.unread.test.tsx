@@ -11,9 +11,9 @@ vi.mock("../../../lib/api-client", () => ({
   api: { get, patch: vi.fn(), post: vi.fn() },
 }));
 
-const handlers = vi.hoisted(() => new Map<string, () => void>());
+const handlers = vi.hoisted(() => new Map<string, (change: Record<string, unknown>) => void>());
 vi.mock("../../../lib/socket", () => ({
-  useSocketEvent: (event: string, handler: () => void) => void handlers.set(event, handler),
+  useSocketEvent: (event: string, handler: (change: Record<string, unknown>) => void) => void handlers.set(event, handler),
   useSocketReconnect: () => {},
 }));
 
@@ -58,7 +58,7 @@ describe("NotificationCenter unread badge", () => {
     fireEvent.click(screen.getByRole("button"));
     await screen.findByText("Budget changed");
     get.mockResolvedValue({ items: [{ ...entry, closed: true }], unreadCount: 1 });
-    handlers.get("access:changed")?.();
+    handlers.get("access:changed")?.({ workspaceId: "w1" });
     expect(await screen.findByText("About a project you cannot open")).toBeInTheDocument();
     expect(screen.queryByText("Budget changed")).toBeNull();
   });

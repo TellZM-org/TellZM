@@ -19,7 +19,8 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // routine in the URL (or :workspaceId) decides the owning workspace; :runId
   // and :runTaskId must belong to that routine (runBelongsToRoutine). Rights
   // per contract §2a: reads view_routines, create create_routines, writes
-  // manage_routines. The legacy requirePermission gates stay after the guard.
+  // manage_routines. requirePermission after it only refuses a
+  // guest without a grant (spec 088).
   fastify.addHook(
     "preHandler",
     workspaceGuard({
@@ -37,12 +38,12 @@ export default async function routinesRoute(fastify: FastifyInstance) {
         "POST /routines/:routineId/tasks/reorder": { capability: "manage_routines", ofOwner: true },
         "POST /routines/:routineId/participants": { capability: "manage_routines", ofOwner: true },
         "DELETE /routines/:routineId/participants/:participantId": { capability: "manage_routines", ofOwner: true },
-        "POST /routines/:routineId/runs": { capability: "manage_routines" },
+        "POST /routines/:routineId/runs": { capability: "manage_routines", ofOwner: true },
         "GET /routines/:routineId/runs": { capability: "view_routines" },
-        "PATCH /routines/:routineId/runs/:runId/tasks/:runTaskId": { capability: "manage_routines" },
-        "DELETE /routines/:routineId/runs/:runId/tasks/:runTaskId": { capability: "manage_routines" },
-        "DELETE /routines/:routineId/runs/:runId": { capability: "manage_routines" },
-        "POST /routines/:routineId/runs/:runId/skip": { capability: "manage_routines" },
+        "PATCH /routines/:routineId/runs/:runId/tasks/:runTaskId": { capability: "manage_routines", anyReach: "ticking off steps is work other people are invited to; toggleRunTask protects the step of somebody else" },
+        "DELETE /routines/:routineId/runs/:runId/tasks/:runTaskId": { capability: "manage_routines", ofOwner: true },
+        "DELETE /routines/:routineId/runs/:runId": { capability: "manage_routines", ofOwner: true },
+        "POST /routines/:routineId/runs/:runId/skip": { capability: "manage_routines", ofOwner: true },
         "GET /routines/:routineId/metrics": { capability: "view_routines" },
         "POST /routines/:routineId/tasks/:taskId/dependencies": { capability: "manage_routines", ofOwner: true },
         "DELETE /routines/:routineId/tasks/:taskId/dependencies/:dependsOnId": { capability: "manage_routines", ofOwner: true },
@@ -66,7 +67,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // GET /routines/:routineId
   fastify.get<{ Params: { routineId: string } }>(
     "/routines/:routineId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.getRoutine(fastify.prisma, request.params.routineId, request.user.id);
@@ -81,7 +82,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /workspaces/:workspaceId/routines
   fastify.post<{ Params: { workspaceId: string } }>(
     "/workspaces/:workspaceId/routines",
-    { preHandler: fastify.requirePermission("ROUTINE", "CREATE") },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW") },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(CreateRoutineSchema, request.body);
@@ -94,7 +95,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // PATCH /routines/:routineId
   fastify.patch<{ Params: { routineId: string } }>(
     "/routines/:routineId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(UpdateRoutineSchema, request.body);
@@ -110,7 +111,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // DELETE /routines/:routineId
   fastify.delete<{ Params: { routineId: string } }>(
     "/routines/:routineId",
-    { preHandler: fastify.requirePermission("ROUTINE", "DELETE", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.deleteRoutine(fastify.prisma, request.params.routineId, request.user.id);
@@ -127,7 +128,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/tasks
   fastify.post<{ Params: { routineId: string } }>(
     "/routines/:routineId/tasks",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(CreateRoutineTaskSchema, request.body);
@@ -143,7 +144,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // PATCH /routines/:routineId/tasks/:taskId
   fastify.patch<{ Params: { routineId: string; taskId: string } }>(
     "/routines/:routineId/tasks/:taskId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(UpdateRoutineTaskSchema, request.body);
@@ -161,7 +162,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // DELETE /routines/:routineId/tasks/:taskId
   fastify.delete<{ Params: { routineId: string; taskId: string } }>(
     "/routines/:routineId/tasks/:taskId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.deleteTask(
@@ -178,7 +179,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/tasks/reorder
   fastify.post<{ Params: { routineId: string }; Body: { items: Array<{ id: string; parentId: string | null }> } }>(
     "/routines/:routineId/tasks/reorder",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body;
@@ -213,7 +214,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/participants
   fastify.post<{ Params: { routineId: string } }>(
     "/routines/:routineId/participants",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(InviteParticipantSchema, request.body);
@@ -231,7 +232,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // DELETE /routines/:routineId/participants/:participantId
   fastify.delete<{ Params: { routineId: string; participantId: string } }>(
     "/routines/:routineId/participants/:participantId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.removeParticipant(
@@ -250,7 +251,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/runs — start a new run
   fastify.post<{ Params: { routineId: string } }>(
     "/routines/:routineId/runs",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.createRun(fastify.prisma, request.params.routineId, request.user.id);
@@ -282,7 +283,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   fastify.patch<{ Params: { routineId: string; runId: string; runTaskId: string } }>(
     "/routines/:routineId/runs/:runId/tasks/:runTaskId",
     {
-      preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]),
+      preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]),
     },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
@@ -302,7 +303,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // DELETE /routines/:routineId/runs/:runId/tasks/:runTaskId — delete one step
   fastify.delete<{ Params: { routineId: string; runId: string; runTaskId: string } }>(
     "/routines/:routineId/runs/:runId/tasks/:runTaskId",
-    { preHandler: fastify.requirePermission("ROUTINE", "DELETE", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.deleteRunTask(
@@ -321,7 +322,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   fastify.delete<{ Params: { routineId: string; runId: string } }>(
     "/routines/:routineId/runs/:runId",
     {
-      preHandler: fastify.requirePermission("ROUTINE", "DELETE", (req) => (req.params as Record<string, string>)["routineId"]),
+      preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]),
     },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
@@ -366,7 +367,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/runs/:runId/skip — skip a run
   fastify.post<{ Params: { routineId: string; runId: string } }>(
     "/routines/:routineId/runs/:runId/skip",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.skipRun(
@@ -408,7 +409,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // POST /routines/:routineId/tasks/:taskId/dependencies
   fastify.post<{ Params: { routineId: string; taskId: string } }>(
     "/routines/:routineId/tasks/:taskId/dependencies",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const data = validate(AddDependencySchema, request.body);
@@ -426,7 +427,7 @@ export default async function routinesRoute(fastify: FastifyInstance) {
   // DELETE /routines/:routineId/tasks/:taskId/dependencies/:dependsOnId
   fastify.delete<{ Params: { routineId: string; taskId: string; dependsOnId: string } }>(
     "/routines/:routineId/tasks/:taskId/dependencies/:dependsOnId",
-    { preHandler: fastify.requirePermission("ROUTINE", "EDIT", (req) => (req.params as Record<string, string>)["routineId"]) },
+    { preHandler: fastify.requirePermission("ROUTINE", "VIEW", (req) => (req.params as Record<string, string>)["routineId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await routineService.removeDependency(

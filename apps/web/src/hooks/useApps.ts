@@ -4,7 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 import type {
   App,
+  AppCopy,
   AppDeleteResult,
+  AppDeletionPreview,
   AppSummary,
   CreateAppInput,
   UpdateAppInput,
@@ -47,10 +49,23 @@ export function useUpdateApp(workspaceId: string) {
   });
 }
 
+export type DeleteCascade = "none" | "created-by-app" | "all";
+
+/** What deleting the app would delete with it, and what stays. Rights change, so it is asked anew each time. */
+export function useAppDeletionPreview(appId: string, cascade: DeleteCascade, enabled: boolean) {
+  return useQuery<AppDeletionPreview>({
+    queryKey: ["app-deletion-preview", appId, cascade],
+    queryFn: () => api.get<AppDeletionPreview>(`/apps/${appId}/deletion-preview?cascadePrimitives=${cascade}`),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
 export function useDeleteApp(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, cascadePrimitives }: { id: string; cascadePrimitives?: "none" | "created-by-app" | "all" }) =>
+    mutationFn: ({ id, cascadePrimitives }: { id: string; cascadePrimitives?: DeleteCascade }) =>
       api.delete<AppDeleteResult>(
         `/apps/${id}?cascadePrimitives=${cascadePrimitives ?? "none"}`,
       ),
@@ -64,7 +79,7 @@ export function useDuplicateApp(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, name }: { id: string; name?: string }) =>
-      api.post<App>(`/apps/${id}/duplicate`, { name }),
+      api.post<AppCopy>(`/apps/${id}/duplicate`, { name }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: appsKeys.list(workspaceId) });
     },

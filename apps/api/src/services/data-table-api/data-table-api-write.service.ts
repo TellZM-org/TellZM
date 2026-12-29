@@ -17,6 +17,8 @@ import type { BaseField, FieldValue, WriteOperation } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
 import { fieldFromDb } from "../base/field-types.js";
 import * as recordService from "../base/base-record.service.js";
+import { makerRefusal } from "../space/maker-right.service.js";
+import type { SpaceWrite } from "../space/space-permissions.service.js";
 import { verifyBearer } from "./data-table-api-key.service.js";
 import {
   getExposedRecord,
@@ -178,6 +180,15 @@ export async function verifyWriteAuth(
 }
 
 /**
+ * A table of a space is written with the present role of the endpoint's maker (spec 088). The caller outside learns
+ * neither the space nor the person; the maker and the admins see the reason as `stopped`.
+ */
+async function writeRefused(prisma: PrismaClient, endpoint: ResolvedWriteEndpoint, write: SpaceWrite): Promise<ServiceResult<never> | null> {
+  const refusal = await makerRefusal(prisma, { tableId: endpoint.tableId, makerId: endpoint.createdById, write });
+  return refusal && { error: "FORBIDDEN", message: "This API is not allowed to make this change." };
+}
+
+/**
  * Create a record via an exposed write endpoint (US1).
  * parseWritablePayload (VR-4) → required fields (VR-5) → base-record createRecord
  * with data_api origin marker (D5).
@@ -304,6 +315,9 @@ export async function createExposedRecord(
     };
   }
 
+  const refused = await writeRefused(prisma, endpoint, { kind: "contribute" });
+  if (refused) return refused;
+
   // CREATE-only daily quota — consume after validation so invalid bodies
   // never burn budget. Fail-open when redis is absent (test harness without
   // a limiter) or when Redis errors inside consumeDailyWriteQuota.
@@ -400,6 +414,8 @@ export async function updateExposedRecord(
   if (!inScope) {
     return { error: "NOT_FOUND", message: "Record not found" };
   }
+  const refused = await writeRefused(prisma, endpoint, { kind: "edit", entryIds: [recordId] });
+  if (refused) return refused;
 
   const fields = await loadLiveFields(prisma, endpoint.tableId);
   const parsed = parseWritablePayload(endpoint, fields, body);
@@ -444,6 +460,8 @@ export async function deleteExposedRecord(
   if (!inScope) {
     return { error: "NOT_FOUND", message: "Record not found" };
   }
+  const refused = await writeRefused(prisma, endpoint, { kind: "delete", entryIds: [recordId] });
+  if (refused) return refused;
 
   const deleted = await recordService.deleteRecord(prisma, recordId);
   if ("error" in deleted) {

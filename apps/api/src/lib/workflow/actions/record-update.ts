@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { patchRecord } from "../../../services/base/base-record.service.js";
+import { spaceWriteRefusal } from "../../../services/space/space-permissions.service.js";
 import type { WorkflowEvent } from "../../../services/workflow/events.js";
 import { IdSchema, SETTINGS_INVALID, TemplateTextSchema, readConfig } from "./config-schemas.js";
-import { ValuesSchema, RECORD_ELSEWHERE, publishCollected, shapeRecordValues, tableWriteAccess } from "./record-common.js";
+import { ValuesSchema, OWN_ENTRIES_ONLY, RECORD_ELSEWHERE, publishCollected, shapeRecordValues, tableWriteAccess } from "./record-common.js";
 import { dryRunOutcome, failed } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
@@ -24,6 +25,12 @@ async function updateOneRecord(ctx: ActionRunContext, dry: boolean): Promise<Ste
     select: { id: true },
   });
   if (row === null) return failed(RECORD_ELSEWHERE, { recordId: config.recordId });
+  if (
+    ctx.approvedAuthority === undefined &&
+    (await spaceWriteRefusal(ctx.prisma, config.tableId, ctx.ownerId, { kind: "edit", entryIds: [row.id] })) !== null
+  ) {
+    return failed(OWN_ENTRIES_ONLY, { recordId: row.id });
+  }
 
   const shaped = await shapeRecordValues(ctx.prisma, config.tableId, config.values, ctx.context.timeZone);
   if (!shaped.ok) return failed(shaped.reason);

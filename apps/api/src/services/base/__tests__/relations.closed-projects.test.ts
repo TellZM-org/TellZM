@@ -41,6 +41,8 @@ describe("relations between records and projects", () => {
 
   it("makes a relation to open things only", async () => {
     const field = await prisma.baseField.create({ data: { tableId: w.tableId, name: "Project", type: "relation", config: {}, position: 2 } });
+    const { id: spaceId } = await prisma.space.findFirstOrThrow({ where: { tableId: w.tableId } });
+    await prisma.spaceRole.create({ data: { spaceId, subjectType: "user", subjectId: w.lena.id, role: "manager" } });
     const link = (entityType: string, entityId: string) =>
       createCrossEntityLink(prisma, w.lena.id, { recordId: w.recordId, fieldId: field.id, entityType, entityId });
     const missing = { error: "NOT_FOUND", message: "Not found" };

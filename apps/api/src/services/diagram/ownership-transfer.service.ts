@@ -8,6 +8,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { TransferPreview, TransferResult, TransferRootType } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
 import { boardPageIsOpen } from "../../lib/whiteboard-permissions.js";
+import { isAdministrator } from "../administrators.js";
 import { collectDescendants, countOf, type Descendants, type FolderTree } from "./folder-tree.js";
 
 export type TransferTarget =
@@ -59,7 +60,7 @@ async function isClosed(prisma: PrismaClient, userId: string, target: TransferTa
 /**
  * May `userId` transfer this item?
  *
- * The owner, or a workspace OWNER/ADMIN (FR-001, FR-002). Deliberately NOT
+ * The owner, or an administrator of the workspace (FR-001, FR-002). Deliberately NOT
  * `canEditWhiteboard`, which is imported two lines away in neighbouring
  * services and looks like the obvious check — holding EDIT means you may
  * change the content, not give it away (FR-003).
@@ -70,17 +71,7 @@ export async function resolveTransferAuthority(
   item: LoadedTarget,
 ): Promise<boolean> {
   if (item.ownerId === userId) return true;
-  const membership = await tx.workspaceMember.findFirst({
-    where: {
-      workspaceId: item.workspaceId,
-      userId,
-      role: { in: ["OWNER", "ADMIN"] },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-    select: { id: true },
-  });
-  return !!membership;
+  return isAdministrator(tx, { workspaceId: item.workspaceId, userId });
 }
 
 /** Recipient checks (FR-004, FR-013), each naming the rule it broke. */

@@ -11,6 +11,7 @@ import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, beforeEach } from "vitest";
+import { startRightAlarm } from "./right-alarm.js";
 
 // In a hook, not at import: the test file has registered its vi.mock calls by then, so the modules
 // the edition brings in see them. Loaded earlier, they would keep the real ones without a word.
@@ -35,6 +36,7 @@ if (!process.env["THUMBNAIL_DIR"]) {
 export const prisma = new PrismaClient({
   datasources: { db: { url: process.env["DATABASE_URL"] } },
 });
+startRightAlarm(prisma);
 
 /**
  * The root tables: the user and workspace roots and the form-process, master

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Filter, RotateCcw } from "lucide-react";
 import type { CalendarEntryKind } from "@axon/shared-types";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useCalendarFilters } from "../../hooks/useCalendarFilters";
 
 const SOURCE_LABELS: Record<CalendarEntryKind, string> = {
@@ -32,6 +33,9 @@ const SOURCE_ORDER: CalendarEntryKind[] = [
   "calendar_event",
 ];
 
+/** What the server leaves out of the calendar without the right to see it. */
+const SOURCE_RIGHTS: Partial<Record<CalendarEntryKind, string>> = { routine_run: "view_routines", form_instance: "view_processes" };
+
 /**
  * Pop-over toggle panel: enable / disable each source kind. State is persisted
  * via UserPreference so the user's choice survives reloads.
@@ -39,8 +43,10 @@ const SOURCE_ORDER: CalendarEntryKind[] = [
 export function SourceFilterPanel({ workspaceId }: { workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const { filters, toggleSource, resetFilters } = useCalendarFilters(workspaceId);
-  const enabled = filters.sources;
-  const total = SOURCE_ORDER.length;
+  const { isSuccess, hasCapability } = useMyCapabilities(workspaceId);
+  const order = SOURCE_ORDER.filter((kind) => !isSuccess || SOURCE_RIGHTS[kind] === undefined || hasCapability(SOURCE_RIGHTS[kind]));
+  const enabled = filters.sources.filter((kind) => order.includes(kind));
+  const total = order.length;
   const active = enabled.length;
   const isFiltered = active < total || filters.hiddenSubCalendarIds.length > 0;
 
@@ -83,7 +89,7 @@ export function SourceFilterPanel({ workspaceId }: { workspaceId: string }) {
             </div>
 
             <div className="flex flex-col gap-1">
-              {SOURCE_ORDER.map((kind) => {
+              {order.map((kind) => {
                 const on = enabled.includes(kind);
                 return (
                   <label

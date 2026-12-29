@@ -12,6 +12,7 @@ export type ChecklistTemplateRow = {
   archivedAt: string | null;
   createdAt: string;
   _count: { items: number; runs: number };
+  createdById: string;
   createdBy: { id: string; name: string | null; email: string };
 };
 
@@ -34,6 +35,7 @@ export type ChecklistTemplateFull = {
   description: string | null;
   isActive: boolean;
   archivedAt: string | null;
+  createdById: string;
   items: ChecklistItem[];
 };
 
@@ -71,6 +73,7 @@ export type ChecklistRun = {
   completedAt: string | null;
   sourceFormProcessInstanceId: string | null;
   sourceNodeRef: string | null;
+  startedById: string;
   template: { id: string; name: string };
   items: ChecklistRunItem[];
 };

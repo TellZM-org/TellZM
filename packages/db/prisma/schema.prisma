@@ -944,24 +944,26 @@ model TemplateTask {
 // ─── WORKFLOWS ────────────────────────────────────────────────
 
 model Workflow {
-  id             String    @id @default(cuid())
-  workspaceId    String
-  projectId      String?
-  name           String
-  description    String?
-  isActive       Boolean   @default(true)
-  runCount       Int       @default(0)
-  lastRunAt      DateTime?
-  createdById    String
+  id              String    @id @default(cuid())
+  workspaceId     String
+  projectId       String?
+  name            String
+  description     String?
+  isActive        Boolean   @default(true)
+  runCount        Int       @default(0)
+  lastRunAt       DateTime?
+  createdById     String
   // Whose authority the actions use (spec 080, R6). Backfilled from createdById by the conversion. Restrict: an owner
   // who leaves is handled by pausing the rules (R6), never by deleting the user's workflows.
-  ownerId        String
+  ownerId         String
   // Bumped by every definition save; a stale version answers 409 (R3).
-  version        Int       @default(1)
-  lastEditedById String?
-  lastEditedAt   DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  version         Int       @default(1)
+  lastEditedById  String?
+  lastEditedAt    DateTime?
+  // Endpoints whose new address waits for the owner or an admin: nothing is sent there (spec 088).
+  heldEndpointIds String[]  @default([])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   workspace    Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   project      Project?           @relation("ProjectWorkflows", fields: [projectId], references: [id])
@@ -3563,6 +3565,8 @@ model FormProcessTemplate {
   triggerFormId  String // The first form — submitting it spawns an instance
   triggerFormRef String // Node ref of the trigger node
   masterTableId  String // Backing table for the master record per instance
+  // Who chose the table, when that is not the creator: the process writes into a space with their role (spec 088).
+  tableSetById   String?
   slaHours       Int       @default(168) // 7 days default
   nodes          Json // FormProcessNodeDef[]
   edges          Json // FormProcessEdgeDef[]
@@ -4081,6 +4085,8 @@ model AppWire {
   isPrimaryActionWire      Boolean  @default(false)
   sortOrder                Float    @default(0)
   enabled                  Boolean  @default(true)
+  // Who saved the wire: its action needs their right at every run (spec 088). Null for wires from before: the creator of the app counts.
+  savedById                String?
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 

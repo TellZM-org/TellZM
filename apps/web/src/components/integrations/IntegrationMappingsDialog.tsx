@@ -3,7 +3,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Clock, Pencil, Plus, Power, RefreshCw, Trash2, X } from "lucide-react";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { ViewOnlyNotice } from "../ui/ViewOnlyNotice";
 import { FieldMappingBuilder } from "./FieldMappingBuilder";
 import { useBaseTables, useBaseTable } from "../../hooks/useBaseTables";
 import { useRoutines } from "../../hooks/useRoutines";
@@ -73,6 +74,8 @@ type Props = {
   open: boolean;
   onClose: () => void;
   onChanged?: () => void; // refetch parent list when mappings change
+  /** Why this person may only look; nothing = they may change all. */
+  refusal?: string;
 };
 
 const DIRECTIONS: Array<Mapping["direction"]> = ["INBOUND", "OUTBOUND", "BIDIRECTIONAL"];
@@ -83,7 +86,7 @@ const DIRECTION_LABELS: Record<Mapping["direction"], string> = {
   BIDIRECTIONAL: "Both ways",
 };
 
-export function IntegrationMappingsDialog({ integration, open, onClose, onChanged }: Props) {
+export function IntegrationMappingsDialog({ integration, open, onClose, onChanged, refusal }: Props) {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspaces = [] } = useWorkspaces();
   const workspace = workspaces.find((w) => w.slug === params.workspaceSlug);
@@ -145,9 +148,9 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
       const newConfig = { ...(integration.config ?? {}), syncFrequency: next };
       await api.patch(`/integrations/${integration.id}`, { config: newConfig });
       onChanged?.();
-    } catch {
+    } catch (err) {
       setFrequency(prev);
-      setError("Failed to update frequency");
+      setError(errorText(err, "Failed to update frequency"));
     }
   };
 
@@ -158,8 +161,8 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
     try {
       await api.post(`/integrations/${integration.id}/sync`);
       onChanged?.();
-    } catch {
-      setError("Sync failed to start");
+    } catch (err) {
+      setError(errorText(err, "Sync failed to start"));
     } finally {
       setSyncing(false);
     }
@@ -264,8 +267,8 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
       await api.delete(`/integrations/${integration.id}/mappings/${id}`);
       await refresh();
       onChanged?.();
-    } catch {
-      setError("Delete failed");
+    } catch (err) {
+      setError(errorText(err, "Delete failed"));
     } finally {
       setBusy(false);
     }
@@ -276,8 +279,8 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
     try {
       await api.patch(`/integrations/${integration.id}/mappings/${m.id}`, { isActive: !m.isActive });
       await refresh();
-    } catch {
-      setError("Toggle failed");
+    } catch (err) {
+      setError(errorText(err, "Toggle failed"));
     } finally {
       setBusy(false);
     }
@@ -299,7 +302,9 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
             </Dialog.Close>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4">
+            {refusal !== undefined && <ViewOnlyNotice what="integration" reason={refusal} />}
+            <fieldset disabled={refusal !== undefined} className="m-0 min-w-0 space-y-4 border-0 p-0">
             {/* Schedule + manual trigger row */}
             <section className="flex items-center justify-between gap-3 px-3 py-2 bg-surface border border-border rounded">
               <div className="flex items-center gap-2 min-w-0">
@@ -640,6 +645,7 @@ export function IntegrationMappingsDialog({ integration, open, onClose, onChange
                 )}
               </section>
             )}
+            </fieldset>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { PrismaClient } from "@prisma/client";
 import { addTagToTask, removeTagFromTask } from "../../../services/tag.service.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
-import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure } from "./task-common.js";
+import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, writeOptions, ownerHolds, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.add_tag and task.remove_tag (catalogue "Task actions"): edit_tasks covering the task; runs through the tag
@@ -35,15 +35,15 @@ async function changeTag(ctx: ActionRunContext, dry: boolean, add: boolean): Pro
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
 
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const taskId = found.value.id;
   if (!(await tagInWorkspace(ctx.prisma, config.tagId, ctx.workspaceId))) return failed(TAG_ELSEWHERE);
   if (dry) return dryRunOutcome({ taskId, tagId: config.tagId });
 
   const result = add
-    ? await addTagToTask(ctx.prisma, taskId, config.tagId, ctx.ownerId, { source: ctx.source })
-    : await removeTagFromTask(ctx.prisma, taskId, config.tagId, ctx.ownerId, { source: ctx.source });
+    ? await addTagToTask(ctx.prisma, taskId, config.tagId, ctx.ownerId, writeOptions(ctx))
+    : await removeTagFromTask(ctx.prisma, taskId, config.tagId, ctx.ownerId, writeOptions(ctx));
   if ("error" in result) return serviceFailure(result.error);
   return { status: "succeeded", details: { taskId, tagId: config.tagId } };
 }

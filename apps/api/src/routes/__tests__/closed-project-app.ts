@@ -76,10 +76,11 @@ export async function connectAssistant(person: Person, workspaceId: string, conn
   const [here, there] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(there), client.connect(here)]);
   return {
-    async call(name: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string }> {
+    async call(name: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; text: string; code?: string }> {
       const result = await client.callTool({ name, arguments: args });
       const parts = result.content as { type: string; text?: string }[];
-      return { ok: result.isError !== true, text: parts.map((part) => part.text ?? JSON.stringify(part)).join("\n") };
+      const code = (result._meta?.["error"] as { code?: string } | undefined)?.code;
+      return { ok: result.isError !== true, text: parts.map((part) => part.text ?? JSON.stringify(part)).join("\n"), ...(code ? { code } : {}) };
     },
     close: () => client.close(),
   };

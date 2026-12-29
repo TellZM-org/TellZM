@@ -28,6 +28,7 @@ const activeKeysFixture: DataTableApiKeySummary[] = [
 vi.mock("../../../hooks/useDataTableApis", () => ({
   useUpdateDataTableApi: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteDataTableApi: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useTakeOverDataTableApi: () => ({ mutateAsync: vi.fn(), isPending: false }),
   usePurgeDataTableApiCache: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDataTableApiUsage: () => ({
     isLoading: false,
@@ -57,6 +58,7 @@ vi.mock("recharts", () => ({
 }));
 
 const baseApi: DataTableApiDTO = {
+  stopped: null,
   id: "api-1",
   workspaceId: "ws-1",
   tableId: "table-1",

@@ -10,18 +10,22 @@ import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../__tests__/setup.js";
 import formsRoute from "../forms.route.js";
+import processChecklistsRoute from "../process-checklists.route.js";
 import formProcessRoute from "../form-process.route.js";
 import reportsRoute from "../reports.route.js";
 import routinesRoute from "../routines.route.js";
 import permissionPlugin from "../../plugins/permission.plugin.js";
 import { missingToolRight } from "../../services/mcp/tool-rights.js";
+import { getFormProcessTools } from "../../services/mcp/tools/form-process.tools.js";
+import { stubToolContext } from "../../services/mcp/tool-registry.js";
+import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { buildAuthzApp, expectForbidden, seedTwoWorkspaces, setActingUser, teardownAuthzHarness } from "./authz-harness.js";
 import type { TwoWorkspaceWorld, UserRow } from "./authz-harness.js";
 
 let app: FastifyInstance;
 
 beforeAll(async () => {
-  app = await buildAuthzApp([permissionPlugin, formsRoute, formProcessRoute, reportsRoute, routinesRoute]);
+  app = await buildAuthzApp([permissionPlugin, formsRoute, formProcessRoute, processChecklistsRoute, reportsRoute, routinesRoute]);
 });
 
 afterAll(async () => {
@@ -153,6 +157,142 @@ describe("a right of scope team", () => {
       expect((await call(world.a.member, w, mate)).statusCode, w.name).toBeLessThan(300);
       expectForbidden(await call(world.a.member, w, other));
     }
+  });
+
+  it("report templates are everybody's, so changing them needs the right to manage all reports", async () => {
+    const workspaceId = world.a.workspace.id;
+    const remove = async (maker: UserRow) => {
+      const { id } = await prisma.reportTemplate.create({ data: { workspaceId, name: "Template", widgetConfigs: json([]), createdById: maker.id } });
+      const res = await app.inject({ method: "DELETE", url: `/workspaces/${workspaceId}/report-templates/${id}` });
+      return { status: res.statusCode, left: await prisma.reportTemplate.count({ where: { id } }) };
+    };
+    await teamRole();
+    setActingUser(world.a.member);
+    expect(await remove(world.a.member)).toEqual({ status: 403, left: 1 });
+    const all = await prisma.workspaceRole.create({
+      data: { workspaceId, name: `Reports ${sfx()}`, capabilities: json({ view_reports: "workspace", manage_reports: "workspace" }) },
+    });
+    await prisma.workspaceMember.update({ where: { workspaceId_userId: { workspaceId, userId: world.a.member.id } }, data: { roleId: all.id } });
+    expect(await remove(colleague)).toEqual({ status: 200, left: 0 });
+  });
+});
+
+describe("runs belong to somebody too (spec 088)", () => {
+  async function become(role: "TEAM_LEADER" | "SUPERVISOR"): Promise<void> {
+    const { id } = await prisma.workspaceRole.findUniqueOrThrow({
+      where: { workspaceId_name: { workspaceId: world.a.workspace.id, name: BUILT_IN_ROLE_DEFAULTS[role].name } },
+    });
+    await prisma.workspaceMember.update({
+      where: { workspaceId_userId: { workspaceId: world.a.workspace.id, userId: world.a.member.id } },
+      data: { roleId: id },
+    });
+  }
+
+  async function runOf(templateId: string, starter: UserRow): Promise<string> {
+    const { masterTableId } = await prisma.formProcessTemplate.findUniqueOrThrow({ where: { id: templateId } });
+    const record = await prisma.baseRecord.create({ data: { tableId: masterTableId, createdById: starter.id, values: json({}) } });
+    const run = await prisma.formProcessInstance.create({
+      data: {
+        templateId, workspaceId: world.a.workspace.id, masterRecordId: record.id, triggeredById: starter.id, status: "ACTIVE",
+        activeNodeRefs: json(["start"]), completedNodes: json([]), transitionLog: json([]),
+        nodeStates: json([{ ref: "start", status: "active", assigneeId: starter.id, currentRevision: 0, submissions: [] }]),
+      },
+    });
+    return run.id;
+  }
+
+  const statusOf = async (id: string) => (await prisma.formProcessInstance.findUniqueOrThrow({ where: { id } })).status;
+  const cancel = (id: string) => app.inject({ method: "POST", url: `/form-process-instances/${id}/cancel` });
+
+  async function runs() {
+    const team = await prisma.team.create({ data: { workspaceId: world.a.workspace.id, name: `Team ${sfx()}` } });
+    await prisma.teamMember.createMany({ data: [world.a.member, colleague].map(({ id }) => ({ teamId: team.id, userId: id })) });
+    const outsider = await addPlainMember("outsider");
+    const [ofMate, ofOutsider] = [await madeBy(colleague), await madeBy(outsider)];
+    return {
+      outside: await runOf(ofOutsider.templateId, outsider),
+      startedByMate: await runOf(ofOutsider.templateId, colleague),
+      processOfMate: await runOf(ofMate.templateId, outsider),
+    };
+  }
+
+  it("a team leader cancels a run that a teammate started or whose process a teammate made, no other", async () => {
+    await become("TEAM_LEADER");
+    const { outside, startedByMate, processOfMate } = await runs();
+    setActingUser(world.a.member);
+    expectForbidden(await cancel(outside));
+    expect(await statusOf(outside)).toBe("ACTIVE");
+    for (const id of [startedByMate, processOfMate]) {
+      const res = await cancel(id);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await statusOf(id)).toBe("CANCELLED");
+    }
+  });
+
+  it("a supervisor goes on cancelling every run; a member none", async () => {
+    const { outside, startedByMate } = await runs();
+    setActingUser(world.a.member);
+    expectForbidden(await cancel(startedByMate));
+    await become("SUPERVISOR");
+    expect((await cancel(outside)).statusCode).toBe(200);
+  });
+
+  it("the assistant's two ways to cancel ask the same", async () => {
+    await become("TEAM_LEADER");
+    const { outside, startedByMate, processOfMate } = await runs();
+    const stub = stubToolContext();
+    const ctx = { ...stub, prisma, connection: { ...stub.connection, userId: world.a.member.id, workspaceId: world.a.workspace.id } };
+    const tool = (name: string) => getFormProcessTools().find((t) => t.name === name)!;
+    const ways = [
+      (id: string) => tool("cancel_form_process_instance").handler({ instance_id: id }, ctx),
+      (id: string) => tool("transition_form_process_instance").handler({ instance_id: id, node_ref: "start", action: "cancel" }, ctx),
+    ];
+    for (const [way, open] of [[ways[0]!, startedByMate], [ways[1]!, processOfMate]] as const) {
+      await expect(way(outside)).rejects.toThrow(/your team/);
+      expect(await statusOf(outside)).toBe("ACTIVE");
+      await way(open);
+      expect(await statusOf(open)).toBe("CANCELLED");
+    }
+  });
+
+  // The service still asks for an admin by type, so the reach shows on an admin whose role is narrower.
+  it("changing and deleting a checklist asks \"Edit Processes\" and \"Delete Processes\" for its maker", async () => {
+    const checklist = await prisma.processChecklistTemplate.create({ data: { workspaceId: world.a.workspace.id, name: "Checklist", createdById: colleague.id } });
+    const role = async (edit: string, del: string) => {
+      const { id } = await prisma.workspaceRole.create({
+        data: { workspaceId: world.a.workspace.id, name: `Role ${sfx()}`, capabilities: { view_processes: "workspace", edit_processes: edit, delete_processes: del } },
+      });
+      await prisma.workspaceMember.updateMany({ where: { workspaceId: world.a.workspace.id, userId: world.a.member.id }, data: { role: "ADMIN", roleId: id } });
+    };
+    const url = `/process-checklists/${checklist.id}`;
+    const patch = () => app.inject({ method: "PATCH", url, payload: { name: "Changed" } });
+    const remove = () => app.inject({ method: "DELETE", url });
+
+    setActingUser(world.a.member);
+    await role("own", "workspace");
+    expectForbidden(await patch());
+    await role("workspace", "own");
+    expect((await patch()).statusCode).toBe(200);
+    expectForbidden(await remove());
+    await role("none", "workspace");
+    expect((await remove()).statusCode).toBe(204);
+  });
+
+  it("a member starts, skips and deletes no run of a colleague's routine, and does so for their own", async () => {
+    const [mine, theirs] = [await madeBy(world.a.member), await madeBy(colleague)];
+    for (const { routineId } of [mine, theirs]) await prisma.routineTask.create({ data: { routineId, title: "Step", sortOrder: 0 } });
+    const run = await prisma.routineRun.create({ data: { routineId: theirs.routineId, scheduledAt: new Date(), status: "IN_PROGRESS" } });
+
+    setActingUser(world.a.member);
+    expectForbidden(await app.inject({ method: "POST", url: `/routines/${theirs.routineId}/runs` }));
+    expectForbidden(await app.inject({ method: "POST", url: `/routines/${theirs.routineId}/runs/${run.id}/skip` }));
+    expectForbidden(await app.inject({ method: "DELETE", url: `/routines/${theirs.routineId}/runs/${run.id}` }));
+    expect(await prisma.routineRun.findMany({ where: { routineId: theirs.routineId } })).toEqual([run]);
+
+    const started = await app.inject({ method: "POST", url: `/routines/${mine.routineId}/runs` });
+    expect(started.statusCode, started.body).toBe(201);
+    const { id } = (started.json() as { data: { id: string } }).data;
+    expect((await app.inject({ method: "POST", url: `/routines/${mine.routineId}/runs/${id}/skip` })).statusCode).toBe(200);
   });
 });
 

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { addressHash } from "../../address-hash.js";
 import { checkOutboundUrl } from "../../safe-fetch.js";
 import { webhooksQueue } from "../../queues.js";
 import { hasCapability } from "../../../services/permission-resolver.service.js";
+import { ADDRESS_WAITS, addressWaits } from "../../../services/workflow/address-change.service.js";
 import { workflowJobId } from "../job-ids.js";
 import { priorEffect, recordEffectAfter } from "../step-effects.js";
 import { IdSchema, LongTemplateSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
@@ -52,6 +54,10 @@ async function deliver(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome
     return failed(urlCheck.message);
   }
 
+  if (await addressWaits(ctx.prisma, ctx.source.workflowId, endpoint.id)) {
+    return { status: "skipped", plainReason: ADDRESS_WAITS, details: { reason: "address_waits", endpointId: endpoint.id } };
+  }
+
   let payload: unknown;
   if (config.payload !== undefined) {
     try {
@@ -73,6 +79,7 @@ async function deliver(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome
     {
       endpointId: endpoint.id,
       workspaceId: ctx.workspaceId,
+      addressHash: addressHash(endpoint.url),
       ...(payload === undefined ? {} : { payload }),
     },
     { jobId },

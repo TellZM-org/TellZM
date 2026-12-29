@@ -17,19 +17,42 @@ import TeamDetail from "../TeamDetail";
 
 afterEach(cleanup);
 
-it("shows why somebody could not be added", async () => {
-  const hugo = { id: "m2", userId: "u2", role: "MEMBER", status: "active", isActive: true, user: { id: "u2", name: "Hugo", email: "hugo@example.test", avatarUrl: null } };
-  api.get.mockImplementation(async (path: string) => {
-    if (path === "/teams/t1") return { id: "t1", name: "Design", description: null, color: null, members: [], roleId: null };
-    return path.endsWith("/members") ? [hugo] : [];
-  });
-  api.post.mockRejectedValue(new ApiError("FORBIDDEN", "This would open closed projects. Ask an admin.", 403));
+const TEAM = { id: "t1", name: "Design", description: null, color: null, members: [], roleId: null };
+const show = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TeamDetail teamId="t1" workspaceId="w1" workspaceSlug="main" />
     </QueryClientProvider>,
   );
+
+it("shows why somebody could not be added", async () => {
+  const hugo = { id: "m2", userId: "u2", role: "MEMBER", status: "active", isActive: true, user: { id: "u2", name: "Hugo", email: "hugo@example.test", avatarUrl: null } };
+  api.get.mockImplementation(async (path: string) => {
+    if (path === "/teams/t1") return TEAM;
+    if (path.endsWith("/my-capabilities")) return { capabilities: { manage_teams: true } };
+    return path.endsWith("/members") ? [hugo] : [];
+  });
+  api.post.mockRejectedValue(new ApiError("FORBIDDEN", "This would open closed projects. Ask an admin.", 403));
+  show();
   fireEvent.click(await screen.findByRole("button", { name: /add member/i }));
   fireEvent.click(await screen.findByText("Hugo"));
   expect((await screen.findByRole("alert")).textContent).toBe("This would open closed projects. Ask an admin.");
+});
+
+it("the lead changes the own team, but not its role; others change nothing", async () => {
+  const seenBy = (id: string) =>
+    api.get.mockImplementation(async (path: string) => {
+      if (path === "/teams/t1") return { ...TEAM, lead: { id: "lead", name: "Lena", email: "lena@example.test" } };
+      if (path === "/users/me") return { id };
+      return path.endsWith("/my-capabilities") ? { capabilities: {} } : [];
+    });
+  seenBy("lead");
+  show();
+  expect(await screen.findByRole("button", { name: /add member/i })).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  cleanup();
+  seenBy("somebody");
+  show();
+  await screen.findByText("Design");
+  expect(screen.queryByRole("button", { name: /add member/i })).toBeNull();
 });

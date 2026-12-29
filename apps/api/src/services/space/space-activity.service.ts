@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { PERSON } from "../../lib/person-select.js";
 
 export async function logActivity(prisma: PrismaClient, data: { spaceId: string; actorId: string; action: string; targetEntryId?: string; metadata?: Record<string, unknown> }) {
   await prisma.spaceActivity.create({
@@ -20,7 +21,7 @@ export async function listActivity(prisma: PrismaClient, spaceId: string, opts: 
 
   const items = await prisma.spaceActivity.findMany({
     where,
-    include: { actor: { select: { id: true, name: true, email: true } } },
+    include: { actor: { select: PERSON } },
     orderBy: { createdAt: "desc" },
     take: limit + 1,
   });
@@ -33,8 +34,7 @@ export async function listActivity(prisma: PrismaClient, spaceId: string, opts: 
     items: page.map(a => ({
       id: a.id,
       action: a.action,
-      actorName: a.actor.name ?? a.actor.email,
-      actorEmail: a.actor.email,
+      actorName: a.actor.name,
       targetEntryId: a.targetEntryId,
       metadata: a.metadata,
       createdAt: a.createdAt.toISOString(),

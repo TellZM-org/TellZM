@@ -6,7 +6,7 @@
  *     board's owner (spec 086 R15): a board on a closed page is closed
  *   - Library: consult WhiteboardPermission rows; owner always has EDIT.
  *
- * Soft-deleted whiteboards return NONE.
+ * Soft-deleted whiteboards return NONE, unless `withDeleted` asks who had them.
  */
 import type { PrismaClient } from "@prisma/client";
 import type { WhiteboardAccessLevel } from "@axon/shared-types";
@@ -26,6 +26,7 @@ export async function getWhiteboardAccess(
   prisma: PrismaClient,
   userId: string,
   whiteboardId: string,
+  opts?: { withDeleted?: boolean },
 ): Promise<WhiteboardAccessLevel> {
   const wb = await prisma.whiteboard.findUnique({
     where: { id: whiteboardId },
@@ -41,7 +42,7 @@ export async function getWhiteboardAccess(
       perms: { select: { subjectType: true, subjectId: true, level: true } },
     },
   });
-  if (!wb || wb.deletedAt) return "NONE";
+  if (!wb || (wb.deletedAt && !opts?.withDeleted)) return "NONE";
 
   // R5 gate (mirrors the REST route guard and folder-permissions' WORKSPACE
   // rule): every path below — owner shortcut, USER and TEAM grants, WORKSPACE
@@ -59,9 +60,10 @@ export async function getWhiteboardAccess(
   // 2. Page-anchored: defer to PagePermission resolver (it applies its own
   //    active-membership gate for non-owner callers)
   if (wb.homePageId) {
-    const canEdit = await checkPageAccess(prisma, wb.homePageId, userId, "edit");
+    const page = { allowDeleted: opts?.withDeleted === true };
+    const canEdit = await checkPageAccess(prisma, wb.homePageId, userId, "edit", page);
     if (canEdit) return "EDIT";
-    const canView = await checkPageAccess(prisma, wb.homePageId, userId, "view");
+    const canView = await checkPageAccess(prisma, wb.homePageId, userId, "view", page);
     return canView ? "VIEW" : "NONE";
   }
 

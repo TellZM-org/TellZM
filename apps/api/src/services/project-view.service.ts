@@ -24,7 +24,7 @@ export async function createView(
   userId: string,
   data: CreateProjectViewInput,
 ) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
 
   // If this view is set as default, unset other defaults
@@ -64,7 +64,7 @@ export async function updateView(
     return { error: "NOT_FOUND" as const, message: "View not found" };
   }
 
-  const access = await openProject(prisma, view.projectId, userId, "change");
+  const access = await openProject(prisma, view.projectId, userId, "edit_projects");
   if ("error" in access) return asMissing(access, "View not found");
 
   // If setting as default, unset other defaults

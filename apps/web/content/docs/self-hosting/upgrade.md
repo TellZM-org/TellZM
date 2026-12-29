@@ -66,6 +66,10 @@ TELLZM_VERSION=1.1.0 docker compose run --rm --no-deps migrate tellzm migrate --
 
 It only reads.
 
+### When you come from a version before 1.2.0
+
+Several rights of a role count for the first time. The upgrade raises their stored values once, so that everybody can go on with tasks, projects and sections as before. Afterwards, look at **Settings → Roles** and limit what you want: [What a role allows](/docs/help/what-a-role-allows).
+
 ### Check the background jobs
 
 TellZM runs regular jobs, such as the Google Sheets syncs and the daily clean-ups, from a list of schedules. From

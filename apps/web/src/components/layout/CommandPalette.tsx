@@ -13,7 +13,8 @@ import { safeLinkHref } from "../../lib/public-page";
 import { api } from "../../lib/api-client";
 import { openRecentItems, rememberItem, type RecentItem } from "../../lib/recent-items";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
-import { useIsGuest, useMe } from "../../hooks/useWorkspace";
+import { useMe } from "../../hooks/useWorkspace";
+import { useWorkRights } from "../../hooks/useWorkRights";
 import { useNoProjectsText } from "../access/NoProjects";
 import { DialogContent } from "../ui/DialogContent";
 
@@ -82,10 +83,10 @@ export function CommandPalette({ workspaceSlug, workspaceId }: Props) {
   const [opening, setOpening] = useState(0);
   const { data: me } = useMe();
   const { mayCreateProjects, hasOpenProjects, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId);
-  const isGuest = useIsGuest(workspaceId);
+  const rights = useWorkRights(workspaceId);
   const noProjects = useNoProjectsText(workspaceId);
   const mayCreateProject = !isRightsKnown || mayCreateProjects;
-  const mayCreateTask = !isGuest && hasOpenProjects !== false;
+  const mayCreateTask = rights.mayCreateTask.allowed && hasOpenProjects !== false;
   const { data: recent } = useQuery({
     queryKey: ["recent-items", me?.id, workspaceId, opening],
     queryFn: () => openRecentItems(me?.id ?? "", workspaceId ?? ""),

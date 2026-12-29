@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { ServiceResult } from "../../lib/service-result.js";
+import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
 import type { CreatePageAutomationInput, UpdatePageAutomationInput } from "@axon/shared-types";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import { assertCapability } from "../../edition/entitlements.js";
@@ -7,8 +7,15 @@ import { checkCapabilityRunPause, notifyAutomationPausedOnce } from "../../editi
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
 import { checkPageAccess } from "./page-permission.service.js";
-import { actionProjectRefusal, openPlace } from "./page-place.js";
+import { openProject } from "../project-access/index.js";
+import { actionProjectRefusal } from "./page-place.js";
 import { createNotification } from "../notification.service.js";
+
+/** An automation belongs to its page: whoever may edit the page changes it. */
+async function refuseReader(prisma: PrismaClient, pageId: string, userId: string): Promise<ServiceError | null> {
+  if (await checkPageAccess(prisma, pageId, userId, "edit")) return null;
+  return { error: "FORBIDDEN", message: "You can only change automations of a page that you may edit." };
+}
 
 export async function createAutomation(
   prisma: PrismaClient,
@@ -18,6 +25,8 @@ export async function createAutomation(
 ): Promise<ServiceResult<{ id: string }>> {
   const page = await prisma.page.findFirst({ where: { id: pageId, deletedAt: null } });
   if (!page) return { error: "NOT_FOUND", message: "Page not found" };
+  const refusal = await refuseReader(prisma, pageId, userId);
+  if (refusal) return refusal;
 
   // Spec 078 T165: page automations are the pageAutomations plan capability.
   const capGate = await assertCapability(prisma, { workspaceId: page.workspaceId }, "pageAutomations", {
@@ -61,9 +70,11 @@ export async function updateAutomation(
 ): Promise<ServiceResult<{ id: string }>> {
   const automation = await prisma.pageAutomation.findUnique({
     where: { id: automationId },
-    select: { actions: true, page: { select: { workspaceId: true } } },
+    select: { pageId: true, actions: true, page: { select: { workspaceId: true } } },
   });
   if (!automation) return { error: "NOT_FOUND", message: "Automation not found" };
+  const refusal = await refuseReader(prisma, automation.pageId, userId);
+  if (refusal) return refusal;
   const closed = await actionProjectRefusal(prisma, { workspaceId: automation.page.workspaceId, userId }, input.actions, automation.actions);
   if (closed) return closed;
 
@@ -84,9 +95,12 @@ export async function updateAutomation(
 export async function deleteAutomation(
   prisma: PrismaClient,
   automationId: string,
+  userId: string,
 ): Promise<ServiceResult<{ deleted: boolean }>> {
   const automation = await prisma.pageAutomation.findUnique({ where: { id: automationId } });
   if (!automation) return { error: "NOT_FOUND", message: "Automation not found" };
+  const refusal = await refuseReader(prisma, automation.pageId, userId);
+  if (refusal) return refusal;
 
   await prisma.pageAutomation.delete({ where: { id: automationId } });
   return { data: { deleted: true } };
@@ -187,9 +201,13 @@ async function executeAutomationAction(
     case "create_task": {
       // The task is created in the page's workspace whatever the config says,
       // and its project must be one of that workspace's projects in which the
-      // person may change something (spec 086).
+      // person may create tasks (spec 088).
       const projectId = config.projectId as string | undefined;
-      if (!projectId || "error" in (await openPlace(prisma, { workspaceId, userId, projectId }))) {
+      const opened = projectId ? await openProject(prisma, projectId, userId, "create_tasks") : null;
+      if (opened !== null && "error" in opened && opened.error === "FORBIDDEN") {
+        return { type: action.type, status: "error", error: opened.message };
+      }
+      if (opened === null || "error" in opened || opened.project.workspaceId !== workspaceId) {
         return { type: action.type, status: "error", error: "The project is not in this workspace" };
       }
       const change = await insertTaskRow(
@@ -197,7 +215,7 @@ async function executeAutomationAction(
         {
           title: resolveStr(config.title as string, context),
           description: config.description ? { text: resolveStr(config.description as string, context) } : undefined,
-          projectId,
+          projectId: opened.project.id,
           workspaceId,
           status: (config.status as string) ?? "todo",
           priority: ((config.priority as string) ?? "NONE") as any,

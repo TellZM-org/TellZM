@@ -1,45 +1,39 @@
 import type { PrismaClient, WebhookDelivery } from "@prisma/client";
-import { whoCanReadPage } from "../page/page-permission.service.js";
-import { canOpen, getPageAccess, getProjectAccess, pageWhere, whoCanOpen } from "../project-access/index.js";
+import { hasCapability, hasCapabilityAtScope } from "../permission-resolver.service.js";
+import { getProjectAccess } from "../project-access/index.js";
+import { whoMayBeTold } from "../notification-about.js";
+import { aboutItem, itemOpens, openItems, textIn, type Item } from "../workflow/item-access.js";
 
 // Who may read what a subscription sends (spec 086, R17): the person who made the subscription when an event happens and
 // before each delivery, and the reader of the delivery log.
-
-type EventAbout = { projectId?: string; taskId?: string; pageId?: string };
-
-function textIn(data: unknown, key: string): string | undefined {
-  if (typeof data !== "object" || data === null || !(key in data)) return undefined;
-  const value: unknown = (data as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : undefined;
-}
 
 /**
  * What an event is about, from the data it carries. Null: it cannot be told, so nobody is known to be able to open it.
  * A new event type says here what it is about; until then nothing is sent for it.
  */
-function aboutEvent(eventType: string, data: unknown): EventAbout | null {
+function itemOfEvent(eventType: string, data: unknown): Item | null {
+  const at = (kind: string, id: string | undefined) => (id === undefined ? null : { kind, id });
+  // The form, the table or the calendar decides; the answer, the record or the entry can be gone by the time of a retry.
+  const inPlace = (kind: string, sourceId: string | undefined) => (sourceId === undefined ? null : { kind, id: null, sourceId });
   switch (eventType) {
     case "task.created":
     case "task.updated":
     case "task.completed":
     case "task.deleted": {
-      const taskId = textIn(data, "id");
-      return taskId === undefined ? null : { taskId, projectId: textIn(data, "projectId") };
+      const task = at("task", textIn(data, "id"));
+      return task === null ? null : { ...task, projectId: textIn(data, "projectId") };
     }
-    case "project.created": {
-      const projectId = textIn(data, "id");
-      return projectId === undefined ? null : { projectId };
-    }
+    case "project.created":
+      return at("project", textIn(data, "id"));
     case "page.published":
-    case "comment.added": {
-      const pageId = textIn(data, "pageId");
-      return pageId === undefined ? null : { pageId };
-    }
-    // Not content of a project.
+    case "comment.added":
+      return at("page", textIn(data, "pageId"));
     case "form.submitted":
+      return inPlace("submission", textIn(data, "formId"));
     case "record.upserted":
+      return inPlace("record", textIn(data, "tableId"));
     case "calendar.event.created":
-      return {};
+      return inPlace("event", textIn(data, "subCalendarId"));
     default:
       return null;
   }
@@ -53,10 +47,15 @@ export async function whoCanReadEvent(
   eventType: string,
   data: unknown,
 ): Promise<Set<string>> {
-  const about = aboutEvent(eventType, data);
-  if (about === null || userIds.length === 0) return new Set();
-  if (about.pageId !== undefined) return whoCanReadPage(prisma, about.pageId, userIds);
-  return whoCanOpen(prisma, workspaceId, userIds, about);
+  const item = itemOfEvent(eventType, data);
+  if (item === null || userIds.length === 0) return new Set();
+  const { kind, id, projectId = null } = item;
+  if (kind === "task" || kind === "project" || kind === "page") {
+    return whoMayBeTold(prisma, userIds, aboutItem({ workspaceId, projectId, item: { kind, id } }));
+  }
+  const people = [...new Set(userIds)];
+  const open = await Promise.all(people.map((userId) => itemOpens(prisma, userId, workspaceId, item)));
+  return new Set(people.filter((_, index) => open[index]));
 }
 
 export type VisibleDelivery = Omit<WebhookDelivery, "payload"> & {
@@ -70,41 +69,33 @@ function hidden(row: WebhookDelivery): VisibleDelivery {
 }
 
 /**
- * The deliveries of an outbound endpoint as one person may see them. What a workflow sent to its endpoint is text its
- * editor wrote, with nothing that tells the project: only people who see every project read it.
+ * Whether somebody may read what workflows sent: text their editors wrote, which does not say where it comes from. It can
+ * hold anything a workflow can read, so only somebody who may read all of that sees it.
  */
+async function readsWorkflowTexts(prisma: PrismaClient, { userId, workspaceId }: { userId: string; workspaceId: string }): Promise<boolean> {
+  return (
+    (await getProjectAccess(prisma, userId, workspaceId)).all &&
+    (await hasCapability(prisma, userId, workspaceId, "manage_integrations")) &&
+    (await hasCapabilityAtScope(prisma, userId, workspaceId, "manage_form_submissions", "workspace"))
+  );
+}
+
+/** The deliveries of an outbound endpoint as one person may see them: each by what it is about. */
 export async function visibleDeliveries(
   prisma: PrismaClient,
   reader: { userId: string; workspaceId: string },
   rows: readonly WebhookDelivery[],
 ): Promise<VisibleDelivery[]> {
-  const access = await getProjectAccess(prisma, reader.userId, reader.workspaceId);
-  if (access.all) return [...rows];
-
-  const abouts = rows.map((row) => {
+  const items = rows.map((row) => {
     const sent = typeof row.payload === "object" && row.payload !== null && "data" in row.payload ? row.payload["data"] : undefined;
-    return aboutEvent(row.event, sent);
+    return itemOfEvent(row.event, sent);
   });
-  const taskIds = abouts.flatMap((about) => about?.taskId ?? []);
-  const pageIds = abouts.flatMap((about) => about?.pageId ?? []);
-  // The task may have moved since it was sent.
-  const tasks = await prisma.task.findMany({ where: { id: { in: taskIds } }, select: { id: true, projectId: true } });
-  const projectOf = new Map(tasks.map((task) => [task.id, task.projectId]));
-  const pages =
-    pageIds.length === 0
-      ? []
-      : await prisma.page.findMany({
-          where: pageWhere(await getPageAccess(prisma, reader.userId, reader.workspaceId), { id: { in: pageIds } }),
-          select: { id: true },
-        });
-  const openPages = new Set(pages.map((page) => page.id));
-
+  const [open, texts] = await Promise.all([
+    openItems(prisma, reader.userId, reader.workspaceId, items.filter((item) => item !== null)),
+    items.includes(null) ? readsWorkflowTexts(prisma, reader) : false,
+  ]);
   return rows.map((row, index) => {
-    const about = abouts[index] ?? null;
-    if (about === null) return hidden(row);
-    if (about.pageId !== undefined) return openPages.has(about.pageId) ? row : hidden(row);
-    const { taskId, projectId } = about;
-    const now = taskId === undefined ? projectId : (projectOf.get(taskId) ?? projectId);
-    return canOpen(access, { taskId, projectId: now }) ? row : hidden(row);
+    const item = items[index] ?? null;
+    return (item === null ? texts : open.has(item)) ? row : hidden(row);
   });
 }

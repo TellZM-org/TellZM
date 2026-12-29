@@ -5,7 +5,11 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 
 const handlers = vi.hoisted(() => new Map<string, (data: Record<string, unknown>) => void>());
 vi.mock("../socket", () => ({
-  useSocketEvent: (event: string, handler: (data: Record<string, unknown>) => void) => void handlers.set(event, handler),
+  // One event can have several listeners. The first one of a screen that is drawn again stands for the newer ones.
+  useSocketEvent: (event: string, handler: (data: Record<string, unknown>) => void) => {
+    const before = handlers.get(event);
+    handlers.set(event, (data) => { before?.(data); handler(data); });
+  },
   useSocketReconnect: (handler: () => void) => void handlers.set("reconnect", handler),
 }));
 vi.mock("../useSocketConnection", () => ({ useSocketConnection: () => true }));
@@ -43,6 +47,23 @@ describe("access:changed", () => {
     expect(client.getQueryData(["project", "closed"])).toBeUndefined();
     expect(useTaskStore.getState().tasks).toEqual({});
     expect(useProjectStore.getState().projects).toEqual({});
+  });
+});
+
+describe("access:changed for the rights only", () => {
+  it("reads the rights again, and keeps the data and what is remembered", async () => {
+    const client = mount();
+    client.setQueryData(["myCapabilities", "w"], { capabilities: {} });
+    client.setQueryData(["dashboard"], { workspaces: [] });
+    client.setQueryData(["project", "p"], { id: "p" });
+    client.setQueryData(["tasks", "p", "roots"], []);
+    useTaskStore.getState().setTask({ id: "t1", title: "Open" });
+    handlers.get("access:changed")?.({ workspaceId: "w", only: "rights" });
+    await waitFor(() => expect(client.getQueryState(["myCapabilities", "w"])?.isInvalidated).toBe(true));
+    expect(client.getQueryState(["dashboard"])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["project", "p"])?.isInvalidated).toBe(false);
+    expect(client.getQueryState(["tasks", "p", "roots"])?.isInvalidated).toBe(false);
+    expect(Object.keys(useTaskStore.getState().tasks)).toEqual(["t1"]);
   });
 });
 

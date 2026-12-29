@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { FilterLeaf } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, type FilterLeaf } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import { closedProjectWorld, type ClosedProjectWorld } from "../../../routes/__tests__/closed-project-world.js";
 import { accessWorld } from "../../project-access/__tests__/world.js";
@@ -32,6 +32,22 @@ describe("with closed projects", () => {
     expect(await names("projects", w.nils.id)).toEqual([]);
     expect(await names("tasks", w.nils.id)).toEqual([]);
     expect(await names("tasks", w.olaf.id)).toContain("ZZCLOSED task");
+  });
+
+  it("has no routine runs for people without \"View Routines\" (spec 088)", async () => {
+    await prisma.workspaceRole.update({ where: { id: w.nils.roleId }, data: { capabilities: { ...BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities, view_routines: "none" } } });
+    const routine = await prisma.routine.create({
+      data: { workspaceId: w.workspaceId, creatorId: w.olaf.id, name: "Round", startDate: new Date(), frequency: "DAILY" },
+    });
+    const run = await prisma.routineRun.create({ data: { routineId: routine.id, scheduledAt: new Date() } });
+    const ask = async (userId: string) => {
+      const list = await queryRecords(prisma, { kind: "system", id: "routine_runs" }, { userId, workspaceId: w.workspaceId });
+      const one = await queryRecord(prisma, { kind: "system", id: "routine_runs" }, run.id, { userId, workspaceId: w.workspaceId });
+      return ["data" in list ? list.data.items.map(({ id }) => id) : list, "data" in one ? one.data.id : one.error];
+    };
+    expect(await ask(w.lena.id)).toEqual([[run.id], run.id]);
+    expect(await ask(w.nils.id)).toEqual([[], "NOT_FOUND"]);
+    expect(await ask(w.gina.id)).toEqual([[], "NOT_FOUND"]);
   });
 
   it("opens a single row by the same rule", async () => {

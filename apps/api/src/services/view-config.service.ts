@@ -7,6 +7,7 @@ import type {
   SaveBoardDefaultsInput,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { asMissing, openProject } from "./project-access/index.js";
 
 // ─── Constants ───────────────────────────────────────────────
@@ -29,10 +30,6 @@ const DEFAULT_BOARD_DEFAULTS: BoardDefaultsDTO = {
 };
 
 // ─── Helpers ─────────────────────────────────────────────────
-
-function isAdminOrOwner(role: string): boolean {
-  return role === "OWNER" || role === "ADMIN";
-}
 
 type ColumnOverride = { key: string; visible: boolean; width?: number };
 
@@ -189,12 +186,9 @@ export async function saveDefaultColumns(
   });
   if (!view) return { error: "NOT_FOUND", message: "View not found" };
 
-  const access = await openProject(prisma, view.projectId, userId, "read");
+  // What everybody sees of the project is part of it.
+  const access = await openProject(prisma, view.projectId, userId, "edit_projects");
   if ("error" in access) return asMissing(access, "View not found");
-
-  if (!isAdminOrOwner(access.member.role)) {
-    return { error: "FORBIDDEN", message: "Only admins and owners can set default columns" };
-  }
 
   const existingConfig = (view.config as Record<string, unknown>) ?? {};
   const updatedConfig = { ...existingConfig, columns: data.columns };
@@ -251,9 +245,8 @@ export async function saveBoardDefaults(
   });
   if (!member) return { error: "NOT_FOUND", message: "Workspace not found" };
 
-  if (!isAdminOrOwner(member.role)) {
-    return { error: "FORBIDDEN", message: "Only admins and owners can set board defaults" };
-  }
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "access_settings");
+  if (refused) return refused;
 
   const defaults: BoardDefaultsDTO = { sections: data.sections };
 

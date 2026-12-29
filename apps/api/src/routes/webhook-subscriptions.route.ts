@@ -129,10 +129,11 @@ export default async function webhookSubscriptionsRoute(fastify: FastifyInstance
       const result = await deleteWebhookSubscription(
         fastify.prisma,
         conn.workspaceId,
+        conn.userId,
         request.params.endpointId,
       );
       if (isServiceError(result)) {
-        return reply.status(404).send({
+        return reply.status(result.error === "FORBIDDEN" ? 403 : 404).send({
           success: false,
           error: { code: result.error, message: result.message },
         });

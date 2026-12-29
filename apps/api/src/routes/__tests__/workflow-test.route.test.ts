@@ -7,7 +7,7 @@
  * - a draft the save would refuse is a 400 VALIDATION_ERROR naming its rule (the save's shape);
  * - a member without manage_workflows is refused with 403.
  */
-import { describe, it, beforeAll, afterAll } from "vitest";
+import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../../__tests__/setup.js";
 import workflowsRoute from "../workflows.route.js";
@@ -145,6 +145,34 @@ describe("POST /workflows/:workflowId/test", () => {
     expectRefused(res);
     expectNoLeak(res, world.secret, [foreign.id]);
     await expectUnchanged(snap);
+  });
+
+  it("a form answer outside the reach of the right is NOT_FOUND, one within it is tested (spec 088)", async () => {
+    const world = await seedTwoWorkspaces();
+    const workspaceId = world.a.workspace.id;
+    const workflow = await seedWorkflow(world, (await seedProject(workspaceId)).id);
+    const table = await prisma.baseTable.create({ data: { workspaceId, name: "Answers", createdById: world.a.owner.id } });
+    const { member } = world.a;
+    const role = await prisma.workspaceRole.create({
+      data: { workspaceId, name: `Own ${sfx()}`, capabilities: { view_projects: "workspace", manage_workflows: true, manage_form_submissions: "own" } },
+    });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId, userId: member.id }, data: { roleId: role.id } });
+    const answerTo = async (createdById: string) => {
+      const form = await prisma.form.create({
+        data: { workspaceId, name: "Form", slug: `form-${sfx()}`, tableId: table.id, fields: [], fieldMappings: {}, createdById },
+      });
+      const answer = await prisma.formSubmission.create({ data: { formId: form.id, values: {}, targetType: "none", targetId: "" } });
+      setActingUser(member);
+      const rule = { ...draft(), trigger: { type: "form.submitted", config: { formId: form.id } }, steps: [] };
+      return app.inject({
+        method: "POST",
+        url: `/workflows/${workflow.id}/test`,
+        payload: { rule, item: { kind: "submission", id: answer.id } },
+      });
+    };
+    const [foreign, own] = [await answerTo(world.a.owner.id), await answerTo(member.id)];
+    expect(foreign.statusCode, foreign.body).toBe(404);
+    expect(own.statusCode, own.body).not.toBe(404);
   });
 
   it("answers 400 VALIDATION_ERROR naming the rule when the draft is one the save would refuse", async () => {

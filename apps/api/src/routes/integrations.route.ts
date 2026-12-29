@@ -31,7 +31,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // POST /workspaces/:workspaceId/integrations
   fastify.post<{ Params: { workspaceId: string } }>(
     "/workspaces/:workspaceId/integrations",
-    { preHandler: [fastify.requirePermission("INTEGRATION", "CREATE"), requireCapability("manage_integrations")] },
+    { preHandler: [fastify.requirePermission("INTEGRATION", "VIEW"), requireCapability("manage_integrations")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as {
@@ -66,7 +66,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // PATCH /integrations/:integrationId
   fastify.patch<{ Params: { integrationId: string } }>(
     "/integrations/:integrationId",
-    { preHandler: fastify.requirePermission("INTEGRATION", "EDIT", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as {
@@ -96,7 +96,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // DELETE /integrations/:integrationId
   fastify.delete<{ Params: { integrationId: string } }>(
     "/integrations/:integrationId",
-    { preHandler: fastify.requirePermission("INTEGRATION", "DELETE", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await integrationService.deleteIntegration(
@@ -115,7 +115,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // POST /integrations/:integrationId/test
   fastify.post<{ Params: { integrationId: string } }>(
     "/integrations/:integrationId/test",
-    { preHandler: fastify.requirePermission("INTEGRATION", "EDIT", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await integrationService.testConnection(
@@ -124,7 +124,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
         request.user.id,
       );
       if (isServiceError(result)) {
-        const status = result.error === "NOT_FOUND" ? 404 : 500;
+        const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 500;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.send(success(result.data));
@@ -134,7 +134,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // POST /integrations/:integrationId/sync
   fastify.post<{ Params: { integrationId: string } }>(
     "/integrations/:integrationId/sync",
-    { preHandler: fastify.requirePermission("INTEGRATION", "EDIT", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await integrationService.syncIntegration(
@@ -143,7 +143,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
         request.user.id,
       );
       if (isServiceError(result)) {
-        const status = result.error === "NOT_FOUND" ? 404 : 500;
+        const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 500;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.send(success(result.data));
@@ -195,7 +195,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // POST /integrations/:integrationId/mappings
   fastify.post<{ Params: { integrationId: string } }>(
     "/integrations/:integrationId/mappings",
-    { preHandler: fastify.requirePermission("INTEGRATION", "EDIT", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as {
@@ -230,7 +230,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // PATCH /integrations/:integrationId/mappings/:mappingId
   fastify.patch<{ Params: { integrationId: string; mappingId: string } }>(
     "/integrations/:integrationId/mappings/:mappingId",
-    { preHandler: fastify.requirePermission("INTEGRATION", "EDIT", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as {
@@ -262,7 +262,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // DELETE /integrations/:integrationId/mappings/:mappingId
   fastify.delete<{ Params: { integrationId: string; mappingId: string } }>(
     "/integrations/:integrationId/mappings/:mappingId",
-    { preHandler: fastify.requirePermission("INTEGRATION", "DELETE", (req) => (req.params as Record<string, string>)["integrationId"]) },
+    { preHandler: fastify.requirePermission("INTEGRATION", "VIEW", (req) => (req.params as Record<string, string>)["integrationId"]) },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const result = await integrationService.deleteMapping(
@@ -303,7 +303,7 @@ export default async function integrationsRoute(fastify: FastifyInstance) {
   // POST /workspaces/:workspaceId/webhook-endpoints
   fastify.post<{ Params: { workspaceId: string } }>(
     "/workspaces/:workspaceId/webhook-endpoints",
-    { preHandler: [fastify.requirePermission("INTEGRATION", "CREATE"), requireCapability("manage_integrations")] },
+    { preHandler: [fastify.requirePermission("INTEGRATION", "VIEW"), requireCapability("manage_integrations")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const body = request.body as {

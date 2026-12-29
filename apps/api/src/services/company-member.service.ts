@@ -1,13 +1,16 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import type {
   AddCompanyMemberInput,
   CompanyMemberDTO,
   CompanyMemberRole,
+  ConfirmLeavingInput,
   UpdateCompanyMemberInput,
 } from "@axon/shared-types";
 import type { DetailedError } from "../lib/service-result.js";
 import { archiveUser } from "./admin/user-archival.service.js";
+import { isLastAdministrator } from "./installation.service.js";
+import { leaveWithWorkspaces, refuseLeaving, takeOverWorkspaces, type LeaveCompanyRefusal } from "./leave-company.service.js";
 import { projectAccessChanged, workspacesReachedByCompany } from "./project-access/index.js";
 import { getVisiblePeopleOfCompany, seesPerson, withoutAddress } from "./visible-people.service.js";
 import {
@@ -60,7 +63,7 @@ const OWNER_ROLE_REFUSAL: ServiceError = {
  * Where the company is the whole installation, taking somebody out of it takes away everything (spec 081,
  * FR-025): they are archived, which ends their sessions, connections and assistants, and is undone by
  * an administrator in the list of users. Not on the cloud, and not for somebody who is still in another company.
- * Returns the refusal, or null.
+ * Returns the refusal, or whether the person was archived: then the memberships in workspaces ended with the account.
  */
 async function endAccount(
   prisma: PrismaClient,
@@ -68,8 +71,8 @@ async function endAccount(
   companyId: string,
   userId: string,
   actorId: string,
-): Promise<ServiceError | null> {
-  if (!(await isOnlyCompany(prisma, companyId, userId))) return null;
+): Promise<ServiceError | { archived: boolean }> {
+  if (!(await isOnlyCompany(prisma, companyId, userId))) return { archived: false };
   if (actorId === userId) {
     return { error: "CONFLICT", message: "To leave this installation, close your account in your account settings" };
   }
@@ -78,7 +81,30 @@ async function endAccount(
     select: { id: true, email: true, name: true },
   });
   const result = await archiveUser(prisma, userId, { reassignments: [] }, actor, undefined, redis);
-  return "error" in result ? { error: "CONFLICT", message: result.message } : null;
+  return "error" in result ? { error: "CONFLICT", message: result.message } : { archived: true };
+}
+
+/** Ends a membership of the company with those of its workspaces, after the list of them was confirmed (spec 088). */
+async function endMembership<T>(
+  prisma: PrismaClient,
+  redis: Redis | null,
+  leaving: Parameters<typeof refuseLeaving>[1],
+  change: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<{ value: T } | ServiceError | LeaveCompanyRefusal> {
+  const { companyId, userId, actorId } = leaving;
+  // Somebody who cannot leave this installation is not asked about its workspaces first.
+  const cannotLeave = actorId === userId && (await isOnlyCompany(prisma, companyId, userId));
+  const refusal = cannotLeave ? null : await refuseLeaving(prisma, leaving);
+  if (refusal) return refusal;
+  if (await isOnlyCompany(prisma, companyId, userId)) {
+    // Asked before the workspaces change hands: this account cannot end at all.
+    const person = await prisma.user.findUnique({ where: { id: userId }, select: { isSystemAdmin: true } });
+    if (person?.isSystemAdmin && (await isLastAdministrator(prisma, userId))) return { error: "CONFLICT", message: "The last administrator of the installation cannot be removed" };
+    await takeOverWorkspaces(prisma, leaving);
+  }
+  const account = await endAccount(prisma, redis, companyId, userId, actorId);
+  if ("error" in account) return account;
+  return account.archived ? { value: await prisma.$transaction(change) } : leaveWithWorkspaces(prisma, leaving, change);
 }
 
 async function isOnlyCompany(prisma: PrismaClient, companyId: string, userId: string): Promise<boolean> {
@@ -195,7 +221,7 @@ export async function updateMember(
   input: UpdateCompanyMemberInput,
   actorId: string,
   redis: Redis | null = null,
-): Promise<ServiceOk<CompanyMemberDTO> | ServiceError> {
+): Promise<ServiceOk<CompanyMemberDTO> | ServiceError | LeaveCompanyRefusal> {
   const role = await callerRole(prisma, companyId, actorId);
   if (!isAdminOrOwner(role)) return { error: "FORBIDDEN", message: "Requires Company ADMIN or OWNER" };
 
@@ -239,15 +265,11 @@ export async function updateMember(
     }
   }
 
-  if (input.isActive === false && existing.isActive) {
-    const refusal = await endAccount(prisma, redis, companyId, targetUserId, actorId);
-    if (refusal) return refusal;
-  }
   if (input.isActive === true && existing.user.deletedAt && isOwnInstallation()) {
     return { error: "CONFLICT", message: "This person was removed. An administrator can restore them in the list of users." };
   }
 
-  const updated = await prisma.$transaction(async (tx) => {
+  const change = async (tx: Prisma.TransactionClient) => {
     const row = await tx.companyMember.update({
       where: { companyId_userId: { companyId, userId: targetUserId } },
       data: {
@@ -260,9 +282,13 @@ export async function updateMember(
       await revokeOwnerAdministratorIfNoLongerOwner(tx, targetUserId);
     }
     return row;
-  });
+  };
+  const saved = input.isActive === false && existing.isActive
+    ? await endMembership(prisma, redis, { companyId, userId: targetUserId, actorId, actorOwnsCompany: role === "OWNER", confirm: input }, change)
+    : { value: await prisma.$transaction(change) };
+  if ("error" in saved) return saved;
   await scheduleSeatSync(companyId);
-  return { data: await toDTO(prisma, updated) };
+  return { data: await toDTO(prisma, saved.value) };
 }
 
 export async function removeMember(
@@ -271,7 +297,8 @@ export async function removeMember(
   targetUserId: string,
   actorId: string,
   redis: Redis | null = null,
-): Promise<ServiceOk<{ ok: true }> | ServiceError> {
+  confirm: ConfirmLeavingInput = {},
+): Promise<ServiceOk<{ ok: true }> | ServiceError | LeaveCompanyRefusal> {
   const role = await callerRole(prisma, companyId, actorId);
   if (!isAdminOrOwner(role)) return { error: "FORBIDDEN", message: "Requires Company ADMIN or OWNER" };
 
@@ -280,6 +307,17 @@ export async function removeMember(
     include: { user: { select: { clerkId: true } } },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Member not found" };
+
+  // Removing an OWNER is the OWNER's decision (spec 078 phase 8, R35): an
+  // ADMIN cannot remove an owner — themselves or anyone else — nor withdraw
+  // an owner's invitation. The LAST_OWNER guard below still stops any owner
+  // removal that would orphan the company.
+  if (existing.role === "OWNER" && role !== "OWNER") {
+    return {
+      error: "FORBIDDEN",
+      message: "Only the company OWNER can remove an owner",
+    };
+  }
 
   // A still-PENDING invite is withdrawn, not deactivated (spec 078 phase 8):
   // the row is removed, the token dies with it, an orphaned placeholder user
@@ -294,16 +332,6 @@ export async function removeMember(
     return { data: { ok: true } };
   }
 
-  // Removing an OWNER is the OWNER's decision (spec 078 phase 8, R35): an
-  // ADMIN cannot remove an owner — themselves or anyone else. The LAST_OWNER
-  // guard below still stops any owner removal that would orphan the company.
-  if (existing.role === "OWNER" && role !== "OWNER") {
-    return {
-      error: "FORBIDDEN",
-      message: "Only the company OWNER can remove an owner",
-    };
-  }
-
   if (existing.role === "OWNER") {
     const otherOwners = await prisma.companyMember.count({
       where: { companyId, role: "OWNER", isActive: true, userId: { not: targetUserId } },
@@ -311,10 +339,8 @@ export async function removeMember(
     if (otherOwners === 0) return { error: "LAST_OWNER", message: "Cannot remove the last OWNER" };
   }
 
-  const refusal = await endAccount(prisma, redis, companyId, targetUserId, actorId);
-  if (refusal) return refusal;
-
-  await prisma.$transaction(async (tx) => {
+  const leaving = { companyId, userId: targetUserId, actorId, actorOwnsCompany: role === "OWNER", confirm };
+  const saved = await endMembership(prisma, redis, leaving, async (tx) => {
     await tx.companyMember.update({
       where: { companyId_userId: { companyId, userId: targetUserId } },
       data: { isActive: false },
@@ -323,6 +349,7 @@ export async function removeMember(
       await revokeOwnerAdministratorIfNoLongerOwner(tx, targetUserId);
     }
   });
+  if ("error" in saved) return saved;
   for (const workspaceId of await workspacesReachedByCompany(prisma, companyId)) await projectAccessChanged({ workspaceId });
   await scheduleSeatSync(companyId);
   return { data: { ok: true } };
@@ -345,7 +372,8 @@ export async function leaveCompany(
   prisma: PrismaClient,
   companyId: string,
   userId: string,
-): Promise<ServiceOk<{ ok: true }> | ServiceError> {
+  confirm: ConfirmLeavingInput = {},
+): Promise<ServiceOk<{ ok: true }> | ServiceError | LeaveCompanyRefusal> {
   const company = await prisma.company.findFirst({
     where: { id: companyId, deletedAt: null },
     select: { id: true },
@@ -373,13 +401,10 @@ export async function leaveCompany(
     }
   }
 
-  const refusal = await endAccount(prisma, null, companyId, userId, userId);
-  if (refusal) return refusal;
-
-  await prisma.companyMember.update({
-    where: { companyId_userId: { companyId, userId } },
-    data: { isActive: false },
-  });
+  const saved = await endMembership(prisma, null, { companyId, userId, actorId: userId, actorOwnsCompany: false, confirm }, (tx) =>
+    tx.companyMember.update({ where: { companyId_userId: { companyId, userId } }, data: { isActive: false } }),
+  );
+  if ("error" in saved) return saved;
   for (const workspaceId of await workspacesReachedByCompany(prisma, companyId)) await projectAccessChanged({ workspaceId });
   await scheduleSeatSync(companyId);
   return { data: { ok: true } };
@@ -423,6 +448,9 @@ async function issueCompanyInvite(
     const existing = await prisma.companyMember.findUnique({
       where: { companyId_userId: { companyId, userId: user.id } },
     });
+    // A new role over an open invitation for an owner takes the owner role away, like changing it would.
+    const invitedAsOwner = existing?.role === "OWNER" && existing.inviteTokenHash !== null;
+    if (invitedAsOwner && (await callerRole(prisma, companyId, actorId)) !== "OWNER") return OWNER_ROLE_REFUSAL;
     if (existing && !existing.isActive) {
       const adding = await countSeatCapAdds(prisma, companyId, { addUserIds: [user.id] });
       if (adding > 0) {

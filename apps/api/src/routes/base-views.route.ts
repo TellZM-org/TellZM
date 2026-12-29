@@ -47,18 +47,6 @@ function statusFor(code: string): number {
   return 400;
 }
 
-async function getUserRole(
-  prisma: FastifyInstance["prisma"],
-  workspaceId: string,
-  userId: string,
-): Promise<string> {
-  const member = await prisma.workspaceMember.findFirst({
-    where: { workspaceId, userId, isActive: true, workspace: { deletedAt: null } },
-    select: { role: true },
-  });
-  return member?.role ?? "GUEST";
-}
-
 export default async function baseViewsRoute(fastify: FastifyInstance) {
   // ─── Tenancy guard — runs before every member-class route in this plugin ───
   //
@@ -198,19 +186,7 @@ export default async function baseViewsRoute(fastify: FastifyInstance) {
     "/base-views/:viewId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      // Fetch the view to find its workspace, then look up role
-      const existing = await fastify.prisma.baseView.findUnique({
-        where: { id: request.params.viewId },
-        select: { workspaceId: true },
-      });
-      if (!existing) return reply.status(404).send(error("NOT_FOUND", "View not found"));
-      const role = await getUserRole(fastify.prisma, existing.workspaceId, request.user.id);
-      const result = await viewService.deleteView(
-        fastify.prisma,
-        request.params.viewId,
-        request.user.id,
-        role,
-      );
+      const result = await viewService.deleteView(fastify.prisma, request.params.viewId, request.user.id);
       if (isServiceError(result))
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       if (result.data.privacy === "workspace") {

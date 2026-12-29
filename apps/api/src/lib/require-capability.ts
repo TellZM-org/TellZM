@@ -1,5 +1,6 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
 import { hasCapability } from "../services/permission-resolver.service.js";
+import { capabilityName, type PlainCapability, type ReachCapability } from "@axon/shared-types";
 import { error } from "./response.js";
 
 type WorkspaceResolver = (request: FastifyRequest) => Promise<string | null> | string | null;
@@ -17,10 +18,14 @@ function defaultResolver(request: FastifyRequest): string | null {
   return params?.["workspaceId"] ?? null;
 }
 
+type CapabilityArgument = PlainCapability | { capability: ReachCapability; anyReach: string };
+
+/** A right with a reach is asked by workspaceGuard, which knows whose thing it is; here only with the reason why it has no meaning. */
 export function requireCapability(
-  capability: string,
+  right: CapabilityArgument,
   resolveWorkspace: WorkspaceResolver = defaultResolver,
 ) {
+  const capability = typeof right === "string" ? right : right.capability;
   return async function (request: FastifyRequest, reply: FastifyReply) {
     if (!request.user) {
       return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
@@ -42,7 +47,7 @@ export function requireCapability(
 
     if (!allowed) {
       return reply.status(403).send(
-        error("FORBIDDEN", `Missing capability: ${capability}`),
+        error("FORBIDDEN", `Your role does not include "${capabilityName(capability)}".`),
       );
     }
   };

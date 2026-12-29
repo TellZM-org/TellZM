@@ -265,7 +265,7 @@ async function seedCase() {
   // assignee id, exactly how the executor resolves it.
   const bForm = await prisma.form.create({
     data: {
-      workspaceId: world.b.workspace.id, slug: `ba-${s}`, name: "B automation form",
+      workspaceId: world.b.workspace.id, slug: `ba-${s}`, name: "B automation form", status: "published",
       tableId: bTable.id,
       fields: json([
         { key: "name", type: "text", label: "Name", required: false },

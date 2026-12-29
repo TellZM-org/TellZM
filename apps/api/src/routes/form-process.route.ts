@@ -74,9 +74,9 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
       "GET /workspaces/:workspaceId/form-process-instances": { capability: "view_processes" },
       "GET /workspaces/:workspaceId/form-process-instances/export.csv": { capability: "view_processes" },
       "POST /form-process-templates/:templateId/trigger": { capability: "trigger_processes" },
-      "POST /form-process-instances/:instanceId/cancel": { capability: "manage_process_status" },
+      "POST /form-process-templates/:templateId/simulate": { capability: "view_processes" },
+      "POST /form-process-instances/:instanceId/cancel": { capability: "manage_process_status", anyReach: "the service asks act_on_process_stages for the run itself (cancelInstanceBy)" },
       "GET /workspaces/:workspaceId/form-process-instances/:instanceId/document.pdf": { capability: "view_processes" },
-      "POST /form-process-instances/:instanceId/comments": { capability: "edit_processes" },
     },
     except: [
       "GET /me/form-process-instances",
@@ -575,7 +575,7 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     "/form-process-instances/:instanceId/cancel",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await engineService.cancelInstance(fastify.prisma, request.params.instanceId);
+      const result = await engineService.cancelInstanceBy(fastify.prisma, request.params.instanceId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -668,6 +668,9 @@ export default async function formProcessRoutes(fastify: FastifyInstance) {
     "/form-process-instances/:instanceId/comments",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
+      // A note is for whoever may open the run, as with tasks.
+      const refusal = await engineService.requireInstanceReader(fastify.prisma, request.params.instanceId, request.user.id);
+      if (refusal) return reply.status(statusFor(refusal.error)).send(error(refusal.error, refusal.message));
       const result = await commentService.addInstanceComment(fastify.prisma, {
         instanceId: request.params.instanceId,
         nodeRef: request.body.nodeRef,

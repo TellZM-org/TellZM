@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { ProjectScope, TaskAccessVia } from "@axon/shared-types";
+import { mayWork, reachesAll, refusalText, type ProjectScope, type TaskAccessVia, type WorkPerson, type WorkRight } from "@axon/shared-types";
+import { noteRightAsked } from "../../lib/right-asked.js";
 import { decideOpenProjects, mayHaveAssignedTasks, opensProject } from "./decide.js";
-import { factsOf, loadAccessSnapshot, type AccessSnapshot } from "./facts.js";
+import { factsOf, loadAccessSnapshot, workPersonOf, type AccessSnapshot } from "./facts.js";
 
 // Who sees which project: what the rest of the program asks (spec 086, contracts/access-rule.md).
 // Everything that shows, finds, counts, sends or changes content of a project asks here. Nothing is kept between
@@ -27,10 +28,18 @@ export type ProjectAccess = {
 /** What a thing is about. Without project and task it is not project content and open to everybody who may read it. */
 export type About = { projectId?: string | null | undefined; taskId?: string | null | undefined };
 
-/** "read" lets guests in, "change" does not. */
-export type Purpose = "read" | "change";
+/**
+ * What somebody wants to do (spec 088, contracts/task-rights.md).
+ *   read       everybody to whom it is open, guests too
+ *   take_part  everybody but guests: commenting, watching, own time. Also for a caller that asks a right of its own; each
+ *              use stands with its reason in __tests__/take-part.guard.test.ts
+ *   a right    asked with its reach
+ */
+export type ProjectPurpose = "read" | "take_part" | Exclude<WorkRight, "edit_tasks" | "delete_tasks">;
+export type TaskPurpose = "read" | "take_part" | "create_tasks" | "edit_tasks" | "delete_tasks";
 
-export type AccessRefusal = { error: "NOT_FOUND" | "FORBIDDEN"; message: string; data?: undefined };
+/** `missing`: it is open, but the role does not reach it. */
+export type AccessRefusal = { error: "NOT_FOUND" | "FORBIDDEN"; message: string; missing?: WorkRight; data?: undefined };
 
 /**
  * The refusal of a thing that was found through its project or task: a comment of a closed task answers like a comment
@@ -60,6 +69,23 @@ export async function getProjectAccess(
   });
   const access = await accessFrom(db, snapshot, userId);
   return options.withDeleted === true ? { ...access, withDeleted: true } : access;
+}
+
+/** The same with one right of the person, read once: for a screen that shows lists and offers something new. */
+export async function getProjectAccessAndPerson(
+  db: Db,
+  userId: string,
+  workspaceId: string,
+  right: WorkRight,
+): Promise<{ access: ProjectAccess; person: WorkPerson | null }> {
+  noteRightAsked(right);
+  const snapshot = await loadAccessSnapshot(db, workspaceId, { userIds: [userId], right });
+  return { access: await accessFrom(db, snapshot, userId), person: workerOf(snapshot, userId) };
+}
+
+/** Null for a guest and for somebody who is no active member. */
+function workerOf(snapshot: AccessSnapshot, userId: string): WorkPerson | null {
+  return roleOf(snapshot, userId) === "GUEST" ? null : workPersonOf(snapshot, userId);
 }
 
 async function accessFrom(db: Db, snapshot: AccessSnapshot, userId: string): Promise<ProjectAccess> {
@@ -237,7 +263,7 @@ export async function openProject(
   db: Db,
   projectId: string,
   userId: string,
-  purpose: Purpose,
+  purpose: ProjectPurpose,
   options: { withDeleted?: true } = {},
 ): Promise<OpenedProject | AccessRefusal> {
   const missing: AccessRefusal = { error: "NOT_FOUND", message: "Project not found" };
@@ -246,18 +272,60 @@ export async function openProject(
     select: { id: true, workspaceId: true, deletedAt: true },
   });
   if (project === null || (project.deletedAt !== null && options.withDeleted !== true)) return missing;
+  const right = rightOf(purpose);
+  if (purpose === "take_part") noteRightAsked(purpose);
   const snapshot = await loadAccessSnapshot(db, project.workspaceId, {
     userIds: [userId],
     withDeletedProjects: options.withDeleted === true,
+    right,
   });
   const facts = factsOf(snapshot, userId);
   if (facts === null || !opensProject(facts, projectId)) return missing;
   const member = { userId, role: roleOf(snapshot, userId) };
-  if (purpose === "change" && member.role === "GUEST") return GUEST_REFUSED;
+  if (purpose !== "read" && member.role === "GUEST") return GUEST_REFUSED;
+  if (right !== undefined) {
+    const refusal = await refuseWork(snapshot, userId, right, () => projectOwners(db, projectId));
+    if (refusal !== null) return refusal;
+  }
   return { project: { id: project.id, workspaceId: project.workspaceId }, member };
 }
 
 const GUEST_REFUSED: AccessRefusal = { error: "FORBIDDEN", message: "Insufficient permissions" };
+
+function rightOf(purpose: ProjectPurpose | TaskPurpose): WorkRight | undefined {
+  return purpose === "read" || purpose === "take_part" ? undefined : purpose;
+}
+
+/** Null, or the refusal. Whose it is gets read only when the answer depends on it. */
+async function refuseWork(
+  snapshot: AccessSnapshot,
+  userId: string,
+  right: WorkRight,
+  belongsTo: () => Promise<Iterable<string | null>>,
+): Promise<AccessRefusal | null> {
+  noteRightAsked(right);
+  const person = workPersonOf(snapshot, userId);
+  if (person !== null) {
+    if (reachesAll(person, right)) return null;
+    if (person.scopes[right] !== "none" && mayWork(person, right, await belongsTo())) return null;
+  }
+  return { error: "FORBIDDEN", message: refusalText(right, person?.scopes[right] ?? "none"), missing: right };
+}
+
+async function projectOwners(db: Db, projectId: string): Promise<string[]> {
+  const owners = await db.projectMember.findMany({ where: { projectId, role: "OWNER" }, select: { userId: true } });
+  return owners.map((owner) => owner.userId);
+}
+
+/**
+ * The rights of a person for tasks, projects and sections of one workspace, once for many decisions: the project is
+ * known to be open, or the answer is for a screen. Null for somebody who is no active member; nothing for a guest.
+ */
+export async function getWorkPerson(db: Db, userId: string, workspaceId: string, right: WorkRight): Promise<WorkPerson | null> {
+  noteRightAsked(right);
+  const snapshot = await loadAccessSnapshot(db, workspaceId, { userIds: [userId], right });
+  return workerOf(snapshot, userId);
+}
 
 function roleOf(snapshot: AccessSnapshot, userId: string): MemberRole {
   return snapshot.people.get(userId)?.type ?? "GUEST";
@@ -272,9 +340,12 @@ const TASK_SELECT = {
   sectionId: true,
   parentTaskId: true,
   assigneeId: true,
+  creatorId: true,
   deletedAt: true,
   project: { select: { deletedAt: true } },
 } as const;
+
+type TaskRow = Prisma.TaskGetPayload<{ select: typeof TASK_SELECT }>;
 
 export type OpenedTask = {
   task: {
@@ -284,50 +355,128 @@ export type OpenedTask = {
     sectionId: string | null;
     parentTaskId: string | null;
     assigneeId: string | null;
+    creatorId: string;
   };
   member: { userId: string; role: MemberRole };
   /** "assignment": the project is closed; the person sees this task and those below it only. */
   via: TaskAccessVia;
+  /** Whether the role lets them change every task that is open to them. */
+  editsAll: boolean;
 };
+
+const NO_TASK: AccessRefusal = { error: "NOT_FOUND", message: "Task not found" };
 
 export async function openTask(
   db: Db,
   taskId: string,
   userId: string,
-  purpose: Purpose,
+  purpose: TaskPurpose,
   options: { withDeleted?: true } = {},
 ): Promise<OpenedTask | AccessRefusal> {
-  const missing: AccessRefusal = { error: "NOT_FOUND", message: "Task not found" };
   const row = await db.task.findUnique({ where: { id: taskId }, select: TASK_SELECT });
-  if (row === null) return missing;
-  if (options.withDeleted !== true && (row.deletedAt !== null || row.project.deletedAt !== null)) return missing;
+  if (row === null || !isLive(row, options)) return NO_TASK;
   const snapshot = await loadAccessSnapshot(db, row.workspaceId, {
     userIds: [userId],
     withDeletedProjects: options.withDeleted === true,
+    right: rightOf(purpose),
   });
+  return decideTask(db, snapshot, row, userId, purpose);
+}
+
+/** The same for many tasks: the person is loaded once for each workspace. Every id gets an answer. */
+export async function openTasks(
+  db: Db,
+  taskIds: readonly string[],
+  userId: string,
+  purpose: TaskPurpose,
+  options: { withDeleted?: true } = {},
+): Promise<Map<string, OpenedTask | AccessRefusal>> {
+  const rows = await db.task.findMany({ where: { id: { in: [...new Set(taskIds)] } }, select: TASK_SELECT });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const snapshots = new Map<string, AccessSnapshot>();
+  const opened = new Map<string, OpenedTask | AccessRefusal>();
+  let chains: Promise<Map<string, Set<string>>> | undefined;
+  const upwards = async (taskId: string) => (await (chains ??= assigneesAbove(db, rows.map((row) => row.id)))).get(taskId) ?? new Set<string>();
+  for (const taskId of taskIds) {
+    if (opened.has(taskId)) continue;
+    const row = byId.get(taskId);
+    if (row === undefined || !isLive(row, options)) {
+      opened.set(taskId, NO_TASK);
+      continue;
+    }
+    let snapshot = snapshots.get(row.workspaceId);
+    if (snapshot === undefined) {
+      snapshot = await loadAccessSnapshot(db, row.workspaceId, {
+        userIds: [userId],
+        withDeletedProjects: options.withDeleted === true,
+        right: rightOf(purpose),
+      });
+      snapshots.set(row.workspaceId, snapshot);
+    }
+    opened.set(taskId, await decideTask(db, snapshot, row, userId, purpose, upwards));
+  }
+  return opened;
+}
+
+function isLive(row: TaskRow, options: { withDeleted?: true }): boolean {
+  return options.withDeleted === true || (row.deletedAt === null && row.project.deletedAt === null);
+}
+
+/** First whether the task is open (spec 086), then whether the role reaches it (spec 088). */
+async function decideTask(
+  db: Db,
+  snapshot: AccessSnapshot,
+  row: TaskRow,
+  userId: string,
+  purpose: TaskPurpose,
+  /** For many tasks: one statement for all of them, and only when one of them needs it. */
+  upwardsOf: (taskId: string) => Promise<Set<string>> = (taskId) => assigneesUpwards(db, taskId),
+): Promise<OpenedTask | AccessRefusal> {
   const facts = factsOf(snapshot, userId);
-  if (facts === null) return missing;
+  if (facts === null) return NO_TASK;
+  let upwards: Set<string> | undefined;
+  const assignees = async () => (upwards ??= await upwardsOf(row.id));
   let via: TaskAccessVia;
   if (opensProject(facts, row.projectId)) via = "project";
-  else if (mayHaveAssignedTasks(facts) && (await assigneesUpwards(db, row.id)).has(userId)) via = "assignment";
-  else return missing;
+  else if (mayHaveAssignedTasks(facts) && (await assignees()).has(userId)) via = "assignment";
+  else return NO_TASK;
   const member = { userId, role: roleOf(snapshot, userId) };
-  if (purpose === "change" && member.role === "GUEST") return GUEST_REFUSED;
+  if (purpose !== "read" && member.role === "GUEST") return GUEST_REFUSED;
+  const right = rightOf(purpose);
+  if (purpose === "take_part") noteRightAsked(purpose);
+  if (right !== undefined) {
+    const refusal = await refuseWork(snapshot, userId, right, async () => {
+      if (right !== "edit_tasks") return [row.creatorId];
+      const direct = [row.creatorId, row.assigneeId];
+      const person = workPersonOf(snapshot, userId);
+      // Whoever works on a task works on the steps below it. Read only when the task itself does not decide.
+      return row.parentTaskId === null || (person !== null && mayWork(person, right, direct)) ? direct : [...direct, ...(await assignees())];
+    });
+    if (refusal !== null) return refusal;
+  }
   const { deletedAt: _deletedAt, project: _project, ...task } = row;
-  return { task, member, via };
+  const rights = workPersonOf(snapshot, userId);
+  return { task, member, via, editsAll: rights !== null && (rights.isWorkspaceOwner || rights.scopes.edit_tasks === "workspace") };
 }
 
 /** The assignees of a task and of every task above it. */
-async function assigneesUpwards(db: Db, taskId: string): Promise<Set<string>> {
-  const rows = await db.$queryRaw<{ assigneeId: string }[]>(Prisma.sql`
+export async function assigneesUpwards(db: Db, taskId: string): Promise<Set<string>> {
+  return (await assigneesAbove(db, [taskId])).get(taskId) ?? new Set();
+}
+
+/** The same for many tasks, in one statement. A task without any is missing in the answer. */
+async function assigneesAbove(db: Db, taskIds: readonly string[]): Promise<Map<string, Set<string>>> {
+  const rows = await db.$queryRaw<{ of: string; assigneeId: string }[]>(Prisma.sql`
     WITH RECURSIVE up AS (
-      SELECT t."id", t."parentTaskId", t."assigneeId" FROM "Task" t WHERE t."id" = ${taskId}
+      SELECT t."id" AS "of", t."id", t."parentTaskId", t."assigneeId" FROM "Task" t WHERE t."id" IN (${Prisma.join([...taskIds])})
       UNION
-      SELECT p."id", p."parentTaskId", p."assigneeId" FROM "Task" p JOIN up ON up."parentTaskId" = p."id"
+      SELECT up."of", p."id", p."parentTaskId", p."assigneeId" FROM "Task" p JOIN up ON up."parentTaskId" = p."id"
       WHERE p."deletedAt" IS NULL
     )
-    SELECT DISTINCT "assigneeId" FROM up WHERE "assigneeId" IS NOT NULL`);
-  return new Set(rows.map((row) => row.assigneeId));
+    SELECT DISTINCT "of", "assigneeId" FROM up WHERE "assigneeId" IS NOT NULL`);
+  const found = new Map<string, Set<string>>();
+  for (const { of, assigneeId } of rows) found.set(of, (found.get(of) ?? new Set()).add(assigneeId));
+  return found;
 }
 
 // ─── Several people, one thing: notifications, mentions, watchers ────────────

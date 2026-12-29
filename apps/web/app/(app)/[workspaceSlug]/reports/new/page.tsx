@@ -5,6 +5,9 @@ import { useParams, useRouter } from "next/navigation";
 import { Save, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import type { WidgetType, WidgetConfig } from "@axon/shared-types";
+import { ViewOnlyNotice } from "../../../../../src/components/ui/ViewOnlyNotice";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { errorText } from "../../../../../src/lib/api-client";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useCreateReport, useAddWidget } from "../../../../../src/hooks/useReports";
 import { useReportData } from "../../../../../src/hooks/useReportData";
@@ -25,6 +28,10 @@ export default function NewReportPage() {
 
   const [configWidgetId, setConfigWidgetId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // The widgets are added to the saved report, which asks the right to change reports as well.
+  const { isSuccess, hasCapability } = useMyCapabilities(workspaceId || undefined);
+  const refusal = isSuccess && !(hasCapability("create_reports") && hasCapability("manage_reports")) ? "Your role does not include making reports." : undefined;
 
   useEffect(() => {
     useReportEditorStore.getState().init(null, "");
@@ -54,6 +61,7 @@ export default function NewReportPage() {
 
   const handleSave = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       const name = store.reportName.trim() || "Untitled Report";
       const report = await createReport.mutateAsync({ name });
@@ -75,7 +83,8 @@ export default function NewReportPage() {
         });
       }
       router.push(`/${params!.workspaceSlug}/reports/${report.id}`);
-    } catch {
+    } catch (err) {
+      setSaveError(errorText(err, "The report was not saved. Try again."));
       setSaving(false);
     }
   };
@@ -103,13 +112,16 @@ export default function NewReportPage() {
         </div>
         <button
           onClick={() => void handleSave()}
-          disabled={saving || Object.keys(store.widgets).length === 0}
+          title={refusal}
+          disabled={saving || refusal !== undefined || Object.keys(store.widgets).length === 0}
           className="flex items-center gap-1.5 px-4 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover disabled:opacity-50"
         >
           <Save size={14} />
           {saving ? "Saving…" : "Save report"}
         </button>
       </div>
+      {refusal !== undefined && <ViewOnlyNotice what="page" reason={refusal} />}
+      {saveError !== null && <p role="alert" className="px-4 py-2 text-sm text-danger">{saveError}</p>}
 
       {/* Canvas + palette */}
       <div className="flex flex-1 min-h-0">

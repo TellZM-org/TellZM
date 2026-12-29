@@ -31,6 +31,7 @@ async function seed(): Promise<Fx> {
   const ws = await prisma.workspace.create({
     data: { name: "WS", slug: `ws-${rnd()}`, companyId: company.id, updatedAt: new Date() },
   });
+  await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: user.id, role: "OWNER" } });
   const table = await prisma.baseTable.create({
     data: { workspaceId: ws.id, name: "tbl", createdById: user.id, updatedAt: new Date() },
   });

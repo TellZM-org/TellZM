@@ -21,6 +21,7 @@ beforeEach(async () => {
   const company = await prisma.company.create({ data: { name: "Co", slug: `co-${rnd()}` } });
   const workspace = await prisma.workspace.create({ data: { name: "WS", slug: `ws-${rnd()}`, companyId: company.id } });
   userId = user.id;
+  await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId, role: "OWNER" } });
   const form = await createForm(prisma, workspace.id, userId, { name: "Order", fields: [field("title")] });
   if (!("data" in form) || !form.data) throw new Error("no form");
   ({ formId, tableId } = form.data);
@@ -64,6 +65,18 @@ describe("the columns of a form's table", () => {
     await updateForm(prisma, formId, { fields: [field("title", "text", { label: "Name" }), field("more")] });
     await updateForm(prisma, formId, { fields: [field("title", "text", { label: "Name" })] });
     expect(await names()).toEqual(["Name", "more"]);
+  });
+
+  it("a column of another table is not taken, renamed or filled", async () => {
+    const { workspaceId } = await prisma.baseTable.findUniqueOrThrow({ where: { id: tableId } });
+    const other = await prisma.baseTable.create({ data: { workspaceId, name: "Other", createdById: userId } });
+    const foreign = await prisma.baseField.create({ data: { tableId: other.id, name: "Salary", type: "text", config: { type: "text" }, position: 0 } });
+    const fieldMappings = [{ formFieldKey: "title", targetFieldId: foreign.id }];
+    await updateForm(prisma, formId, { fields: [field("title", "text", { label: "Changed" })], fieldMappings });
+    expect((await prisma.baseField.findUniqueOrThrow({ where: { id: foreign.id } })).name).toBe("Salary");
+    const own = new Set((await columns()).map((column) => column.id));
+    const mapped = (await prisma.form.findUniqueOrThrow({ where: { id: formId } })).fieldMappings as { targetFieldId: string }[];
+    expect(mapped.map(({ targetFieldId }) => own.has(targetFieldId))).toEqual([true]);
   });
 
   it("a column renamed in the table keeps that name while its field is not renamed", async () => {

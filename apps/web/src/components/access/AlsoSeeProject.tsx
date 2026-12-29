@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { ProjectAccessReason, ProjectPerson } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { PROJECT_ACCESS_HELP } from "../../lib/project-scope-words";
 
 const REASONS: Record<ProjectAccessReason, string> = {
@@ -37,7 +38,7 @@ export function AlsoSeeProject({ people, memberIds }: { people: Iterable<Project
         <ul className="mt-2 max-h-60 space-y-1 overflow-y-auto">
           {others.map((person) => (
             <li key={person.userId} className="text-xs text-text">
-              {person.name ?? person.email ?? "Person without a name"}
+              {personName(person)}
               <span className="text-text-muted">: {person.because.map((reason) => REASONS[reason]).join(", ")}</span>
             </li>
           ))}

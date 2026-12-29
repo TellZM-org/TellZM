@@ -11,6 +11,7 @@ import type {
   NumberTileData,
 } from "@axon/shared-types";
 import { getProjectAccess, openProjectIds } from "../../project-access/index.js";
+import { PERSON } from "../../../lib/person-select.js";
 
 export type MetricOptions = {
   /** Called with every project the figure is calculated from, also more than once. */
@@ -317,13 +318,13 @@ export async function queryProjectMetric(
           ...dateFilter,
           ...ddWhere,
         },
-        select: { assigneeId: true, assignee: { select: { name: true, email: true } } },
+        select: { assigneeId: true, assignee: { select: PERSON } },
       });
       const map = new Map<string, ChartSeries>();
       for (const t of tasks) {
         const key = t.assigneeId ?? "__unassigned__";
         const label = t.assigneeId
-          ? (t.assignee?.name ?? t.assignee?.email ?? key)
+          ? (t.assignee?.name ?? "Somebody")
           : "Unassigned";
         const existing = map.get(key);
         if (existing) existing.value++;
@@ -637,7 +638,7 @@ export async function queryProjectMetric(
           dueDate: true,
           status: true,
           updatedAt: true,
-          assignee: { select: { name: true, email: true } },
+          assignee: { select: PERSON },
         },
       });
 
@@ -650,7 +651,7 @@ export async function queryProjectMetric(
         const key = t.assigneeId!;
         const entry = assigneeMap.get(key) ?? {
           userId: key,
-          label: t.assignee?.name ?? t.assignee?.email ?? key,
+          label: t.assignee?.name ?? "Somebody",
           total: 0,
           met: 0,
         };
@@ -681,7 +682,7 @@ export async function queryProjectMetric(
         },
         select: {
           assigneeId: true,
-          assignee: { select: { name: true, email: true } },
+          assignee: { select: PERSON },
         },
       });
 
@@ -689,7 +690,7 @@ export async function queryProjectMetric(
       for (const t of tasks) {
         const key = t.assigneeId!;
         const entry = countMap.get(key) ?? {
-          name: t.assignee?.name ?? t.assignee?.email ?? key,
+          name: t.assignee?.name ?? "Somebody",
           value: 0,
         };
         entry.value++;

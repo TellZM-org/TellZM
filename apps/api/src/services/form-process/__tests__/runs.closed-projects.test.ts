@@ -73,7 +73,7 @@ async function finish(run: { instanceId: string; projectId: string }) {
 describe("a project stage", () => {
   it("can be finished by a holder who sees only their own projects", async () => {
     const run = await start();
-    expect(await openProject(prisma, run.projectId, w.lena.id, "change")).toHaveProperty("project");
+    expect(await openProject(prisma, run.projectId, w.lena.id, "take_part")).toHaveProperty("project");
     expect(await openProject(prisma, w.b.projectId, w.lena.id, "read")).toHaveProperty("error");
     await finish(run);
     expect(await prisma.formProcessInstance.findUnique({ where: { id: run.instanceId } })).toMatchObject({ status: "COMPLETED" });
@@ -177,6 +177,9 @@ describe("saving the stages", () => {
   const MISSING = { error: "NOT_FOUND", message: "Not found" };
 
   it("refuses the process of a closed project like a missing one, and keeps what is there", async () => {
+    // The records go into the table of a space.
+    const space = await prisma.space.findFirstOrThrow({ where: { tableId: w.tableId } });
+    await prisma.spaceRole.create({ data: { spaceId: space.id, subjectType: "user", subjectId: w.lena.id, role: "contributor" } });
     for (const id of [w.b.processId, "no-such-process"]) {
       expect(await createFromSpec(prisma, w.workspaceId, w.lena.id, spec(id, w.a.processId))).toEqual(MISSING);
       expect(await createFromSpec(prisma, w.workspaceId, w.lena.id, spec(w.a.processId, id))).toEqual(MISSING);

@@ -19,6 +19,7 @@ import type {
   CalendarRangeResponse,
   SubCalendarScope,
 } from "@axon/shared-types";
+import { capabilityToBool } from "@axon/shared-types";
 import { aggregateCallerGrant, canViewSubCalendar } from "./permissions.js";
 import {
   entitiesHiddenByCalendarFilter,
@@ -33,6 +34,7 @@ import {
 } from "./routine-projection.js";
 import type { MemberRole } from "@prisma/client";
 import { canOpen, getProjectAccess, projectWhere, taskWhere, type ProjectAccess } from "../project-access/index.js";
+import { getEffectiveCapabilities } from "../permission-resolver.service.js";
 import { nameOfRun, RUN_NAME_TEMPLATE } from "../form-process/run-projects.js";
 
 export type QueryRangeInput = {
@@ -106,15 +108,19 @@ export async function queryRange(
 
   const wantedKinds = new Set(input.sources?.length ? input.sources : ALL_KINDS);
   const want = (k: CalendarEntryKind) => wantedKinds.has(k);
+  // Runs of routines and processes only for people who may view them. Only these two wait for the answer: tasks and
+  // projects are most of a calendar, and waiting made the whole calendar slower (spec 088, walks.md).
+  const rights = want("routine_run") || want("form_instance") ? getEffectiveCapabilities(prisma, input.callerUserId, input.workspaceId) : null;
+  rights?.catch(() => undefined); // Awaited below; a missing workspace is reported before that.
+  const mayView = async (right: "view_routines" | "view_processes") =>
+    rights !== null && capabilityToBool((await rights).capabilities[right] ?? "none");
 
-  // Resolve workspace timezone.
-  const ws = await prisma.workspace.findUnique({
-    where: { id: input.workspaceId },
-    select: { id: true, timezone: true },
-  });
+  const [ws, access] = await Promise.all([
+    prisma.workspace.findUnique({ where: { id: input.workspaceId }, select: { id: true, timezone: true } }),
+    getProjectAccess(prisma, input.callerUserId, input.workspaceId),
+  ]);
   if (!ws) throw new Error("queryRange: workspace not found");
 
-  const access = await getProjectAccess(prisma, input.callerUserId, input.workspaceId);
   // In which calendars a closed project stands shows nowhere, not even by an assigned task that comes and goes.
   const openOnly = (ids: ReadonlySet<string>) => new Set([...ids].filter((projectId) => canOpen(access, { projectId })));
 
@@ -155,9 +161,9 @@ export async function queryRange(
     allowedRoutineIds = c;
   } else if (filterActive) {
     const [a, b, c] = await Promise.all([
-      entitiesHiddenByCalendarFilter(prisma, "PROJECT", input.subCalendars!),
-      entitiesHiddenByCalendarFilter(prisma, "PROCESS_INSTANCE", input.subCalendars!),
-      entitiesHiddenByCalendarFilter(prisma, "ROUTINE", input.subCalendars!),
+      entitiesHiddenByCalendarFilter(prisma, input.workspaceId, "PROJECT", input.subCalendars!),
+      entitiesHiddenByCalendarFilter(prisma, input.workspaceId, "PROCESS_INSTANCE", input.subCalendars!),
+      entitiesHiddenByCalendarFilter(prisma, input.workspaceId, "ROUTINE", input.subCalendars!),
     ]);
     hiddenProjectIds = openOnly(a);
     hiddenInstanceIds = b;
@@ -202,8 +208,12 @@ export async function queryRange(
     want("project")
       ? loadProjects(prisma, access, input, fromDate, toDate, allowedProjectIds, hiddenProjectIds, bucketAllowedProjectIds)
       : Promise.resolve([]),
-    want("routine_run") ? loadRoutineRuns(prisma, input, fromDate, toDate, allowedRoutineIds, hiddenRoutineIds) : Promise.resolve([]),
-    want("form_instance") ? loadFormInstances(prisma, access, input, fromDate, toDate, allowedInstanceIds, hiddenInstanceIds) : Promise.resolve([]),
+    want("routine_run")
+      ? mayView("view_routines").then((may) => (may ? loadRoutineRuns(prisma, input, fromDate, toDate, allowedRoutineIds, hiddenRoutineIds) : []))
+      : Promise.resolve([]),
+    want("form_instance")
+      ? mayView("view_processes").then((may) => (may ? loadFormInstances(prisma, access, input, fromDate, toDate, allowedInstanceIds, hiddenInstanceIds) : []))
+      : Promise.resolve([]),
     want("page") ? loadPageSchedules(prisma, access, input, fromDate, toDate) : Promise.resolve([]),
     want("calendar_event") ? loadSubCalendars(prisma, input) : Promise.resolve([]),
   ]);
@@ -620,6 +630,7 @@ async function loadRoutineRuns(
       scheduledAt: { gte: from, lte: to },
       routine: {
         workspaceId: input.workspaceId,
+        deletedAt: null,
         ...routineFilter,
         ...(input.projectId ? { id: "__never__" } : {}), // routines aren't project-scoped in v1
       },

@@ -18,7 +18,7 @@ export type ConvertEntryToTaskInput = {
 };
 
 export type ConvertEntryToTaskResult =
-  | { error: "NOT_FOUND"; message: string }
+  | { error: "NOT_FOUND" | "FORBIDDEN"; message: string }
   | { data: TaskRow };
 
 export async function convertEntryToTask(
@@ -59,8 +59,8 @@ export async function convertEntryToTask(
 
   // `projectId` comes from the body: the project must be open to the person and belong to this space's workspace, or a
   // caller could drop tasks into a project they do not see.
-  const opened = await openProject(prisma, input.projectId, input.userId, "change");
-  if ("error" in opened) return { error: "NOT_FOUND", message: "Project not found" };
+  const opened = await openProject(prisma, input.projectId, input.userId, "create_tasks");
+  if ("error" in opened) return opened;
   if (opened.project.workspaceId !== space.workspaceId) return { error: "NOT_FOUND", message: "Project not found" };
   if (input.sectionId) {
     const section = await prisma.section.findFirst({

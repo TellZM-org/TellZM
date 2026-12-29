@@ -58,14 +58,22 @@ vi.mock("../../entity-snapshot/mcp-versioned-tools.js", () => ({
   maybeSnapshotAfterMcpTool: vi.fn(async () => {}),
 }));
 
-// The GTD module (unused here) is replaced by one probe tool that refuses with
-// a plan error, so the plan-code paths run without a database.
+// The GTD module (unused here) is replaced by two probes: one refuses with a plan error, so the plan-code paths run
+// without a database, and one has no entry in tool-rights.ts, as a new tool that somebody forgot.
+const { forgottenHandler } = vi.hoisted(() => ({ forgottenHandler: vi.fn(async () => ({ ran: true })) }));
 vi.mock("../tools/gtd.tools.js", async () => {
   const { McpPlanError } = await import("../../../lib/mcp-errors.js");
   return {
     getGtdTools: () => [
       {
-        name: "plan_limited_probe",
+        name: "forgotten_probe",
+        description: "Test tool: nobody said which right it needs.",
+        requiredScope: "tasks.read",
+        inputSchema: { type: "object", properties: {} },
+        handler: forgottenHandler,
+      },
+      {
+        name: "list_gtd_items",
         description: "Test tool: always over its plan limit.",
         requiredScope: null,
         inputSchema: { type: "object", properties: {} },
@@ -240,14 +248,14 @@ describe("batch — gate + audit on every inner op", () => {
     const client = await connectClient(prisma, testConnection());
 
     const res = await callBatch(client, [
-      { tool: "plan_limited_probe", args: {} },
+      { tool: "list_gtd_items", args: {} },
       { tool: "whoami", args: {} },
     ]);
 
     const body = JSON.parse(res.content[0]!.text) as BatchBody;
     expect(body.results.map((r) => r.code ?? "ok")).toEqual(["PLAN_LIMIT_EXCEEDED", "ok"]);
     expect(body.results[0]!.details).toEqual({ limit: 3 });
-    expect(auditOf("plan_limited_probe")).toMatchObject({ resultStatus: "forbidden", errorCode: "PLAN_LIMIT_EXCEEDED" });
+    expect(auditOf("list_gtd_items")).toMatchObject({ resultStatus: "forbidden", errorCode: "PLAN_LIMIT_EXCEEDED" });
   });
 
   it("atomic mode aborts with the inner op's own code and details, not a guessed one", async () => {
@@ -257,7 +265,7 @@ describe("batch — gate + audit on every inner op", () => {
     const res = await callBatch(
       client,
       [
-        { tool: "plan_limited_probe", args: {} },
+        { tool: "list_gtd_items", args: {} },
         { tool: "whoami", args: {} },
       ],
       { mode: "atomic" },
@@ -269,7 +277,7 @@ describe("batch — gate + audit on every inner op", () => {
     // The batch stopped at the first refusal.
     expect(userFindUnique).not.toHaveBeenCalled();
     // The op's row says why; batch's own row says it aborted.
-    expect(auditOf("plan_limited_probe")).toMatchObject({ resultStatus: "forbidden", errorCode: "PLAN_LIMIT_EXCEEDED" });
+    expect(auditOf("list_gtd_items")).toMatchObject({ resultStatus: "forbidden", errorCode: "PLAN_LIMIT_EXCEEDED" });
     expect(auditOf("batch")).toMatchObject({ resultStatus: "error", errorCode: "BATCH_ABORTED" });
   });
 
@@ -325,6 +333,27 @@ describe("batch — gate + audit on every inner op", () => {
     expect(res.isError).toBe(true);
     expect(res._meta?.error?.code).toBe("MCP_DISABLED_ROLE");
     expect(userFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tool without an entry in tool-rights.ts", () => {
+  it("is refused for everybody, on every way in, and never runs", async () => {
+    const { prisma } = makePrisma();
+    const client = await connectClient(prisma, testConnection());
+    const message = "This tool is not available: it does not say which right it needs.";
+    const operations = [{ tool: "forgotten_probe", args: {} }];
+
+    const direct = (await client.callTool({ name: "forgotten_probe", arguments: {} })) as CallResult;
+    expect(direct._meta?.error).toMatchObject({ code: "FORBIDDEN", message });
+    expect(auditOf("forgotten_probe")).toMatchObject({ resultStatus: "forbidden", errorCode: "TOOL_RIGHT_MISSING" });
+    for (const name of ["batch", "query"]) {
+      const res = (await client.callTool({ name, arguments: { operations } })) as CallResult;
+      const body = JSON.parse(res.content[0]!.text) as BatchBody;
+      expect(body.results[0], name).toMatchObject({ status: "error", code: "FORBIDDEN", error: message });
+    }
+    const dry = JSON.parse((await callBatch(client, operations, { dry_run: true })).content[0]!.text) as DryRunBody;
+    expect(dry.operations[0]).toMatchObject({ valid: false, code: "FORBIDDEN" });
+    expect(forgottenHandler).not.toHaveBeenCalled();
   });
 });
 
@@ -393,7 +422,7 @@ describe("direct CallTool — the same pipeline", () => {
     const { prisma } = makePrisma();
     const client = await connectClient(prisma, testConnection());
 
-    const res = (await client.callTool({ name: "plan_limited_probe", arguments: {} })) as CallResult;
+    const res = (await client.callTool({ name: "list_gtd_items", arguments: {} })) as CallResult;
 
     expect(res._meta?.error?.code).toBe("PLAN_LIMIT_EXCEEDED");
     expect(res._meta?.error?.details).toEqual({ limit: 3 });

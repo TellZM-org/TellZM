@@ -24,7 +24,7 @@
  * row — the token dies with it and seats are re-synced.
  */
 import { createHash, randomBytes } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Redis } from "ioredis";
 import {
   INVITE_ACCOUNT_EXISTS,
@@ -38,6 +38,8 @@ import {
 import { normalizeEmail } from "../lib/normalize-email.js";
 import { scheduleSeatSync } from "../edition/entitlements.js";
 import { isOwnInstallation } from "./installation.service.js";
+import { forgetMember, moveMembership } from "./forget-member.js";
+import { logRoleAudit } from "./role.service.js";
 import { projectAccessChanged } from "./project-access/index.js";
 import { registerAttempt } from "./auth/attempt-limit.service.js";
 import { hashPassword, validateNewPassword } from "./auth/password.service.js";
@@ -258,22 +260,40 @@ async function syncWorkspaceCompanySeatsById(db: Db, workspaceId: string): Promi
  * A placeholder user with NO membership at all is an invite artifact — the
  * email address was only ever referenced by this invitation. Remove it.
  * Real users are never touched, whatever their membership state.
+ *
+ * Call it after the commit that ended the invitation: somebody who is still named elsewhere (a routine, a process, an
+ * approval) cannot be deleted, and inside a transaction that refusal would undo everything. The person then stays,
+ * without any access.
  */
-export async function removeOrphanedPlaceholderUser(db: Db, userId: string): Promise<boolean> {
-  const user = await db.user.findUnique({
+export async function removeOrphanedPlaceholderUser(prisma: PrismaClient, userId: string): Promise<boolean> {
+  const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, clerkId: true },
   });
   if (!user || !user.clerkId.startsWith("placeholder_")) return false;
   const [wsCount, coCount, ownedWorkflows] = await Promise.all([
-    db.workspaceMember.count({ where: { userId } }),
-    db.companyMember.count({ where: { userId } }),
+    prisma.workspaceMember.count({ where: { userId } }),
+    prisma.companyMember.count({ where: { userId } }),
     // A workflow owner is restricted from deletion (spec 080, R6); such a user is left in place.
-    db.workflow.count({ where: { ownerId: userId } }),
+    prisma.workflow.count({ where: { ownerId: userId } }),
   ]);
   if (wsCount > 0 || coCount > 0 || ownedWorkflows > 0) return false;
-  await db.user.delete({ where: { id: userId } });
-  return true;
+  try {
+    // Not if they accepted, or were invited again, a moment ago.
+    const { count } = await prisma.user.deleteMany({
+      where: { id: userId, clerkId: user.clerkId, memberships: { none: {} }, companyMemberships: { none: {} } },
+    });
+    return count === 1;
+  } catch (err) {
+    if (isStillNamed(err)) return false;
+    throw err;
+  }
+}
+
+/** A refused foreign key. PostgreSQL 18 has a code of its own for it, which Prisma does not translate. */
+function isStillNamed(err: unknown): boolean {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) return err.code === "P2003" || err.code === "P2014";
+  return err instanceof Prisma.PrismaClientUnknownRequestError && err.message.includes("23001");
 }
 
 // Fields cleared when a pending invite becomes an accepted membership.
@@ -352,6 +372,19 @@ async function joinCompanyOfWorkspace(
   }
 }
 
+/** Deletes open invitations to workspaces, with what was prepared for the person there. Returns how many. */
+export async function endWorkspaceInvites(tx: Prisma.TransactionClient, where: Prisma.WorkspaceMemberWhereInput): Promise<number> {
+  let deleted = 0;
+  const ended = await tx.workspaceMember.findMany({ where, select: { id: true, userId: true, workspaceId: true, joinedAt: true } });
+  for (const { id, userId, workspaceId, joinedAt } of ended) {
+    const { count } = await tx.workspaceMember.deleteMany({ where: { AND: [{ id }, where] } });
+    if (count === 0) continue;
+    await forgetMember(tx, workspaceId, userId, { since: joinedAt });
+    deleted += count;
+  }
+  return deleted;
+}
+
 /**
  * First sign-in acceptance: when a real, verified identity is linked to a
  * row that holds pending invitations, signing up with the invited address
@@ -359,7 +392,7 @@ async function joinCompanyOfWorkspace(
  * provider's user.created merge). Returns how many memberships were accepted.
  */
 export async function acceptPendingInvitesForUser(
-  db: Db,
+  db: Prisma.TransactionClient,
   userId: string,
   now: Date = new Date(),
 ): Promise<number> {
@@ -369,7 +402,7 @@ export async function acceptPendingInvitesForUser(
   // placeholder's pending row is `isActive: true`, so leaving it in place
   // would hand the new account a working membership from a dead invite.
   const expired = { ...tokened, inviteExpiresAt: { not: null, lt: now } };
-  await db.workspaceMember.deleteMany({ where: { userId, ...expired } });
+  await endWorkspaceInvites(db, { userId, ...expired });
   await db.companyMember.deleteMany({ where: { userId, ...expired } });
 
   const joins = await pendingWorkspaceJoins(db, userId, now);
@@ -445,17 +478,18 @@ async function acceptWorkspaceInvite(
         data: { ...WORKSPACE_ACCEPTED_FIELDS },
       });
     } else {
-      // Placeholder invite: move the membership to the caller's row, then
-      // drop the placeholder user if nothing else references it.
+      // Placeholder invite: the membership goes to the caller, with the teams
+      // and roles that were prepared for them.
       await tx.workspaceMember.update({
         where: { id: invite.id },
         data: { ...WORKSPACE_ACCEPTED_FIELDS, userId: caller.id },
       });
-      await removeOrphanedPlaceholderUser(tx, placeholderId);
+      await moveMembership(tx, invite.workspaceId, placeholderId, caller.id);
     }
     await joinInvitedProjects(tx, [invite.id]);
     await joinCompanyOfWorkspace(tx, invite.workspaceId, caller.id);
   });
+  if (placeholderId !== caller.id) await removeOrphanedPlaceholderUser(prisma, placeholderId);
   await projectAccessChanged({ workspaceId: invite.workspaceId });
   await syncWorkspaceCompanySeatsById(prisma, invite.workspaceId);
   // Spec 080 (T116): the accepted row is the join. Published after the transaction above has committed.
@@ -512,9 +546,9 @@ async function acceptCompanyInvite(
         where: { id: invite.id },
         data: { ...COMPANY_ACCEPTED_FIELDS, userId: caller.id },
       });
-      await removeOrphanedPlaceholderUser(tx, placeholderId);
     }
   });
+  if (placeholderId !== caller.id) await removeOrphanedPlaceholderUser(prisma, placeholderId);
   await scheduleSeatSync(invite.companyId);
   return null;
 }
@@ -564,18 +598,15 @@ export async function declineInvite(
 
   if (lookup.kind === "workspace") {
     const invite = lookup.invite;
-    await prisma.$transaction(async (tx) => {
-      await tx.workspaceMember.delete({ where: { id: invite.id } });
-      await removeOrphanedPlaceholderUser(tx, invite.userId);
-    });
+    await prisma.$transaction((tx) => endWorkspaceInvites(tx, { id: invite.id }));
+    await removeOrphanedPlaceholderUser(prisma, invite.userId);
+    await projectAccessChanged({ workspaceId: invite.workspaceId });
     await syncWorkspaceCompanySeatsById(prisma, invite.workspaceId);
     return { ok: true, inviteType: "workspace" };
   }
   const invite = lookup.invite;
-  await prisma.$transaction(async (tx) => {
-    await tx.companyMember.delete({ where: { id: invite.id } });
-    await removeOrphanedPlaceholderUser(tx, invite.userId);
-  });
+  await prisma.companyMember.delete({ where: { id: invite.id } });
+  await removeOrphanedPlaceholderUser(prisma, invite.userId);
   await scheduleSeatSync(invite.companyId);
   return { ok: true, inviteType: "company" };
 }
@@ -591,18 +622,24 @@ export async function withdrawWorkspaceInvite(
   prisma: PrismaClient,
   workspaceId: string,
   memberId: string,
+  actorId: string,
 ): Promise<{ ok: true } | InviteServiceError> {
   const member = await prisma.workspaceMember.findFirst({
     where: { id: memberId, workspaceId },
-    select: { id: true, userId: true, inviteTokenHash: true, user: { select: { clerkId: true } } },
+    select: { id: true, userId: true, role: true, roleId: true, inviteTokenHash: true, user: { select: { clerkId: true } } },
   });
   if (!member) return { error: "NOT_FOUND", message: "Member not found" };
   if (!isPendingInvite(member)) {
     return { error: "NOT_PENDING", message: "This is not a pending invite — use delete or deactivate" };
   }
-  await prisma.$transaction(async (tx) => {
-    await tx.workspaceMember.delete({ where: { id: member.id } });
-    await removeOrphanedPlaceholderUser(tx, member.userId);
+  await prisma.$transaction((tx) => endWorkspaceInvites(tx, { id: member.id }));
+  await removeOrphanedPlaceholderUser(prisma, member.userId);
+  await projectAccessChanged({ workspaceId });
+  await logRoleAudit(prisma, workspaceId, actorId, "invite_withdrawn", {
+    roleId: member.roleId ?? undefined,
+    targetType: "user",
+    targetId: member.userId,
+    before: { type: member.role },
   });
   await syncWorkspaceCompanySeatsById(prisma, workspaceId);
   return { ok: true };
@@ -621,10 +658,8 @@ export async function withdrawCompanyInvite(
   if (!isPendingInvite(member)) {
     return { error: "NOT_PENDING", message: "This is not a pending invite — use remove instead" };
   }
-  await prisma.$transaction(async (tx) => {
-    await tx.companyMember.delete({ where: { id: member.id } });
-    await removeOrphanedPlaceholderUser(tx, member.userId);
-  });
+  await prisma.companyMember.delete({ where: { id: member.id } });
+  await removeOrphanedPlaceholderUser(prisma, member.userId);
   await scheduleSeatSync(companyId);
   return { ok: true };
 }
@@ -711,7 +746,7 @@ async function switchOffOtherMemberships(
 ): Promise<void> {
   const others = { userId, id: { not: acceptedMemberId } };
   const expired = { ...others, inviteTokenHash: { not: null }, inviteExpiresAt: { not: null, lt: now } };
-  await tx.workspaceMember.deleteMany({ where: expired });
+  await endWorkspaceInvites(tx, expired);
   await tx.companyMember.deleteMany({ where: expired });
   await tx.workspaceMember.updateMany({ where: others, data: { isActive: false } });
   await tx.companyMember.updateMany({ where: others, data: { isActive: false } });

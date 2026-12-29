@@ -17,6 +17,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 
+import { Refused } from "../access/ViewOnly";
+
 export type WebhookEndpoint = {
   id: string;
   name: string;
@@ -62,6 +64,8 @@ export type WebhookEndpointPanelProps = {
   onToggleActive?: (id: string, active: boolean) => void;
   onDelete?: (id: string) => void;
   onLoadDeliveries?: (endpointId: string) => void;
+  /** Why this person may only look; nothing = they may change all. */
+  refusal?: string;
 };
 
 /** Render an ISO cut-over timestamp as a plain date for the warning sentence. */
@@ -90,6 +94,7 @@ export function WebhookEndpointPanel({
   onDelete,
   onLoadDeliveries,
   createError = null,
+  refusal,
 }: WebhookEndpointPanelProps) {
   const [showCreate, setShowCreate] = useState(false);
   const [createDirection, setCreateDirection] = useState<"inbound" | "outbound">("inbound");
@@ -173,13 +178,14 @@ export function WebhookEndpointPanel({
     <div>
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-medium text-text">Webhook Endpoints</h3>
-        <button
+        <Refused reason={refusal}><button
           onClick={() => setShowCreate(!showCreate)}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors"
+          disabled={refusal !== undefined}
+          className="disabled:opacity-50 inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors"
         >
           <Plus size={12} />
           New Endpoint
-        </button>
+        </button></Refused>
       </div>
 
       {/* Create form */}
@@ -344,7 +350,7 @@ export function WebhookEndpointPanel({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 flex-shrink-0">
+                  <Refused reason={refusal}><fieldset disabled={refusal !== undefined} className="m-0 flex flex-shrink-0 items-center gap-1 border-0 p-0 disabled:opacity-50">
                     <button
                       onClick={() => onToggleActive?.(endpoint.id, !endpoint.isActive)}
                       className="px-2 py-1 rounded text-xs text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
@@ -353,11 +359,12 @@ export function WebhookEndpointPanel({
                     </button>
                     <button
                       onClick={() => onDelete?.(endpoint.id)}
+                      aria-label={`Delete ${endpoint.name}`}
                       className="p-1.5 rounded text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                     >
                       <Trash2 size={14} />
                     </button>
-                  </div>
+                  </fieldset></Refused>
                 </div>
 
                 {/* Unsigned-request warning — visible without expanding */}

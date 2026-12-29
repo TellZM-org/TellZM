@@ -61,6 +61,24 @@ async function subscription(createdById: string | null, eventType = "task.update
   return row.id;
 }
 
+async function giveRights(userId: string, capabilities: Prisma.InputJsonObject) {
+  await prisma.workspaceRole.updateMany({ where: { members: { some: { userId } } }, data: { capabilities } });
+}
+
+/** Things of the workspace that belong to no project. */
+async function things() {
+  const { workspaceId, owner } = w;
+  const slug = () => Math.random().toString(36).slice(2);
+  const table = async () => (await prisma.baseTable.create({ data: { workspaceId, name: "Table", createdById: owner } })).id;
+  return {
+    table,
+    form: async (createdById: string) =>
+      (await prisma.form.create({ data: { workspaceId, name: "Form", slug: slug(), tableId: await table(), fields: [], fieldMappings: {}, createdById } })).id,
+    calendar: async (createdById: string, scope: "PERSONAL" | "WORKSPACE") =>
+      (await prisma.subCalendar.create({ data: { workspaceId, name: "Calendar", color: "#112233", scope, createdById } })).id,
+  };
+}
+
 const taskRow = (id: string) => prisma.task.findUniqueOrThrow({ where: { id } });
 const page = (projectId: string) =>
   prisma.page.create({ data: { workspaceId: w.workspaceId, projectId, ownerId: w.owner, title: "ZZCLOSED page" } });
@@ -109,9 +127,31 @@ describe("when an event happens", () => {
       await emitEvent(prisma, w.workspaceId, eventType, openOne);
       expect(queued.endpointIds, eventType).toContain(lenas);
     }
-    const forms = await subscription(lena, "form.submitted");
-    await emitEvent(prisma, w.workspaceId, "form.submitted", { formId: "f" });
-    expect(queued.endpointIds).toContain(forms);
+  });
+
+  it("an answer, a record and a calendar entry go to makers who can open their form, table and calendar (spec 088)", async () => {
+    const guest = await w.person("Gast", { type: "GUEST", view: "own" });
+    const { form, table, calendar } = await things();
+    await giveRights(lena, { view_projects: "own", manage_form_submissions: "own" });
+    const cases = [
+      // [event, about, does Lena get it, does the guest]
+      ["form.submitted", { formId: await form(w.owner), values: {} }, false, false],
+      ["form.submitted", { formId: await form(lena), values: {} }, true, false],
+      ["record.upserted", { tableId: await table() }, true, false],
+      ["calendar.event.created", { subCalendarId: await calendar(w.owner, "PERSONAL") }, false, false],
+      ["calendar.event.created", { subCalendarId: await calendar(w.owner, "WORKSPACE") }, true, true],
+    ] as const;
+    for (const [eventType, about, lenaGets, guestGets] of cases) {
+      queued.endpointIds = [];
+      const [lenas, olafs, guests] = [await subscription(lena, eventType), await subscription(w.owner, eventType), await subscription(guest, eventType)];
+      await emitEvent(prisma, w.workspaceId, eventType, about);
+      const expected = [olafs, ...(lenaGets ? [lenas] : []), ...(guestGets ? [guests] : [])];
+      expect(queued.endpointIds.sort(), `${eventType} ${JSON.stringify(about)}`).toEqual(expected.sort());
+      queued.endpointIds = [];
+      await emitEvent(prisma, w.workspaceId, eventType, {});
+      expect(queued.endpointIds, `${eventType} without an id`).toEqual([]);
+      await prisma.webhookEndpoint.deleteMany({ where: { workspaceId: w.workspaceId } });
+    }
   });
 });
 
@@ -184,6 +224,32 @@ describe("the delivery log", () => {
     }
     const all = await getWebhookDeliveries(prisma, endpointId, w.owner);
     expect(all).toMatchObject({ data: expect.arrayContaining([expect.objectContaining({ event: "workflow.action", payload: { text: "ZZCLOSED text" } })]) });
+  });
+
+  it("somebody who sees every project does not see answers, private calendars and texts of workflows without the right (spec 088)", async () => {
+    const mia = await w.person("Mia", { view: "workspace" });
+    const { form, table, calendar } = await things();
+    const endpointId = await subscription(w.owner);
+    const sent = async (event: string, data: Prisma.InputJsonObject) =>
+      prisma.webhookDelivery.create({ data: { endpointId, event, payload: { event, data }, statusCode: 200, response: "answer" } });
+    await sent("form.submitted", { formId: await form(w.owner), values: { name: "ZZ" } });
+    await sent("calendar.event.created", { subCalendarId: await calendar(w.owner, "PERSONAL"), title: "ZZ" });
+    await prisma.webhookDelivery.create({ data: { endpointId, event: "workflow.action", payload: { text: "ZZ" }, statusCode: 200 } });
+    await sent("record.upserted", { tableId: await table() });
+    await sent("project.created", { id: closed });
+
+    const hidden = async (userId: string) => {
+      const seen = await getWebhookDeliveries(prisma, endpointId, userId);
+      if ("error" in seen) throw new Error(seen.message);
+      for (const row of seen.data) if (row.contentHidden === true) expect(row).toMatchObject({ payload: null, response: null });
+      return seen.data.flatMap((row) => (row.contentHidden === true ? [row.event] : [])).sort();
+    };
+    expect(await hidden(mia)).toEqual(["calendar.event.created", "form.submitted", "workflow.action"]);
+    expect(await hidden(w.owner)).toEqual([]);
+    await giveRights(mia, { view_projects: "workspace", manage_form_submissions: "workspace" });
+    expect(await hidden(mia), "the text of a workflow needs the right to integrations too").toEqual(["calendar.event.created", "workflow.action"]);
+    await giveRights(mia, { view_projects: "workspace", manage_form_submissions: "workspace", manage_integrations: true });
+    expect(await hidden(mia)).toEqual(["calendar.event.created"]);
   });
 
   it("what others sent to an inbound address is no project content", async () => {

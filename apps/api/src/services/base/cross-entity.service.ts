@@ -2,6 +2,7 @@ import type { PrismaClient, MemberRole } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { WorkspaceResolver } from "../../lib/workspace-guard.js";
 import { namesOfOpen } from "../linked-entity.service.js";
+import { spaceRecordWriteRefusal } from "../space/space-permissions.service.js";
 import { openTableIds, tableOpens } from "./table-access.js";
 
 type CrossEntityLinkRow = {
@@ -34,21 +35,21 @@ export async function createCrossEntityLink(
     metadata?: Record<string, unknown>;
   },
 ): Promise<ServiceResult<CrossEntityLinkRow>> {
-  // Validate record exists
-  const record = await prisma.baseRecord.findFirst({
-    where: { id: input.recordId, deletedAt: null },
-    select: { table: { select: { workspaceId: true } } },
+  const refusal = await recordLinkRefusal(prisma, userId, input.recordId);
+  if (refusal) return refusal;
+  const record = await prisma.baseRecord.findUniqueOrThrow({
+    where: { id: input.recordId },
+    select: { tableId: true, table: { select: { workspaceId: true } } },
   });
-  if (!record) return { error: "NOT_FOUND", message: "Record not found" };
 
   // The other end must be open to the person, in the workspace of the record.
   const target = { type: input.entityType, id: input.entityId };
   const nameOf = await namesOfOpen(prisma, userId, record.table.workspaceId, [target]);
   if (nameOf(target) === null) return NOT_FOUND_ERR;
 
-  // Validate field exists and is a relation
+  // The field is a relation of the record's own table.
   const field = await prisma.baseField.findFirst({
-    where: { id: input.fieldId, deletedAt: null },
+    where: { id: input.fieldId, tableId: record.tableId, deletedAt: null },
   });
   if (!field) return { error: "NOT_FOUND", message: "Field not found" };
   if (field.type !== "relation")
@@ -185,10 +186,13 @@ export async function listLinksByEntity(
 
 export async function deleteCrossEntityLink(
   prisma: PrismaClient,
+  userId: string,
   linkId: string,
 ): Promise<ServiceResult<{ ok: true }>> {
   const link = await prisma.crossEntityLink.findUnique({ where: { id: linkId } });
   if (!link) return { error: "NOT_FOUND", message: "Link not found" };
+  const refusal = await recordLinkRefusal(prisma, userId, link.recordId);
+  if (refusal) return refusal;
 
   await prisma.crossEntityLink.delete({ where: { id: linkId } });
   return { data: { ok: true } };
@@ -199,7 +203,8 @@ export async function deleteCrossEntityLink(
 // A CrossEntityLink joins two ends: the record side (a BaseRecord through a
 // relation BaseField) and the entity side (a project, task or section). Every
 // id arrives in the request BODY or QUERY, never the URL, so the router-level
-// workspaceGuard cannot see them — the route calls the assert* functions below
+// workspaceGuard cannot see them — the functions below are asked instead: for a
+// change by the service functions themselves, for the list by the route
 // (all ids are resolved to their owning workspace and each must have the caller
 // as an ACTIVE member: isActive = true, workspace not deleted, user not deleted
 // — the same R5 rule workspace-guard's fetchMembership applies). A failure is
@@ -267,32 +272,16 @@ async function fieldWorkspaceId(prisma: PrismaClient, fieldId: string): Promise<
 }
 
 /**
- * POST /cross-entity-links — the record and the field must sit in a workspace
- * the caller is an active member of, and the write right ("member other than
- * guest", §2a) is checked on the record-side workspace that owns the link.
+ * Null, or why the person may not add or remove a link of this record. For every way in (route and assistant tools): an
+ * active member of the workspace to whom the table is open, no guest, and in a space with a role that may contribute.
  */
-export async function assertCreateLinkAccess(
-  prisma: PrismaClient,
-  userId: string,
-  input: { recordId: string; fieldId: string },
-): Promise<LinkAccessError | null> {
-  const [recordWs, fieldWs] = await Promise.all([
-    recordWorkspaceId(prisma, input.recordId),
-    fieldWorkspaceId(prisma, input.fieldId),
-  ]);
-  if (!recordWs || !fieldWs) return NOT_FOUND_ERR;
-
-  const [recordMember, fieldMember] = await Promise.all([
-    activeMembershipWithRole(prisma, recordWs, userId),
-    activeMembershipWithRole(prisma, fieldWs, userId),
-  ]);
-  if (!recordMember || !fieldMember) return NOT_FOUND_ERR;
-
-  if (!(await recordOpens(prisma, userId, input.recordId))) return NOT_FOUND_ERR;
-  if (recordMember.role === "GUEST") {
-    return { error: "FORBIDDEN", message: "Guests cannot modify cross-entity links" };
-  }
-  return null;
+export async function recordLinkRefusal(prisma: PrismaClient, userId: string, recordId: string): Promise<LinkAccessError | null> {
+  const workspaceId = await recordWorkspaceId(prisma, recordId);
+  const member = workspaceId && (await activeMembershipWithRole(prisma, workspaceId, userId));
+  if (!member || !(await recordOpens(prisma, userId, recordId))) return NOT_FOUND_ERR;
+  if (member.role === "GUEST") return { error: "FORBIDDEN", message: "Guests cannot modify cross-entity links" };
+  const refusal = await spaceRecordWriteRefusal(prisma, recordId, userId, "contribute");
+  return refusal === null ? null : { error: "FORBIDDEN", message: refusal };
 }
 
 /**

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "../../hooks/useDebounce";
 import { useUpdateTask, type TaskDetailData } from "../../hooks/useTasks";
 import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
-import { useViewOnly, ViewOnly } from "../access/ViewOnly";
+import { ApiError } from "../../lib/api-client";
+import { useRights, useViewOnly, ViewOnly, WorkAccess } from "../access/ViewOnly";
 import { TiptapEditor } from "../blocks/TiptapEditor";
 import { AttachmentSection } from "./AttachmentSection";
 import { ChecklistSection } from "./ChecklistSection";
@@ -30,7 +31,16 @@ export type TaskDetailProps = {
 /** Everything of one task, without the frame around it: in the panel beside a board, or alone on its own page. */
 export function TaskDetail(props: TaskDetailProps) {
   return (
-    <ViewOnly workspaceId={props.task.workspaceId}>
+    <WorkAccess workspaceId={props.task.workspaceId}>
+      <EditedByRight {...props} />
+    </WorkAccess>
+  );
+}
+
+/** Everything inside that changes the task asks `useViewOnly`. */
+function EditedByRight(props: TaskDetailProps) {
+  return (
+    <ViewOnly reason={useRights().mayEditTask(props.task).reason}>
       <TaskDetailBody {...props} />
     </ViewOnly>
   );
@@ -49,8 +59,13 @@ function TaskDetailBody({ task, onOpenTask, onClose }: TaskDetailProps) {
     void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
   }, [queryClient, taskId]);
 
+  // Refused: a new editor shows the text that is stored.
+  const [refusals, setRefusals] = useState(0);
   const saveDescription = useDebounce((json: unknown) => {
-    updateTask.mutate({ taskId, data: { description: json } });
+    updateTask.mutate(
+      { taskId, data: { description: json } },
+      { onError: (err) => { if (err instanceof ApiError && err.status === 403) setRefusals((n) => n + 1); } },
+    );
   }, 2000);
 
   const members = wsMembers.map((m) => ({
@@ -62,7 +77,7 @@ function TaskDetailBody({ task, onOpenTask, onClose }: TaskDetailProps) {
   return (
     <>
       {isViewOnly ? (
-        <TaskFacts task={task} assigneeName={task.assignee ? task.assignee.name ?? "Somebody" : null} />
+        <TaskFacts task={task} assigneeName={task.assignee ? task.assignee.name ?? "Somebody" : null} onOpenTask={onOpenTask} onClose={onClose} />
       ) : (
         <TaskHeader task={task} members={members} onOpenTask={onOpenTask} onClose={onClose} />
       )}
@@ -70,7 +85,7 @@ function TaskDetailBody({ task, onOpenTask, onClose }: TaskDetailProps) {
       <div className="border-b border-border">
         {/* The editor reads `editable` once, so each of the two is an editor of its own. */}
         <TiptapEditor
-          key={isViewOnly ? "view" : "edit"}
+          key={isViewOnly ? "view" : `edit ${refusals}`}
           content={task.description}
           workspaceId={task.workspaceId}
           onUpdate={saveDescription}

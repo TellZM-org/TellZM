@@ -2,7 +2,7 @@ import { z } from "zod";
 import { createItem } from "../../../services/checklist.service.js";
 import { TemplateTextSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { priorEffect, recordEffect } from "./effect-once.js";
-import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure } from "./task-common.js";
+import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, writeOptions, ownerHolds, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, StepOutcome } from "./registry.js";
 
 // task.add_checklist_item (catalogue "Task actions"): edit_tasks covering the task; runs through checklistService.
@@ -14,7 +14,7 @@ async function addItem(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
 
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const taskId = found.value.id;
   if (dry) return dryRunOutcome({ taskId, text: config.text, mandatory: config.mandatory ?? false });
@@ -27,7 +27,7 @@ async function addItem(ctx: ActionRunContext, dry: boolean): Promise<StepOutcome
     taskId,
     ctx.ownerId,
     { title: config.text, isRecurring: false, mandatory: config.mandatory ?? false },
-    { source: ctx.source },
+    writeOptions(ctx),
   );
   if ("error" in result) return serviceFailure(result.error);
   await recordEffect(ctx, "checklist_item", result.data.id);

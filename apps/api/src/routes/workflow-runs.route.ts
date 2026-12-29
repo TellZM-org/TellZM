@@ -114,7 +114,7 @@ export default async function workflowRunsRoute(fastify: FastifyInstance) {
     "/workflows/:workflowId/runs/:runId/cancel",
     {
       preHandler: [
-        fastify.requirePermission("WORKFLOW", "EDIT", (req) => (req.params as Record<string, string>)["workflowId"]),
+        fastify.requirePermission("WORKFLOW", "VIEW", (req) => (req.params as Record<string, string>)["workflowId"]),
         requireCapability("manage_workflows", workspaceOfWorkflowParam),
       ],
     },

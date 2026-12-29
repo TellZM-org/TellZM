@@ -66,6 +66,8 @@ export type RadarRoutineInfo = {
    * not only the routines they personally created.
    */
   participantIds: string[];
+  /** Who holds the step that ticking off a day completes (spec 088). */
+  stepHolderId: string | null;
   processTemplateId: string | null;
   daysOfWeek: number[];
   tags: Array<{ id: string; name: string; color: string | null }>;

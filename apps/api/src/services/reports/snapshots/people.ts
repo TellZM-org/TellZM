@@ -6,7 +6,7 @@ export async function namesOf(db: PrismaClient, userIds: string[]): Promise<Map<
   if (userIds.length === 0) return new Map();
   const users = await db.user.findMany({
     where: { id: { in: [...new Set(userIds)] } },
-    select: { id: true, name: true, email: true, anonymisedAt: true },
+    select: { id: true, name: true, anonymisedAt: true },
   });
-  return new Map(users.map((user) => [user.id, user.anonymisedAt ? FORMER_MEMBER : user.name ?? user.email]));
+  return new Map(users.map((user) => [user.id, user.anonymisedAt ? FORMER_MEMBER : user.name ?? "Somebody"]));
 }

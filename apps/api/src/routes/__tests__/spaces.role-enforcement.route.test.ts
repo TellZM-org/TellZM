@@ -9,7 +9,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../__tests__/setup.js";
-import { buildAuthzApp, expectRefused, seedTwoWorkspaces, setActingUser, teardownAuthzHarness } from "./authz-harness.js";
+import { buildAuthzApp, expectRefused, grantCapability, seedTwoWorkspaces, setActingUser, teardownAuthzHarness } from "./authz-harness.js";
 import type { TwoWorkspaceWorld } from "./authz-harness.js";
 import spacesRoute from "../spaces.route.js";
 import baseRecordsRoute from "../base-records.route.js";
@@ -17,6 +17,7 @@ import baseFieldsRoute from "../base-fields.route.js";
 import baseTablesRoute from "../base-tables.route.js";
 import crossEntityRoute from "../cross-entity.route.js";
 import { createProject } from "../../services/project.service.js";
+import { removeWorkspaceMember } from "../../services/workspace.service.js";
 
 type Standing = "none" | "viewer" | "contributor" | "manager";
 const STANDINGS: Standing[] = ["none", "viewer", "contributor", "manager"];
@@ -275,6 +276,7 @@ describe("space roles", () => {
   });
 
   it("only a manager creates a project inside the space", async () => {
+    await grantCapability(seed.workspaceId, world.a.member.id, "create_projects");
     const create = async (standing: Standing) =>
       createProject(prisma, seed.workspaceId, await actAs(standing), { name: "Inside", spaceId: seed.spaceId });
     expect(await create("contributor")).toMatchObject({ error: "FORBIDDEN" });
@@ -293,5 +295,31 @@ describe("space roles", () => {
     });
     const record = await app.inject({ method: "POST", url: `/base-tables/${table.id}/records`, payload: { values: {} } });
     expect([field.statusCode, record.statusCode]).toEqual([201, 201]);
+  });
+
+  it("somebody who was removed keeps no space, their own one neither; a helper from outside keeps theirs", async () => {
+    const { workspaceId, spaceId } = seed;
+    const space = () => app.inject({ method: "GET", url: `/spaces/${spaceId}` });
+    const remove = async (userId: string) => {
+      const { id } = await prisma.workspaceMember.findUniqueOrThrow({ where: { workspaceId_userId: { workspaceId, userId } } });
+      await removeWorkspaceMember(prisma, { workspaceId, memberId: id, userId, actorId: world.a.owner.id });
+    };
+    const contributor = await actAs("contributor");
+    expect((await space()).statusCode).toBe(200);
+    await remove(contributor);
+    expect((await space()).statusCode).toBe(404);
+
+    const { id: creator } = await prisma.user.create({ data: { clerkId: "c_space_maker", email: "maker@spaces.test" } });
+    await prisma.workspaceMember.create({ data: { workspaceId, userId: creator, role: "MEMBER" } });
+    await prisma.space.update({ where: { id: spaceId }, data: { createdById: creator } });
+    setActingUser(await prisma.user.findUniqueOrThrow({ where: { id: creator } }));
+    expect((await space()).statusCode).toBe(200);
+    await remove(creator);
+    expect((await space()).statusCode).toBe(404);
+
+    // World B's owner has never been in this workspace.
+    await prisma.spaceRole.create({ data: { spaceId, subjectType: "user", subjectId: world.b.owner.id, role: "viewer" } });
+    setActingUser(world.b.owner);
+    expect((await space()).statusCode).toBe(200);
   });
 });

@@ -36,7 +36,7 @@ export type AccessClass = "public" | "admin" | "self" | "member" | "company" | "
 
 export type ManifestEntry = {
   access: AccessClass;
-  right?: { capability: string } | { minRole: "MEMBER" | "ADMIN" | "OWNER" };
+  right?: { capability: string } | { administrator: true } | { minRole: "MEMBER" | "ADMIN" | "OWNER" };
   reason?: string;
   /** What the route does with projects, for a route of an edition module that no line in project-content.ts fits. */
   projects?: ProjectContent;
@@ -56,7 +56,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
 
   // ── routes/exports.route.ts (4 routes) ──
   "POST /users/me/export": { access: "self", reason: "Starts the CALLER's own personal export (target = user id from the token); one QUEUED/RUNNING job per requester and target (409 EXPORT_IN_PROGRESS), enforced in data-export.service.ts. A person action like DELETE /users/me: assistant, demo and service tokens get 403 (authKind must be clerk)." },
-  "POST /workspaces/:workspaceId/export": { access: "member", right: { minRole: "ADMIN" }, reason: "Enforced in startWorkspaceExport (data-export.service.ts): active membership of the non-deleted workspace with role OWNER or ADMIN; a non-member gets the same 404 as a missing workspace. Same one-running-job rule as the personal export." },
+  "POST /workspaces/:workspaceId/export": { access: "member", right: { administrator: true }, reason: "Enforced in startWorkspaceExport (data-export.service.ts): the owner, or an administrator from whose role nothing was taken away (hasFullRights, asked again at the download); a non-member gets the same 404 as a missing workspace. Same one-running-job rule as the personal export." },
   "GET /exports/:jobId": { access: "self", reason: "getExportJob (data-export.service.ts) looks the job up by id AND requestedById — only the person who requested the export can read it; anyone else gets the same 404 as a missing job. A DONE job past its 7-day expiresAt is expired lazily on read (archive deleted, status EXPIRED)." },
   "GET /exports/:jobId/download": { access: "self", reason: "downloadArchive (data-export.service.ts) streams the archive from the object store for the CALLER's own job only (id + requestedById, same-404 rule); refused unless the job is DONE and unexpired; the archive itself is deleted seven days after completion by the daily sweep." },
 
@@ -67,37 +67,37 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /workspaces/check-slug": { access: "custom", reason: "Signed-in slug-availability probe; reads only whether a workspace slug is taken, exposes no workspace data." },
   "POST /workspaces": { access: "self" },
   "GET /workspaces/:workspaceId": { access: "member", reason: "No plugin guard; workspaceService.getWorkspace requires the caller's active membership and a non-deleted workspace (404 otherwise)." },
-  "PATCH /workspaces/:workspaceId": { access: "member", right: { capability: "access_settings" }, reason: "Route preHandler requireCapability(access_settings); workspaceService.updateWorkspace also requires an active OWNER or ADMIN membership." },
+  "PATCH /workspaces/:workspaceId": { access: "member", right: { capability: "access_settings" }, reason: "Route preHandler requireCapability(access_settings); workspaceService.updateWorkspace asks the same right (refuseWithoutRight)." },
   "DELETE /workspaces/:workspaceId": { access: "member", right: { minRole: "OWNER" }, reason: "The route's own check: active membership with role OWNER; the body confirmSlug must match; personal workspaces are refused." },
-  "PATCH /workspaces/:workspaceId/members/:userId/profile": { access: "member", right: { minRole: "ADMIN" }, reason: "Enforced in updateMemberProfile (member-profile.service.ts): the actor is an active OWNER or ADMIN of the non-deleted workspace and the target is a member of the same workspace." },
+  "PATCH /workspaces/:workspaceId/members/:userId/profile": { access: "member", right: { capability: "manage_members" }, reason: "Enforced in updateMemberProfile (member-profile.service.ts): the right manage_members, a target who is a member of the same workspace, and nobody with more rights than the actor (refuseStrongerPerson)." },
   "GET /workspaces/:workspaceId/members": { access: "member", reason: "No plugin guard; workspaceService.listMembers requires the caller's active membership (403 otherwise)." },
-  "POST /workspaces/:workspaceId/invite": { access: "member", right: { capability: "invite_members" }, reason: "Route preHandler requireCapability(invite_members); the handler also requires an active OWNER or ADMIN membership." },
-  "POST /workspaces/:workspaceId/members/:memberId/resend-invite": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); the route helper requireAdmin also requires an active OWNER or ADMIN membership, and the :memberId must belong to the URL workspace." },
-  "DELETE /workspaces/:workspaceId/members/:memberId/invite": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); the route helper requireAdmin also requires an active OWNER or ADMIN membership, and the :memberId must belong to the URL workspace." },
-  "POST /workspaces/:workspaceId/members/:memberId/deactivate": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); the route helper requireAdmin also requires an active OWNER or ADMIN membership, and the :memberId must belong to the URL workspace." },
-  "POST /workspaces/:workspaceId/members/:memberId/reactivate": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); the route helper requireAdmin also requires an active OWNER or ADMIN membership, and the :memberId must belong to the URL workspace." },
-  "DELETE /workspaces/:workspaceId/members/:memberId": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); the route helper requireAdmin also requires an active OWNER or ADMIN membership, and the :memberId must belong to the URL workspace." },
+  "POST /workspaces/:workspaceId/invite": { access: "member", right: { capability: "invite_members" }, reason: "Route preHandler requireCapability(invite_members); workspaceService.inviteWorkspaceMember asks the same right, and refuses a role with more rights than the inviter's." },
+  "POST /workspaces/:workspaceId/members/:memberId/resend-invite": { access: "member", right: { capability: "invite_members" }, reason: "workspaceService.refuseManagingMember: invite_members or manage_members, 404 for a non-member, and nobody with more rights than the actor; the :memberId must be an open invitation of the URL workspace." },
+  "DELETE /workspaces/:workspaceId/members/:memberId/invite": { access: "member", right: { capability: "invite_members" }, reason: "workspaceService.refuseManagingMember: invite_members or manage_members, 404 for a non-member, and nobody with more rights than the actor; the :memberId must be an open invitation of the URL workspace." },
+  "POST /workspaces/:workspaceId/members/:memberId/deactivate": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); workspaceService.refuseManagingMember asks it again and refuses somebody with more rights than the actor, and the :memberId must belong to the URL workspace." },
+  "POST /workspaces/:workspaceId/members/:memberId/reactivate": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); workspaceService.refuseManagingMember asks it again and refuses somebody with more rights than the actor, and the :memberId must belong to the URL workspace." },
+  "DELETE /workspaces/:workspaceId/members/:memberId": { access: "member", right: { capability: "manage_members" }, reason: "Route preHandler requireCapability(manage_members); workspaceService.refuseManagingMember asks it again and refuses somebody with more rights than the actor, and the :memberId must belong to the URL workspace." },
   "POST /workspaces/:workspaceId/transfer-ownership": { access: "custom", right: { minRole: "OWNER" }, reason: "Signed-in PERSON only — request.authKind must be 'clerk', so assistant (ax_), internal and demo tokens get 403 (078 R35); enforced in the route. transferWorkspaceOwnership (workspace.service.ts) then requires the caller's active OWNER membership (403 otherwise) and a target who is an active, accepted member — a pending invitee, a deactivated member or an archived user is refused; the swap (target OWNER, former owner ADMIN, built-in roleIds moved) and the PermissionAuditLog ROLE_CHANGE row run in one transaction." },
   "POST /workspaces/:workspaceId/leave": { access: "member", reason: "No plugin guard; workspaceService.leaveWorkspace acts only on the caller's own active membership (no capability by design)." },
 
   // ── routes/projects.route.ts (15 routes) ──
   "GET /workspaces/:workspaceId/projects": { access: "member", reason: "Route preHandler requirePermission(PROJECT, VIEW) (active membership + permission level, services/permission-check.ts); projectService.listProjects re-checks active membership." },
-  "POST /workspaces/:workspaceId/projects": { access: "member", right: { capability: "create_projects" }, reason: "Route preHandlers requirePermission(PROJECT, CREATE) and requireCapability(create_projects)." },
+  "POST /workspaces/:workspaceId/projects": { access: "member", right: { capability: "create_projects" }, reason: "Route preHandler requireCapability(create_projects)." },
   "GET /projects/:projectId": { access: "member", reason: "Route preHandler requirePermission(PROJECT, VIEW) on the URL project; projectService.getProject re-checks active membership of the project's workspace." },
   "GET /projects/:projectId/document": { access: "member", reason: "Route preHandler requirePermission(PROJECT, VIEW) on the URL project (workspace derived from the project)." },
-  "PATCH /projects/:projectId/document": { access: "member", reason: "Route preHandler requirePermission(PROJECT, EDIT) on the URL project (workspace derived from the project)." },
-  "PATCH /projects/:projectId": { access: "member", reason: "Route preHandler requirePermission(PROJECT, EDIT) on the URL project; projectService.updateProject refuses guests." },
-  "DELETE /projects/:projectId": { access: "member", right: { minRole: "ADMIN" }, reason: "Route preHandler requirePermission(PROJECT, DELETE); projectService.deleteProject requires an active OWNER or ADMIN membership." },
-  "POST /projects/:projectId/duplicate": { access: "member", right: { minRole: "ADMIN" }, reason: "Route preHandler requirePermission(PROJECT, CREATE); projectService.duplicateProject requires an active OWNER or ADMIN membership." },
+  "PATCH /projects/:projectId/document": { access: "member", reason: "The project service opens the project with edit_projects." },
+  "PATCH /projects/:projectId": { access: "member", reason: "projectService.updateProject opens the project with edit_projects, which refuses guests." },
+  "DELETE /projects/:projectId": { access: "member", right: { capability: "delete_projects" }, reason: "Route preHandler requirePermission(PROJECT, VIEW); projectService.deleteProject opens the project with the right delete_projects, whose reach counts." },
+  "POST /projects/:projectId/duplicate": { access: "member", right: { capability: "create_projects" }, reason: "Route preHandler requirePermission(PROJECT, VIEW); projectService.duplicateProject needs the open project and the right create_projects." },
   "GET /projects/:projectId/people": { access: "member", reason: "listProjectPeople (services/project-access/people.ts) asks the rule: whoever can open the project; closed, foreign and missing ids answer the same 404. Emails only with view_members." },
   "GET /projects/:projectId/members": { access: "member", right: { capability: "view_members" }, reason: "Route-level workspaceGuard (project decides the workspace, capability view_members); foreign and missing project ids answer the same 404." },
-  "POST /projects/:projectId/members": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): a workspace OWNER/ADMIN, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
-  "PATCH /projects/:projectId/members/:memberId": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): a workspace OWNER/ADMIN, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
-  "DELETE /projects/:projectId/members/:memberId": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): a workspace OWNER/ADMIN, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
+  "POST /projects/:projectId/members": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): the workspace OWNER, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
+  "PATCH /projects/:projectId/members/:memberId": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): the workspace OWNER, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
+  "DELETE /projects/:projectId/members/:memberId": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (project decides the workspace, :memberId must belong to the project, minRole MEMBER) plus the preHandler requireProjectMemberManager, which calls canManageProjectMembers (project.service.ts): the workspace OWNER, the manage_members capability, or the caller's own OWNER/ADMIN role on that project (owner decision 2026-12-11)." },
   "GET /projects/:projectId/statuses": { access: "member", reason: "Route preHandler requirePermission(PROJECT, VIEW) on the URL project (a foreign or missing project answers 404 through the permission plugin); projectService.listProjectStatuses only counts the project's own tasks." },
   "GET /projects/:projectId/views": { access: "member", reason: "Route preHandler requirePermission(PROJECT, VIEW) on the URL project; projectViewService.listViews re-checks active membership." },
-  "POST /projects/:projectId/views": { access: "member", reason: "Route preHandler requirePermission(PROJECT, EDIT) on the URL project; projectViewService.createView refuses guests." },
-  "PATCH /projects/:projectId/views/:viewId": { access: "member", reason: "Route preHandler requirePermission(PROJECT, EDIT) on the URL project; projectViewService.updateView checks active non-guest membership of the workspace that owns the :viewId's project." },
+  "POST /projects/:projectId/views": { access: "member", reason: "projectViewService.createView refuses guests." },
+  "PATCH /projects/:projectId/views/:viewId": { access: "member", reason: "projectViewService.updateView checks active non-guest membership of the workspace that owns the :viewId's project." },
 
   // ── routes/sections.route.ts (5 routes) ──
   "GET /projects/:projectId/sections": { access: "member" },
@@ -143,16 +143,16 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   // ── routes/process-templates.route.ts (12 routes) ──
   "POST /workspaces/:workspaceId/process-templates": { access: "member", right: { capability: "manage_processes" }, reason: "Route preHandler requireCapability(manage_processes); templateService.createTemplate checks it again for the assistant." },
   "GET /workspaces/:workspaceId/process-templates": { access: "member" },
-  "GET /process-templates/:id": { access: "member" },
-  "PATCH /process-templates/:id": { access: "member", right: { capability: "manage_processes" }, reason: "templateService.updateTemplate requires manage_processes, or a workspace admin or a member of the process's owner team (canEditProcessTemplate); also for the assistant tool." },
-  "DELETE /process-templates/:id": { access: "member", right: { capability: "manage_processes" }, reason: "templateService.deleteTemplate requires manage_processes, or a workspace admin or a member of the process's owner team (canEditProcessTemplate); also for the assistant tool." },
-  "GET /process-templates/:id/owner-history": { access: "member" },
+  "GET /process-templates/:id": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
+  "PATCH /process-templates/:id": { access: "member", right: { capability: "manage_processes" }, reason: "templateService.updateTemplate requires manage_processes reaching the person responsible for the process, or a workspace admin or a member of the process's owner team (canEditProcessTemplate); also for the assistant tool." },
+  "DELETE /process-templates/:id": { access: "member", right: { capability: "delete_processes" }, reason: "templateService.deleteTemplate requires delete_processes, and beside it the rule of PATCH /process-templates/:id; also for the assistant tool." },
+  "GET /process-templates/:id/owner-history": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
   "GET /workspaces/:workspaceId/responsibility-matrix": { access: "member" },
-  "GET /process-templates/:id/dashboard": { access: "member" },
-  "GET /process-templates/:id/queue": { access: "member" },
-  "GET /process-templates/:id/changelog": { access: "member" },
-  "GET /process-templates/:id/error-logs": { access: "member" },
-  "POST /process-templates/:id/clone": { access: "member" },
+  "GET /process-templates/:id/dashboard": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
+  "GET /process-templates/:id/queue": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
+  "GET /process-templates/:id/changelog": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
+  "GET /process-templates/:id/error-logs": { access: "member", right: { capability: "view_processes" }, reason: "openProcess (services/process/open-process.ts): view_processes, and the project of the process open to the caller; otherwise the 404 of a missing id." },
+  "POST /process-templates/:id/clone": { access: "member", reason: "The service opens the process and its project and asks the right create_projects (spec 088)." },
 
   // ── routes/user-preferences.route.ts (6 routes) ──
   "GET /user-preferences/:key": { access: "self" },
@@ -181,12 +181,13 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "DELETE /calendar-events/:eventId": { access: "member" },
   "POST /calendar-events/:eventId/overrides/:occurrenceDate/reset": { access: "member" },
 
-  // ── routes/apps.route.ts (26 routes) ──
+  // ── routes/apps.route.ts (28 routes) ──
   "GET /workspaces/:workspaceId/apps": { access: "member" },
   "POST /workspaces/:workspaceId/apps": { access: "member" },
   "GET /apps/:appId": { access: "member" },
   "PATCH /apps/:appId": { access: "member" },
-  "DELETE /apps/:appId": { access: "member" },
+  "GET /apps/:appId/deletion-preview": { access: "member", reason: "appService.appDeletionPreview: only an editor of the app (403), an app that is closed answers 404; what stays is named only when it is open to the caller." },
+  "DELETE /apps/:appId": { access: "member", reason: "appService.deleteApp: only an editor of the app; each part goes with it only when the caller may delete it (services/apps/part-rights.ts)." },
   "POST /apps/:appId/duplicate": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in appService.duplicateApp (spec 086 FR-015: a guest makes nothing in the workspace); an app that is open to guests answers them 403." },
   "POST /apps/:appId/components": { access: "member" },
   "PATCH /apps/:appId/components/:componentId": { access: "member" },
@@ -200,14 +201,15 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /apps/:appId/instances": { access: "member" },
   "PATCH /apps/:appId/instances/:instanceId": { access: "member" },
   "POST /apps/:appId/instances/:instanceId/attach": { access: "member" },
-  "DELETE /apps/:appId/instances/:instanceId": { access: "member" },
-  "GET /apps/:appId/permissions": { access: "member" },
+  "GET /apps/:appId/instances/:instanceId/deletion-preview": { access: "member", reason: "instanceService.instanceDeletionPreview: only an editor of the app, as the deletion itself." },
+  "DELETE /apps/:appId/instances/:instanceId": { access: "member", reason: "instanceService.deleteInstance: only an editor of the app; each part goes with it only when the caller may delete it (services/apps/part-rights.ts)." },
+  "GET /apps/:appId/permissions": { access: "member", reason: "appService.loadAppForEdit: only an editor of the app (403); an app that is closed to the caller answers 404." },
   "POST /apps/:appId/permissions": { access: "member" },
   "DELETE /apps/:appId/permissions/:userId": { access: "member" },
   "GET /app-templates": { access: "member" },
   "GET /app-templates/:templateId": { access: "member" },
   "POST /app-templates/:templateId/install": { access: "member" },
-  "GET /apps/:appId/wires/dispatch-preview": { access: "member" },
+  "GET /apps/:appId/wires/dispatch-preview": { access: "member", reason: "appService.loadAppForEdit: only an editor of the app (403); an app that is closed to the caller answers 404." },
 
   // ── routes/diagrams.route.ts (47 routes) ──
   "POST /pages/:pageId/whiteboards": { access: "member" },
@@ -286,7 +288,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /workspaces/:workspaceId/report-templates": { access: "member", right: { capability: "view_reports" } },
   "POST /workspaces/:workspaceId/report-templates": { access: "member", right: { capability: "manage_reports" }, reason: "Plugin guard capability manage_reports; createTemplateFromReport also requires an active OWNER or ADMIN membership and a source report of the same workspace." },
   "POST /workspaces/:workspaceId/report-templates/:templateId/instantiate": { access: "member", right: { capability: "create_reports" }, reason: "It makes a new report, so it asks create_reports, as POST /workspaces/:workspaceId/reports does; instantiateTemplate refuses a template owned by another workspace with the same 404 as a missing template." },
-  "DELETE /workspaces/:workspaceId/report-templates/:templateId": { access: "member", right: { capability: "manage_reports" }, reason: "Plugin guard capability manage_reports; deleteTemplate checks template ownership matches the URL workspace (404 otherwise) and requires an active OWNER or ADMIN membership (system templates refused)." },
+  "DELETE /workspaces/:workspaceId/report-templates/:templateId": { access: "member", right: { capability: "manage_reports" }, reason: "Plugin guard capability manage_reports; deleteTemplate checks template ownership matches the URL workspace (404 otherwise), measures the reach of the right against the template's maker and requires an active OWNER or ADMIN membership (system templates refused)." },
 
   // ── routes/report-snapshots.route.ts (7 routes) ──
   "GET /reports/:reportId/schedule": { access: "member", right: { capability: "view_reports" } },
@@ -299,7 +301,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
 
   // ── routes/deleted-items.route.ts (3 routes) ──
   "GET /deleted-items": { access: "self" },
-  "GET /workspaces/:workspaceId/deleted-items": { access: "member" },
+  "GET /workspaces/:workspaceId/deleted-items": { access: "member", right: { capability: "manage_deleted_items" } },
   "POST /deleted-items/:id/restore": { access: "self" },
 
   // ── routes/custom-fields.route.ts (7 routes) ──
@@ -314,7 +316,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   // ── routes/tags.route.ts (5 routes) ──
   "GET /workspaces/:workspaceId/tags": { access: "member", reason: "No plugin guard; tagService.listTags requires active membership (403 otherwise)." },
   "POST /workspaces/:workspaceId/tags": { access: "member", right: { minRole: "MEMBER" }, reason: "No plugin guard; tagService.createTag requires active membership (403 otherwise) and refuses guests (spec 086 FR-015)." },
-  "DELETE /tags/:tagId": { access: "member", right: { minRole: "MEMBER" }, reason: "No plugin guard; tagService.deleteTag requires active membership of the tag's workspace and refuses guests (spec 086 FR-015)." },
+  "DELETE /tags/:tagId": { access: "member", right: { minRole: "MEMBER" }, reason: "No plugin guard; tagService.deleteTag requires active membership of the workspace of the tag and Edit Tasks for everybody: it leaves every task (spec 088)." },
   "POST /tasks/:taskId/tags/:tagId": { access: "member", reason: "Route-level workspaceGuard: the task decides the workspace, the :tagId must belong to it. tagService.addTagToTask → openTask refuses a guest once the task is open to them (spec 086)." },
   "DELETE /tasks/:taskId/tags/:tagId": { access: "member", reason: "No plugin guard; tagService.removeTagFromTask → openTask: open to the caller by its project or an assignment (spec 086)." },
 
@@ -328,36 +330,37 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "DELETE /attachments/:attachmentId": { access: "member" },
 
   // ── routes/file-settings.route.ts (3 routes) ──
-  "GET /workspaces/:workspaceId/file-settings": { access: "member" },
-  "PUT /workspaces/:workspaceId/file-settings": { access: "member" },
-  "DELETE /workspaces/:workspaceId/file-settings": { access: "member" },
+  "GET /workspaces/:workspaceId/file-settings": { access: "member", right: { capability: "manage_integrations" } },
+  "PUT /workspaces/:workspaceId/file-settings": { access: "member", right: { capability: "manage_integrations" } },
+  "DELETE /workspaces/:workspaceId/file-settings": { access: "member", right: { capability: "manage_integrations" } },
 
   // ── routes/workspace-captcha-settings.route.ts (2 routes) ──
-  "GET /workspaces/:workspaceId/captcha-settings": { access: "member" },
-  "PUT /workspaces/:workspaceId/captcha-settings": { access: "member" },
+  "GET /workspaces/:workspaceId/captcha-settings": { access: "member", right: { capability: "access_settings" } },
+  "PUT /workspaces/:workspaceId/captcha-settings": { access: "member", right: { capability: "access_settings" } },
 
   // ── routes/workflows.route.ts (8 routes) ──
   "GET /workspaces/:workspaceId/workflows": { access: "member", reason: "Route preHandler requirePermission(WORKFLOW, VIEW); workflowService.listWorkflows refuses a guest (403) and a non-member (403)." },
-  "POST /workspaces/:workspaceId/workflows": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, CREATE) and requireCapability(manage_workflows); workflowService.createWorkflow refuses a guest, makes the caller the owner and creates the workflow off, with no workflow-count limit. A recipe ({ key, inputs }) is checked by its own settings schema before anything is written, then saved through the normal save path, and the empty workflow is removed again if that save is refused." },
+  "POST /workspaces/:workspaceId/workflows": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows); workflowService.createWorkflow refuses a guest, makes the caller the owner and creates the workflow off, with no workflow-count limit. A recipe ({ key, inputs }) is checked by its own settings schema before anything is written, then saved through the normal save path, and the empty workflow is removed again if that save is refused." },
   "GET /workspaces/:workspaceId/workflow-recipes": { access: "member", reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workspace (a non-member gets the same 404 as a missing workspace); listRecipes refuses a non-member and a guest with 403 and returns fixed recipe texts that read no workspace data." },
-  "POST /workflows/:workflowId/duplicate": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow; duplicateWorkflow re-checks editableWorkflow (404 for a non-member, 403 for a guest or a member without the capability), copies only that workflow's own rules into its own workspace, owned by the caller, and answers 409 when a rule still needs converting." },
+  "POST /workflows/:workflowId/duplicate": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow; duplicateWorkflow re-checks editableWorkflow (404 for a non-member, 403 for a guest or a member without the capability), copies only that workflow's own rules into its own workspace, owned by the caller, and answers 409 when a rule still needs converting." },
   "GET /workflows/:workflowId": { access: "member", reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workflow (workspace derived from it, non-member 404); workflowService.getWorkflowDetail refuses a guest (403)." },
-  "PATCH /workflows/:workflowId": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow; updateWorkflow refuses a guest, lets only an admin or the owner change the owner, and lets only an admin make an admin the owner." },
-  "DELETE /workflows/:workflowId": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow (the editor rule); deleteWorkflow then allows only an admin or the owner, so a capable editor who is neither is refused 403." },
-  "PUT /workflows/:workflowId/definition": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow; saveWorkflowDefinition checks every id against the workflow's workspace (writeWorkflowDefinition)." },
-  "PATCH /workflows/:workflowId/rules/:ruleId/state": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow; setRuleState looks the rule up under that workflow only." },
-  "POST /workflows/:workflowId/test": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow (the editor rule); dryRunRule re-checks through editableWorkflow (404 for a non-member, 403 for a guest or a member without the capability) and writes nothing (T065)." },
+  "PATCH /workflows/:workflowId": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow; updateWorkflow refuses a guest, lets only an admin or the owner change the owner, and nobody make somebody the owner who has more rights than they have." },
+  "DELETE /workflows/:workflowId": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow (the editor rule); deleteWorkflow then allows only an admin or the owner, so a capable editor who is neither is refused 403." },
+  "PUT /workflows/:workflowId/definition": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow; saveWorkflowDefinition checks every id against the workflow's workspace (writeWorkflowDefinition)." },
+  "PATCH /workflows/:workflowId/rules/:ruleId/state": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow; setRuleState looks the rule up under that workflow only." },
+  "POST /workflows/:workflowId/test": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow (the editor rule); dryRunRule re-checks through editableWorkflow (404 for a non-member, 403 for a guest or a member without the capability) and writes nothing (T065)." },
 
   // ── routes/workflow-usage.route.ts (1 route) ──
-  "GET /workspaces/:workspaceId/workflow-approvals": { access: "member", right: { minRole: "ADMIN" }, reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workspace (a non-member gets the same 404 as a missing workspace); listApprovals refuses any member who is not an active OWNER or ADMIN with 403, and returns only the approvals of this workspace's workflows." },
-  "POST /workflows/:workflowId/approvals/:approvalId/approve": { access: "member", right: { minRole: "ADMIN" }, reason: "Route preHandler requirePermission(WORKFLOW, EDIT) on the URL workflow (no manage_workflows check: the capability has no admin bypass, so it would refuse an admin); approve looks the approval up under that workflow only (404 for another workflow's approval, so another workspace's approval id answers 404) and refuses a non-admin with 403 (decide: isAdminOf). A decided approval answers 409 APPROVAL_NOT_PENDING." },
-  "POST /workflows/:workflowId/approvals/:approvalId/reject": { access: "member", right: { minRole: "ADMIN" }, reason: "Route preHandler requirePermission(WORKFLOW, EDIT) on the URL workflow (no manage_workflows check, as for approve); reject looks the approval up under that workflow only (404 otherwise), refuses a non-admin with 403, and needs a reason of 1 to 500 characters (400 otherwise)." },
+  "GET /workspaces/:workspaceId/workflow-approvals": { access: "member", right: { administrator: true }, reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workspace (a non-member gets the same 404 as a missing workspace); listApprovals refuses any member who is no administrator with 403, and returns only the approvals of this workspace's workflows." },
+  "POST /workflows/:workflowId/addresses/:endpointId/confirm": { access: "member", right: { minRole: "MEMBER" }, reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workflow; confirmAddress (address-change.service.ts) lets only the workflow's owner or an administrator confirm, answers 404 for an endpoint that does not wait there, and 409 when the address is not the one in the request." },
+  "POST /workflows/:workflowId/approvals/:approvalId/approve": { access: "member", right: { administrator: true }, reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workflow (manage_workflows is not enough: an approval lets steps go beyond the rights of the workflow's owner); approve looks the approval up under that workflow only (404 for another workflow's approval, so another workspace's approval id answers 404) and refuses a non-admin with 403 (decide: isAdministrator). A decided approval answers 409 APPROVAL_NOT_PENDING." },
+  "POST /workflows/:workflowId/approvals/:approvalId/reject": { access: "member", right: { administrator: true }, reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workflow (no manage_workflows check, as for approve); reject looks the approval up under that workflow only (404 otherwise), refuses a non-admin with 403, and needs a reason of 1 to 500 characters (400 otherwise)." },
   "GET /workspaces/:workspaceId/workflow-usage": { access: "member", reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workspace; getWorkflowUsage refuses a non-member (403) and a guest (403), and returns only the two counts and their allowances." },
 
   // ── routes/workflow-runs.route.ts (3 routes) ──
   "GET /workflows/:workflowId/runs": { access: "member", reason: "Route preHandler requirePermission(WORKFLOW, VIEW) on the URL workflow; listWorkflowRuns re-checks through workflowForViewer (404 for a non-member, 403 for a guest)." },
   "GET /workflow-runs/:runId": { access: "custom", reason: "No workspace guard in the route: the run has no workflow id in its path. The handler's service getWorkflowRunDetail finds the run's workflow and checks workflowForViewer (404 for a non-member or a missing run, 403 for a guest), so the run is shown only to the viewers of its own workflow." },
-  "POST /workflows/:workflowId/runs/:runId/cancel": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, EDIT) and requireCapability(manage_workflows) on the URL workflow; cancelWorkflowRun re-checks editableWorkflow and answers 404 for another workflow's run and 409 RUN_NOT_WAITING for a run that is not waiting." },
+  "POST /workflows/:workflowId/runs/:runId/cancel": { access: "member", right: { capability: "manage_workflows" }, reason: "Route preHandlers requirePermission(WORKFLOW, VIEW) and requireCapability(manage_workflows) on the URL workflow; cancelWorkflowRun re-checks editableWorkflow and answers 404 for another workflow's run and 409 RUN_NOT_WAITING for a run that is not waiting." },
 
   // ── routes/recurring.route.ts (6 routes) ──
   "POST /tasks/:taskId/recurring": { access: "member" },
@@ -370,19 +373,19 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   // ── routes/integrations.route.ts (16 routes) ──
   "GET /workspaces/:workspaceId/integrations": { access: "member" },
   "POST /workspaces/:workspaceId/integrations": { access: "member" },
-  "PATCH /integrations/:integrationId": { access: "member" },
-  "DELETE /integrations/:integrationId": { access: "member" },
-  "POST /integrations/:integrationId/test": { access: "member" },
-  "POST /integrations/:integrationId/sync": { access: "member" },
+  "PATCH /integrations/:integrationId": { access: "member", right: { capability: "manage_integrations" } },
+  "DELETE /integrations/:integrationId": { access: "member", right: { capability: "manage_integrations" } },
+  "POST /integrations/:integrationId/test": { access: "member", right: { capability: "manage_integrations" } },
+  "POST /integrations/:integrationId/sync": { access: "member", right: { capability: "manage_integrations" } },
   "GET /integrations/:integrationId/logs": { access: "member" },
   "GET /integrations/:integrationId/mappings": { access: "member" },
-  "POST /integrations/:integrationId/mappings": { access: "member" },
-  "PATCH /integrations/:integrationId/mappings/:mappingId": { access: "member" },
-  "DELETE /integrations/:integrationId/mappings/:mappingId": { access: "member" },
-  "GET /workspaces/:workspaceId/webhook-endpoints": { access: "member", reason: "Route preHandler requirePermission(INTEGRATION, VIEW); enforced in integrationService.listWebhookEndpoints: an active member, and the plain signing secret is returned only to a workspace OWNER/ADMIN or a caller with the manage_integrations capability (the check PATCH uses); every other caller gets secret: null and secretHidden: true." },
+  "POST /integrations/:integrationId/mappings": { access: "member", right: { capability: "manage_integrations" } },
+  "PATCH /integrations/:integrationId/mappings/:mappingId": { access: "member", right: { capability: "manage_integrations" } },
+  "DELETE /integrations/:integrationId/mappings/:mappingId": { access: "member", right: { capability: "manage_integrations" } },
+  "GET /workspaces/:workspaceId/webhook-endpoints": { access: "member", reason: "Route preHandler requirePermission(INTEGRATION, VIEW); enforced in integrationService.listWebhookEndpoints: an active member, and the plain signing secret is returned only to a caller with the manage_integrations capability (the check PATCH uses); every other caller gets secret: null and secretHidden: true." },
   "POST /workspaces/:workspaceId/webhook-endpoints": { access: "member" },
-  "PATCH /webhook-endpoints/:endpointId": { access: "member", right: { capability: "manage_integrations" }, reason: "Enforced in integrationService.updateWebhookEndpoint: a workspace OWNER/ADMIN or the manage_integrations capability; a non-member gets the same 404 as a missing id; a new URL is judged at save time (checkOutboundUrl)." },
-  "DELETE /webhook-endpoints/:endpointId": { access: "member", right: { minRole: "ADMIN" }, reason: "Enforced in integrationService.deleteWebhookEndpoint: a workspace OWNER or ADMIN; a non-member gets the same 404 as a missing id." },
+  "PATCH /webhook-endpoints/:endpointId": { access: "member", right: { capability: "manage_integrations" }, reason: "Enforced in integrationService.updateWebhookEndpoint: the manage_integrations capability; a non-member gets the same 404 as a missing id; a new URL is judged at save time (checkOutboundUrl)." },
+  "DELETE /webhook-endpoints/:endpointId": { access: "member", right: { capability: "manage_integrations" }, reason: "Enforced in integrationService.deleteWebhookEndpoint: the manage_integrations capability; a non-member gets the same 404 as a missing id." },
   "GET /webhook-endpoints/:endpointId/deliveries": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in integrationService.getWebhookDeliveries: active membership of the endpoint's workspace, then the same INTEGRATION VIEW permission the endpoint list requires (route-level requirePermission there; checkPermission here — spec 078 T225), which also refuses guests (deliveries hold event payloads and response bodies); a non-member gets the same 404 as a missing id." },
 
   // ── routes/webhooks.route.ts (1 route) ──
@@ -394,15 +397,15 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   // ── routes/templates.route.ts (12 routes) ──
   "GET /templates/gallery": { access: "custom", reason: "Signed-in only, no workspace: lists the global published project templates (isGlobal + isPublished), which no API route can set; serves no workspace's private data." },
   "GET /templates/gallery/:templateId": { access: "custom", reason: "Signed-in only, no workspace: serves one template only when it is global AND published (404 otherwise); a workspace template is never served here." },
-  "POST /templates/gallery/:templateId/import": { access: "member", right: { capability: "create_projects" }, reason: "The route's own check on the TARGET workspace named in the body: a non-member gets 404, a guest 403, and anyone else needs to be an OWNER or ADMIN or hold create_projects, as for creating a project (membership is re-checked in instantiationService.instantiateTemplate); the template must be global and published." },
+  "POST /templates/gallery/:templateId/import": { access: "member", right: { capability: "create_projects" }, reason: "The route's own check on the TARGET workspace named in the body: a non-member gets 404, and anyone else needs create_projects, as for creating a project (membership is re-checked in instantiationService.instantiateTemplate); the template must be global and published." },
   "GET /workspaces/:workspaceId/templates": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) (active membership + permission level; guests have none by default); templateService.listTemplates re-checks active membership." },
   "GET /templates/:templateId": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template (workspace derived from the template)." },
   "GET /templates/:templateId/components": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template (workspace derived from the template)." },
-  "POST /templates/:templateId/components": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, EDIT) on the URL template; templateService.addComponent re-checks active membership and refuses a child template of another workspace." },
-  "PATCH /templates/:templateId/components/:componentId": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, EDIT) on the URL template; templateService.updateComponent checks active membership of the workspace that owns the :componentId's parent template." },
-  "DELETE /templates/:templateId/components/:componentId": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, DELETE) on the URL template (OWNER/ADMIN by default, or an explicit grant); templateService.deleteComponent checks active membership of the workspace that owns the :componentId's parent template." },
-  "POST /templates/:templateId/components/reorder": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, EDIT) on the URL template; templateService.reorderComponents re-checks active membership and that every component belongs to the template." },
-  "POST /templates/:templateId/instantiate": { access: "member", reason: "Route-level workspaceGuard (the template decides the workspace; membership floor) plus requirePermission(TEMPLATE, CREATE); the body's target workspace is membership-checked in instantiationService.instantiateTemplate." },
+  "POST /templates/:templateId/components": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template; templateService.addComponent re-checks active membership and refuses a child template of another workspace." },
+  "PATCH /templates/:templateId/components/:componentId": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template; templateService.updateComponent checks active membership of the workspace that owns the :componentId's parent template." },
+  "DELETE /templates/:templateId/components/:componentId": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template; templateService.deleteComponent lets administrators only and checks active membership of the workspace that owns the :componentId's parent template." },
+  "POST /templates/:templateId/components/reorder": { access: "member", reason: "Route preHandler requirePermission(TEMPLATE, VIEW) on the URL template; templateService.reorderComponents re-checks active membership and that every component belongs to the template." },
+  "POST /templates/:templateId/instantiate": { access: "member", reason: "Route-level workspaceGuard (the template decides the workspace; membership floor) plus requirePermission(TEMPLATE, VIEW); the body's target workspace is membership-checked in instantiationService.instantiateTemplate, which asks the right create_projects there (spec 088)." },
   "POST /templates/:templateId/instantiate/preview": { access: "member", reason: "Route-level workspaceGuard (the template decides the workspace; membership floor) plus requirePermission(TEMPLATE, VIEW); the body's target workspace is membership-checked in instantiationService.previewInstantiation." },
 
 
@@ -443,49 +446,49 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
 
   // ── routes/routines.route.ts (20 routes) ──
   "GET /workspaces/:workspaceId/routines": { access: "member", right: { capability: "view_routines" }, reason: "Plugin workspaceGuard (capability view_routines) followed by requirePermission(ROUTINE, VIEW)." },
-  "GET /routines/:routineId": { access: "member", right: { capability: "view_routines" }, reason: "Plugin workspaceGuard (capability view_routines) followed by requirePermission(ROUTINE, EDIT)." },
-  "POST /workspaces/:workspaceId/routines": { access: "member", right: { capability: "create_routines" }, reason: "Plugin workspaceGuard (capability create_routines) followed by requirePermission(ROUTINE, CREATE)." },
-  "PATCH /routines/:routineId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT)." },
-  "DELETE /routines/:routineId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, DELETE)." },
-  "POST /routines/:routineId/tasks": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT)." },
-  "PATCH /routines/:routineId/tasks/:taskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT); routineService.updateTask requires :taskId to belong to the routine." },
-  "DELETE /routines/:routineId/tasks/:taskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT); routineService.deleteTask requires :taskId to belong to the routine." },
-  "POST /routines/:routineId/tasks/reorder": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT)." },
-  "POST /routines/:routineId/participants": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT)." },
-  "DELETE /routines/:routineId/participants/:participantId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT); routineService.removeParticipant requires :participantId to belong to the routine." },
-  "POST /routines/:routineId/runs": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT)." },
+  "GET /routines/:routineId": { access: "member", right: { capability: "view_routines" }, reason: "Plugin workspaceGuard (capability view_routines)." },
+  "POST /workspaces/:workspaceId/routines": { access: "member", right: { capability: "create_routines" }, reason: "Plugin workspaceGuard (capability create_routines)." },
+  "PATCH /routines/:routineId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines)." },
+  "DELETE /routines/:routineId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines)." },
+  "POST /routines/:routineId/tasks": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines)." },
+  "PATCH /routines/:routineId/tasks/:taskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines); routineService.updateTask requires :taskId to belong to the routine." },
+  "DELETE /routines/:routineId/tasks/:taskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines); routineService.deleteTask requires :taskId to belong to the routine." },
+  "POST /routines/:routineId/tasks/reorder": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines)." },
+  "POST /routines/:routineId/participants": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines)." },
+  "DELETE /routines/:routineId/participants/:participantId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines); routineService.removeParticipant requires :participantId to belong to the routine." },
+  "POST /routines/:routineId/runs": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines, its reach measured against the routine's maker)." },
   "GET /routines/:routineId/runs": { access: "member", right: { capability: "view_routines" }, reason: "Plugin workspaceGuard (capability view_routines) followed by requirePermission(ROUTINE, VIEW)." },
-  "PATCH /routines/:routineId/runs/:runId/tasks/:runTaskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (the routine decides the workspace; :runId and :runTaskId must belong to it; capability manage_routines), then requirePermission(ROUTINE, EDIT)." },
-  "DELETE /routines/:routineId/runs/:runId/tasks/:runTaskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (:runId and :runTaskId must belong to the routine; capability manage_routines), then requirePermission(ROUTINE, DELETE)." },
-  "DELETE /routines/:routineId/runs/:runId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (the routine decides the workspace; :runId must belong to it; capability manage_routines), then requirePermission(ROUTINE, DELETE)." },
-  "POST /routines/:routineId/runs/:runId/skip": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (:runId must belong to the routine; capability manage_routines), then requirePermission(ROUTINE, EDIT)." },
+  "PATCH /routines/:routineId/runs/:runId/tasks/:runTaskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (the routine decides the workspace; :runId and :runTaskId must belong to it; capability manage_routines)." },
+  "DELETE /routines/:routineId/runs/:runId/tasks/:runTaskId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (:runId and :runTaskId must belong to the routine; capability manage_routines, its reach measured against the routine's maker)." },
+  "DELETE /routines/:routineId/runs/:runId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (the routine decides the workspace; :runId must belong to it; capability manage_routines, its reach measured against the routine's maker)." },
+  "POST /routines/:routineId/runs/:runId/skip": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (:runId must belong to the routine; capability manage_routines, its reach measured against the routine's maker)." },
   "GET /routines/:routineId/metrics": { access: "member", right: { capability: "view_routines" }, reason: "Plugin workspaceGuard (capability view_routines) followed by requirePermission(ROUTINE, VIEW)." },
-  "POST /routines/:routineId/tasks/:taskId/dependencies": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT); routineService.addDependency requires both tasks to belong to the routine." },
-  "DELETE /routines/:routineId/tasks/:taskId/dependencies/:dependsOnId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines) followed by requirePermission(ROUTINE, EDIT); routineService.removeDependency requires both tasks to belong to the routine." },
+  "POST /routines/:routineId/tasks/:taskId/dependencies": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines); routineService.addDependency requires both tasks to belong to the routine." },
+  "DELETE /routines/:routineId/tasks/:taskId/dependencies/:dependsOnId": { access: "member", right: { capability: "manage_routines" }, reason: "Plugin workspaceGuard (capability manage_routines); routineService.removeDependency requires both tasks to belong to the routine." },
 
   // ── routes/teams.route.ts (11 routes) ──
   "GET /workspaces/:workspaceId/teams": { access: "member", reason: "No plugin guard; teamService.listTeams requires active membership (403 otherwise)." },
-  "POST /workspaces/:workspaceId/teams": { access: "member", right: { minRole: "ADMIN" }, reason: "No plugin guard; teamService.createTeam requires an active OWNER or ADMIN membership." },
+  "POST /workspaces/:workspaceId/teams": { access: "member", right: { capability: "manage_teams" }, reason: "No plugin guard; teamService.createTeam asks the right manage_teams." },
   "GET /teams/:teamId": { access: "member", reason: "No plugin guard; teamService.getTeam requires active membership of the team's workspace." },
-  "PATCH /teams/:teamId": { access: "custom", reason: "No plugin guard; teamService.updateTeam: an active member of the team's workspace who is OWNER, ADMIN or the team's lead; a new lead named in the body must be an active member of that workspace." },
-  "DELETE /teams/:teamId": { access: "member", right: { minRole: "ADMIN" }, reason: "No plugin guard; teamService.deleteTeam requires an active OWNER or ADMIN membership of the team's workspace." },
-  "POST /teams/:teamId/members": { access: "custom", reason: "No plugin guard; teamService.addMember: an active member of the team's workspace who is OWNER, ADMIN or the team's lead; the added user must be an active member of that workspace." },
-  "DELETE /teams/:teamId/members/:userId": { access: "custom", reason: "No plugin guard; teamService.removeMember: an active member of the team's workspace who is OWNER, ADMIN or the team's lead." },
+  "PATCH /teams/:teamId": { access: "custom", reason: "No plugin guard; teamService.updateTeam: an active member of the team's workspace with the right manage_teams, or the team's lead; a new lead named in the body must be an active member of that workspace." },
+  "DELETE /teams/:teamId": { access: "member", right: { capability: "manage_teams" }, reason: "No plugin guard; teamService.deleteTeam asks the right manage_teams in the team's workspace, and refuses a team whose role goes further than the actor's rights." },
+  "POST /teams/:teamId/members": { access: "custom", reason: "No plugin guard; teamService.addMember: an active member of the team's workspace with the right manage_teams, or the team's lead; the added user must be an active member of that workspace." },
+  "DELETE /teams/:teamId/members/:userId": { access: "custom", reason: "No plugin guard; teamService.removeMember: an active member of the team's workspace with the right manage_teams, or the team's lead." },
   "GET /teams/:teamId/dashboard": { access: "member", reason: "No plugin guard; teamDashboardService.getTeamDashboard → verifyTeamAccess: active membership of the team's workspace." },
   "GET /teams/:teamId/analytics": { access: "member", reason: "No plugin guard; teamDashboardService.getTeamAnalytics → verifyTeamAccess: active membership of the team's workspace." },
-  "POST /teams/:teamId/pins": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (the team decides the workspace; minRole MEMBER) plus teamDashboardService.pinTask: a workspace OWNER or ADMIN, or a team member whose team role is LEAD; the body's task must belong to the team's workspace." },
-  "DELETE /teams/:teamId/pins/:taskId": { access: "custom", reason: "No plugin guard; teamDashboardService.unpinTask: an active member of the team's workspace who is OWNER or ADMIN, or a team member whose team role is LEAD." },
+  "POST /teams/:teamId/pins": { access: "custom", right: { minRole: "MEMBER" }, reason: "Route-level workspaceGuard (the team decides the workspace; minRole MEMBER) plus teamDashboardService.pinTask: the right manage_teams, or a team member whose team role is LEAD; the body's task must belong to the team's workspace." },
+  "DELETE /teams/:teamId/pins/:taskId": { access: "custom", reason: "No plugin guard; teamDashboardService.unpinTask: the right manage_teams, or a team member whose team role is LEAD (no guest)." },
 
   // ── routes/dashboard.route.ts (2 routes) ──
   "GET /dashboard": { access: "self" },
   "GET /dashboard/tasks": { access: "self" },
 
   // ── routes/permissions.route.ts (5 routes) ──
-  "GET /workspaces/:workspaceId/permissions": { access: "member" },
-  "POST /workspaces/:workspaceId/permissions": { access: "member" },
-  "DELETE /workspaces/:workspaceId/permissions/:permissionId": { access: "member" },
-  "GET /workspaces/:workspaceId/permissions/effective/:userId": { access: "member" },
-  "GET /workspaces/:workspaceId/permissions/audit": { access: "member" },
+  "GET /workspaces/:workspaceId/permissions": { access: "member", right: { capability: "manage_members" } },
+  "POST /workspaces/:workspaceId/permissions": { access: "member", reason: "permissionService.grantPermission: the right manage_members, or the lead of a team that holds MANAGE on the resource; no guest." },
+  "DELETE /workspaces/:workspaceId/permissions/:permissionId": { access: "member", right: { capability: "manage_members" } },
+  "GET /workspaces/:workspaceId/permissions/effective/:userId": { access: "member", right: { capability: "manage_members" } },
+  "GET /workspaces/:workspaceId/permissions/audit": { access: "member", right: { capability: "view_audit_log" } },
 
   // ── routes/roles.route.ts (9 routes) ──
   "GET /workspaces/:workspaceId/roles": { access: "member", right: { capability: "view_members" }, reason: "Route-level workspaceGuard: active membership of the URL workspace plus capability view_members." },
@@ -522,7 +525,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "PUT /companies/:companyId/auth/policy": { access: "company" },
 
   // ── routes/workspace-duplicate.route.ts (2 routes) ──
-  "POST /workspaces/:workspaceId/duplicate": { access: "custom", reason: "H3 compound rule: owner or admin of the source workspace, admin of the target (non-deleted) company, demo accounts refused; the job id derives from actor + Idempotency-Key." },
+  "POST /workspaces/:workspaceId/duplicate": { access: "custom", reason: "H3 compound rule: owner of the source workspace, or an administrator from whose role nothing was taken away (hasFullRights), admin of the target (non-deleted) company, demo accounts refused; the job id derives from actor + Idempotency-Key." },
   "GET /jobs/:jobId": { access: "self" },
 
   // ── routes/views.route.ts (5 routes) ──
@@ -530,7 +533,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "PUT /views/:viewId/columns": { access: "member" },
   "PUT /views/:viewId/columns/default": { access: "member" },
   "GET /workspaces/:workspaceId/board-defaults": { access: "member" },
-  "PUT /workspaces/:workspaceId/board-defaults": { access: "member" },
+  "PUT /workspaces/:workspaceId/board-defaults": { access: "member", right: { capability: "access_settings" } },
 
   // ── routes/time-tracking.route.ts (4 routes) ──
   "GET /tasks/:taskId/time-entries": { access: "member" },
@@ -563,7 +566,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
 
   // ── routes/webhook-subscriptions.route.ts (2 routes) ──
   "POST /webhook-subscriptions": { access: "custom", reason: "Authenticates the assistant connection itself by its Bearer access token (getConnectionOr401) and acts on that connection's own workspace; not a Clerk-session route. T224: the assistant server's access gate (assertMcpAccess: workspace MCP switch + use_mcp_tools + revokedTools under the webhook_subscriptions name) and a write-scope requirement (at least one .write scope; read-only n8n connections are refused until they reconnect). With the DELETE below, the only ordinary routes an assistant token is accepted on (auth.plugin.ts)." },
-  "DELETE /webhook-subscriptions/:endpointId": { access: "custom", reason: "Authenticates the assistant connection itself by its Bearer access token (getConnectionOr401); deletes only an event subscription of that connection's workspace — any other id (foreign, or not a subscription) answers the same 404 as a missing one. T224: the same assertMcpAccess gate + write-scope requirement as the POST above (authorizeSubscription). With the POST above, the only ordinary routes an assistant token is accepted on (auth.plugin.ts)." },
+  "DELETE /webhook-subscriptions/:endpointId": { access: "custom", reason: "Authenticates the assistant connection itself by its Bearer access token (getConnectionOr401); deletes only an event subscription of that connection's workspace — any other id (foreign, or not a subscription) answers the same 404 as a missing one; one that somebody else made needs manage_integrations (403). T224: the same assertMcpAccess gate + write-scope requirement as the POST above (authorizeSubscription). With the POST above, the only ordinary routes an assistant token is accepted on (auth.plugin.ts)." },
 
   // ── routes/mcp.route.ts (7 routes) ──
   "GET /": { access: "public", reason: "MCP JSON-RPC wire endpoint; anonymous only via the assistant-host allow-list — the endpoint requires an AssistantConnection Bearer access token." },
@@ -585,8 +588,8 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /base-tables/:tableId": { access: "member" },
   "POST /workspaces/:workspaceId/base-tables": { access: "member", right: { minRole: "MEMBER" } },
   "PATCH /base-tables/:tableId": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /base-tables/:tableId": { access: "member", right: { minRole: "ADMIN" } },
-  "POST /base-tables/:tableId/restore": { access: "member", right: { minRole: "ADMIN" }, reason: "Plugin guard `except`; route-level workspaceGuard with the any-state table resolver (a soft-deleted table still resolves for its members)." },
+  "DELETE /base-tables/:tableId": { access: "member", right: { administrator: true } },
+  "POST /base-tables/:tableId/restore": { access: "member", right: { administrator: true }, reason: "Plugin guard `except`; route-level workspaceGuard with the any-state table resolver (a soft-deleted table still resolves for its members)." },
   "GET /workspaces/:workspaceId/base-tables/system-fields": { access: "member" },
 
   // ── routes/base-fields.route.ts (5 routes) ──
@@ -621,7 +624,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "PATCH /base-table-rules/:ruleId": { access: "member", right: { minRole: "MEMBER" } },
   "DELETE /base-table-rules/:ruleId": { access: "member", right: { minRole: "MEMBER" } },
 
-  // ── routes/data-table-apis.route.ts (12 routes) ──
+  // ── routes/data-table-apis.route.ts (13 routes) ──
   "GET /base-tables/:tableId/apis": { access: "member" },
   "POST /base-tables/:tableId/apis": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in data-table-api.service.ts (spec 086 FR-015: no guests)." },
   "GET /data-table-apis/:id": { access: "member" },
@@ -633,7 +636,8 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /data-table-apis/:id/usage": { access: "member" },
   "GET /data-table-apis/:id/insights": { access: "member" },
   "POST /data-table-apis/:id/cache/purge": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in data-table-api.service.ts (spec 086 FR-015: no guests); beyond that, canManageDataTableApi: the API's creator or an admin." },
-  "GET /workspaces/:workspaceId/data-table-apis": { access: "member" },
+  "POST /data-table-apis/:id/take-over": { access: "member", right: { administrator: true }, reason: "Enforced in data-table-api.service.ts (isAdministrator); the API writes with the rights of the person who takes it over (spec 088)." },
+  "GET /workspaces/:workspaceId/data-table-apis": { access: "member", right: { administrator: true } },
 
   // ── routes/data-table-api-public.route.ts (5 routes) ──
   "GET /data-apis/:token/records": { access: "public", reason: "Public prefix /data-apis/; gated by the opaque path token (+ per-endpoint Bearer API key in authenticated mode) + rate limit." },
@@ -666,8 +670,8 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /workspaces/:workspaceId/process-checklists": { access: "member", right: { capability: "view_processes" } },
   "POST /workspaces/:workspaceId/process-checklists": { access: "member", right: { capability: "edit_processes" }, reason: "Plugin guard capability edit_processes; createTemplate (process-checklist.service.ts) also requires an active OWNER or ADMIN membership (requireAdminOrOwner)." },
   "GET /process-checklists/:templateId": { access: "member", right: { capability: "view_processes" } },
-  "PATCH /process-checklists/:templateId": { access: "member", right: { capability: "edit_processes" }, reason: "Plugin guard capability edit_processes; updateTemplate (process-checklist.service.ts) also requires an active OWNER or ADMIN membership (requireAdminOrOwner)." },
-  "DELETE /process-checklists/:templateId": { access: "member", right: { capability: "edit_processes" }, reason: "Plugin guard capability edit_processes; deleteTemplate (process-checklist.service.ts) also requires an active OWNER or ADMIN membership (requireAdminOrOwner)." },
+  "PATCH /process-checklists/:templateId": { access: "member", right: { capability: "edit_processes" }, reason: "Plugin guard capability edit_processes, its reach measured against the checklist's maker; updateTemplate (process-checklist.service.ts) also requires an active OWNER or ADMIN membership (requireAdminOrOwner)." },
+  "DELETE /process-checklists/:templateId": { access: "member", right: { capability: "delete_processes" }, reason: "Plugin guard capability delete_processes, its reach measured against the checklist's maker; deleteTemplate (process-checklist.service.ts) also requires an active OWNER or ADMIN membership (requireAdminOrOwner)." },
   "POST /process-checklists/:templateId/runs": { access: "member", right: { capability: "trigger_processes" } },
   "GET /workspaces/:workspaceId/process-checklist-runs": { access: "member", right: { capability: "view_processes" } },
   "GET /process-checklist-runs/:runId": { access: "member", right: { capability: "view_processes" } },
@@ -680,13 +684,13 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /admin/communication-channels": { access: "admin" },
   "PATCH /admin/communication-channels/:channelKey": { access: "admin" },
   "GET /workspaces/:workspaceId/communication-channels": { access: "member" },
-  "GET /workspaces/:workspaceId/notification-rules": { access: "member" },
-  "PATCH /workspaces/:workspaceId/notification-rules/:typeKey": { access: "member" },
-  "DELETE /workspaces/:workspaceId/notification-rules/:typeKey": { access: "member" },
-  "GET /workspaces/:workspaceId/notification-rules/messages": { access: "member" },
-  "GET /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member" },
-  "PATCH /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member" },
-  "DELETE /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member" },
+  "GET /workspaces/:workspaceId/notification-rules": { access: "member", right: { capability: "access_settings" } },
+  "PATCH /workspaces/:workspaceId/notification-rules/:typeKey": { access: "member", right: { capability: "access_settings" } },
+  "DELETE /workspaces/:workspaceId/notification-rules/:typeKey": { access: "member", right: { capability: "access_settings" } },
+  "GET /workspaces/:workspaceId/notification-rules/messages": { access: "member", right: { capability: "access_settings" } },
+  "GET /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member", right: { capability: "access_settings" } },
+  "PATCH /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member", right: { capability: "access_settings" } },
+  "DELETE /workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey": { access: "member", right: { capability: "access_settings" } },
   "GET /admin/notification-rules": { access: "admin" },
   "PATCH /admin/notification-rules/:typeKey": { access: "admin" },
   "DELETE /admin/notification-rules/:typeKey": { access: "admin" },
@@ -695,7 +699,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "PATCH /admin/notification-rules/:typeKey/messages/:channelKey": { access: "admin" },
   "DELETE /admin/notification-rules/:typeKey/messages/:channelKey": { access: "admin" },
   "POST /admin/notification-rules/:typeKey/test": { access: "admin" },
-  "POST /workspaces/:workspaceId/notification-rules/:typeKey/test": { access: "member" },
+  "POST /workspaces/:workspaceId/notification-rules/:typeKey/test": { access: "member", right: { capability: "access_settings" } },
 
   // ── routes/base-views.route.ts (10 routes) ──
   "GET /workspaces/:workspaceId/base-views": { access: "member" },
@@ -703,16 +707,16 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /workspaces/:workspaceId/base-views": { access: "member", right: { minRole: "MEMBER" } },
   "PATCH /base-views/:viewId": { access: "member", right: { minRole: "MEMBER" } },
   "POST /base-views/:viewId/duplicate": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /base-views/:viewId": { access: "custom", reason: "Plugin guard membership floor (no guard right by design), plus viewService.deleteView (base-view.service.ts): only the view's creator or a workspace OWNER or ADMIN." },
+  "DELETE /base-views/:viewId": { access: "custom", reason: "Plugin guard membership floor (no guard right by design), plus viewService.deleteView (base-view.service.ts): only the view's creator or an administrator." },
   "POST /base-views/:viewId/publish": { access: "member", right: { minRole: "MEMBER" } },
   "POST /base-views/:viewId/unpublish": { access: "member", right: { minRole: "MEMBER" } },
   "GET /workspaces/:workspaceId/published-forms": { access: "member" },
   "POST /base-views/:viewId/restore": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard `except`; route-level workspaceGuard with the any-state view resolver (a soft-deleted view still resolves for its members)." },
 
   // ── routes/base-view-shares.route.ts (3 routes) ──
-  "GET /base-views/:viewId/share": { access: "member" },
-  "POST /base-views/:viewId/share": { access: "member" },
-  "DELETE /base-views/:viewId/share": { access: "member" },
+  "GET /base-views/:viewId/share": { access: "member", right: { administrator: true } },
+  "POST /base-views/:viewId/share": { access: "member", right: { administrator: true } },
+  "DELETE /base-views/:viewId/share": { access: "member", right: { administrator: true } },
 
   // ── routes/base-view-public.route.ts (1 route) ──
   "GET /v/:token": { access: "public", reason: "Public prefix /v/; BaseView share read gated by the opaque per-view token + rate limit." },
@@ -740,11 +744,11 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
 
   // ── routes/radar.route.ts (6 routes) ──
   "GET /workspaces/:workspaceId/radar": { access: "member", right: { capability: "view_routines" } },
-  "POST /workspaces/:workspaceId/radar/toggle": { access: "member", right: { capability: "manage_routines" } },
+  "POST /workspaces/:workspaceId/radar/toggle": { access: "member", right: { capability: "manage_routines" }, reason: "The routine is in the body: toggleDailyCompletion allows who takes part, who holds the step and whom manage_routines reaches for the routine's maker; anyone else 403." },
   "GET /workspaces/:workspaceId/radar/presets": { access: "member", right: { capability: "view_routines" } },
   "POST /workspaces/:workspaceId/radar/presets": { access: "member", right: { capability: "manage_routines" } },
-  "PATCH /workspaces/:workspaceId/radar/presets/:presetId": { access: "member", right: { capability: "manage_routines" } },
-  "DELETE /workspaces/:workspaceId/radar/presets/:presetId": { access: "member", right: { capability: "manage_routines" } },
+  "PATCH /workspaces/:workspaceId/radar/presets/:presetId": { access: "member", right: { capability: "manage_routines" }, reason: "The reach of the right is measured against the preset's maker." },
+  "DELETE /workspaces/:workspaceId/radar/presets/:presetId": { access: "member", right: { capability: "manage_routines" }, reason: "The reach of the right is measured against the preset's maker." },
 
   // ── routes/my-work.route.ts (2 routes) ──
   "GET /my-work": { access: "self" },
@@ -757,15 +761,15 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "GET /my-gtd": { access: "self" },
 
   // ── routes/integrations-google-oauth.route.ts (3 routes) ──
-  "GET /integrations/google/oauth/start": { access: "member" },
-  "GET /integrations/google/oauth/callback": { access: "custom", reason: "Google OAuth callback; the signed state parameter is verified against the caller's own user id (verifyState)." },
+  "GET /integrations/google/oauth/start": { access: "member", right: { capability: "manage_integrations" } },
+  "GET /integrations/google/oauth/callback": { access: "custom", reason: "Google OAuth callback; the signed state parameter is verified against the caller's own user id (verifyState), then mayConnectGoogleSheets asks manage_integrations again before anything is asked of Google." },
   "POST /integrations/google/oauth/disconnect": { access: "member" },
 
   // ── routes/integrations-google.route.ts (13 routes) ──
-  "GET /integrations/google/spreadsheets": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration; no capability is checked." },
-  "GET /integrations/google/tabs": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration; no capability is checked." },
-  "POST /integrations/google/preview-pull": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the body AND the creator of its active Google Sheets integration; no capability is checked." },
-  "GET /integrations/google/integration": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration; no capability is checked." },
+  "GET /integrations/google/spreadsheets": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration, and hold manage_integrations." },
+  "GET /integrations/google/tabs": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration, and hold manage_integrations." },
+  "POST /integrations/google/preview-pull": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the body AND the creator of its active Google Sheets integration, and hold manage_integrations." },
+  "GET /integrations/google/integration": { access: "custom", reason: "Plugin guard `except`; findOwnActiveIntegration (google-sheets/oauth.service.ts): the caller must be an active member of the workspace named in the query AND the creator of its active Google Sheets integration, and hold manage_integrations." },
   "GET /integrations/google/mappings": { access: "member", right: { capability: "manage_integrations" }, reason: "Plugin guard `except` (the workspace id rides the query); mappingService.listMappings (google-sheets/mapping.service.ts) requires active membership of that workspace (404 otherwise) and capability manage_integrations (403)." },
   "GET /integrations/google/mappings/:mappingId": { access: "member", right: { capability: "manage_integrations" } },
   "POST /integrations/google/mappings": { access: "member", right: { capability: "manage_integrations" }, reason: "Plugin guard `except` (the workspace id rides the body); mappingService.createPullMapping (google-sheets/mapping.service.ts) requires active membership of that workspace (404 otherwise) and capability manage_integrations (403)." },
@@ -864,39 +868,39 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /pages/:pageId/comments/:commentId/resolve": { access: "member" },
   "POST /pages/:pageId/comments/:commentId/unresolve": { access: "member" },
   "POST /pages/:pageId/blocks/:blockId/submit": { access: "member" },
-  "GET /pages/:pageId/blocks/:blockId/submissions": { access: "member" },
-  "DELETE /pages/:pageId/blocks/:blockId/submissions/:submissionId": { access: "member" },
+  "GET /pages/:pageId/blocks/:blockId/submissions": { access: "member", reason: "listSubmissions (services/page/page-form.service.ts) asks checkPageAccess(edit): the answers are for those who may edit the page." },
+  "DELETE /pages/:pageId/blocks/:blockId/submissions/:submissionId": { access: "member", reason: "deleteSubmission (services/page/page-form.service.ts) asks checkPageAccess(edit), and the rules of the data table and its space for the record that goes with the answer." },
 
   // ── routes/page-templates.route.ts (15 routes) ──
-  "POST /workspaces/:workspaceId/page-templates": { access: "member", right: { minRole: "MEMBER" } },
+  "POST /workspaces/:workspaceId/page-templates": { access: "member", right: { minRole: "MEMBER" }, reason: "createFromPage needs the right to edit the page." },
   "GET /workspaces/:workspaceId/page-templates": { access: "member" },
   "GET /page-templates/:templateId": { access: "custom", reason: "Plugin guard `except`; templateService.assertTemplateReadable (page/page-template.service.ts): an active member of the template's workspace; a GLOBAL library template (no owning workspace) is readable by any signed-in caller." },
-  "PATCH /page-templates/:templateId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone." },
-  "DELETE /page-templates/:templateId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone." },
-  "POST /page-templates/:templateId/versions": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone." },
+  "PATCH /page-templates/:templateId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone. The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088); only an owner or an admin makes it public." },
+  "DELETE /page-templates/:templateId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone. The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "POST /page-templates/:templateId/versions": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard minRole MEMBER on the template's workspace. A GLOBAL library template (no owning workspace) does not resolve, so this write answers 404 for everyone. The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088); a new version of a public one is for owners and admins." },
   "GET /page-templates/:templateId/versions": { access: "custom", reason: "Plugin guard `except`; templateService.assertTemplateReadable (page/page-template.service.ts): an active member of the template's workspace; a GLOBAL library template (no owning workspace) is readable by any signed-in caller." },
   "GET /page-templates/:templateId/versions/:v1/diff/:v2": { access: "custom", reason: "Plugin guard `except`; templateService.assertTemplateReadable (page/page-template.service.ts): an active member of the template's workspace; a GLOBAL library template (no owning workspace) is readable by any signed-in caller. Both version ids must belong to the URL template (assertVersionsBelongToTemplate)." },
-  "POST /page-templates/:templateId/instantiate": { access: "custom", reason: "Plugin guard `except`; instantiateTemplate (page/page-instantiate.service.ts): the target workspace is the template's own, or for a GLOBAL template the body's (else the caller's first active membership); the caller must be an active member of the target other than a guest, and a body parentPageId must be a page of it." },
+  "POST /page-templates/:templateId/instantiate": { access: "custom", reason: "Plugin guard `except`; instantiateTemplate (page/page-instantiate.service.ts): the target workspace is the template's own, or for a GLOBAL template the body's (else the caller's first active membership); the caller must be an active member of the target other than a guest, and a body parentPageId must be a page of it. Each step of the template asks the right for what it makes (spec 088)." },
   "POST /page-templates/:templateId/preview": { access: "custom", reason: "Plugin guard `except`; templateService.assertTemplateReadable (page/page-template.service.ts): an active member of the template's workspace; a GLOBAL library template (no owning workspace) is readable by any signed-in caller." },
   "GET /pages/:pageId/template-instance": { access: "member" },
-  "POST /pages/:pageId/template-instance/upgrade": { access: "member", right: { minRole: "MEMBER" } },
-  "POST /pages/:pageId/template-instance/dismiss": { access: "member", right: { minRole: "MEMBER" } },
+  "POST /pages/:pageId/template-instance/upgrade": { access: "member", right: { minRole: "MEMBER" }, reason: "The service needs the right to edit the page." },
+  "POST /pages/:pageId/template-instance/dismiss": { access: "member", right: { minRole: "MEMBER" }, reason: "The service needs the right to edit the page." },
   "GET /page-template-categories": { access: "custom", reason: "Plugin guard `except`; signed-in only, no workspace: lists the gallery's template categories (galleryService.listCategories), no workspace data." },
   "GET /gallery/page-templates": { access: "custom", reason: "Plugin guard `except`; signed-in only, no workspace: galleryService.listGalleryTemplates serves only published templates that are public or global, never a workspace-private one." },
 
   // ── routes/page-automations.route.ts (5 routes) ──
-  "POST /pages/:pageId/automations": { access: "member", right: { minRole: "MEMBER" } },
+  "POST /pages/:pageId/automations": { access: "member", right: { minRole: "MEMBER" }, reason: "The service needs the right to edit the page." },
   "GET /pages/:pageId/automations": { access: "member" },
-  "PATCH /pages/:pageId/automations/:automationId": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /pages/:pageId/automations/:automationId": { access: "member", right: { minRole: "MEMBER" } },
+  "PATCH /pages/:pageId/automations/:automationId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service needs the right to edit the page." },
+  "DELETE /pages/:pageId/automations/:automationId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service needs the right to edit the page." },
   "GET /pages/:pageId/automations/:automationId/logs": { access: "member" },
 
   // ── routes/page-schedules.route.ts (5 routes) ──
   "POST /workspaces/:workspaceId/page-schedules": { access: "member", right: { minRole: "MEMBER" } },
   "GET /workspaces/:workspaceId/page-schedules": { access: "member" },
-  "PATCH /page-schedules/:scheduleId": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /page-schedules/:scheduleId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard `except`; route-level workspaceGuard (schedule decides the workspace, minRole MEMBER) without the template belongs-rule, so a schedule with a missing or foreign template stays deletable by its members." },
-  "POST /page-schedules/:scheduleId/trigger": { access: "member", right: { minRole: "MEMBER" } },
+  "PATCH /page-schedules/:scheduleId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088); only its maker accepts a new version, and an owner or an admin takes over the schedule of somebody who left." },
+  "DELETE /page-schedules/:scheduleId": { access: "member", right: { minRole: "MEMBER" }, reason: "Plugin guard `except`; route-level workspaceGuard (schedule decides the workspace, minRole MEMBER) without the template belongs-rule, so a schedule with a missing or foreign template stays deletable. The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "POST /page-schedules/:scheduleId/trigger": { access: "member", right: { minRole: "MEMBER" }, reason: "A use of the template: the place and every step ask the person who presses." },
 
   // ── routes/publishing.route.ts (9 routes) ──
   "POST /workspaces/:workspaceId/publish": { access: "member", right: { capability: "access_settings" } },
@@ -914,11 +918,11 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /workspaces/:workspaceId/wikis": { access: "member", right: { minRole: "MEMBER" } },
   "GET /workspaces/:workspaceId/wikis": { access: "member" },
   "GET /wikis/:wikiId": { access: "member" },
-  "PATCH /wikis/:wikiId": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /wikis/:wikiId": { access: "member", right: { minRole: "MEMBER" } },
-  "POST /wikis/:wikiId/pages": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /wikis/:wikiId/pages/:pageId": { access: "member", right: { minRole: "MEMBER" } },
-  "POST /wikis/:wikiId/pages/:pageId/verify": { access: "member", right: { minRole: "MEMBER" } },
+  "PATCH /wikis/:wikiId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "DELETE /wikis/:wikiId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "POST /wikis/:wikiId/pages": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "DELETE /wikis/:wikiId/pages/:pageId": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088)." },
+  "POST /wikis/:wikiId/pages/:pageId/verify": { access: "member", right: { minRole: "MEMBER" }, reason: "The service lets only its maker, an owner or an admin change it (refuseNotMaker, spec 088); the expert of the page may verify it." },
   "GET /wikis/:wikiId/staleness": { access: "member" },
   "POST /workspaces/:workspaceId/pages/:pageId/export": { access: "member", right: { minRole: "MEMBER" }, reason: "Guard minRole MEMBER; the handler answers 410 NOT_AVAILABLE until the page-export worker is real (spec 078 T112, R23); GET /export-jobs/:jobId stays." },
   "GET /export-jobs/:jobId": { access: "self", reason: "Plugin guard `except`; exportService.getExportStatus looks the job up by id AND the caller's user id — only the person who requested the export can read it (404 otherwise)." },
@@ -931,7 +935,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "DELETE /portals/:portalId": { access: "member", right: { capability: "access_settings" } },
   "POST /portals/:portalId/guests": { access: "member", right: { capability: "access_settings" } },
   "DELETE /portals/:portalId/guests/:guestId": { access: "member", right: { capability: "access_settings" } },
-  "GET /portals/:portalId/guests": { access: "member" },
+  "GET /portals/:portalId/guests": { access: "member", right: { capability: "access_settings" }, reason: "It names the visitors with their addresses." },
 
   // ── routes/page-analytics.route.ts (11 routes) ──
   "POST /pages/:pageId/views": { access: "member" },
@@ -972,7 +976,7 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /forms/:formId/links": { access: "member", right: { capability: "edit_forms" } },
   "DELETE /forms/:formId/links": { access: "member", right: { capability: "edit_forms" } },
   "GET /entity-forms/:entityType/:entityId": { access: "custom", right: { capability: "view_forms" }, reason: "Plugin guard `except` (no workspace id in the URL); formService.getLinkedForms: the caller sees only links whose form belongs to a workspace they are an active member of holding view_forms (403 without the right, 404 as a stranger to every linking workspace); an entity no form links to answers an empty list to any signed-in caller." },
-  "POST /forms/:formId/submit": { access: "member", right: { capability: "submit_forms" } },
+  "POST /forms/:formId/submit": { access: "member", right: { capability: "submit_forms" }, reason: "formService.submitForm also asks whether the form is open to the person: view_forms, or a step of a process that holds it (404 otherwise)." },
   "GET /forms/:formId/submissions": { access: "member", right: { capability: "manage_form_submissions" } },
   "PATCH /submissions/:submissionId/values": { access: "member", right: { capability: "manage_form_submissions" } },
   "POST /submissions/:submissionId/transition": { access: "member", right: { capability: "manage_form_submissions" } },
@@ -1049,37 +1053,37 @@ export const ACCESS_MANIFEST: Record<string, ManifestEntry> = {
   "POST /form-process-instances/:instanceId/nodes/:nodeRef/accept-prefills": { access: "custom", reason: "Plugin guard `except`; engine.service.requireStageActor: an active member who is the step's assignee, a workspace owner or admin, or holds act_on_process_stages (scoped: own / team / workspace); or the step's assigned participant who has no membership row at all. Anyone else: 404 to a non-member, 403 to a member." },
   "POST /form-process-instances/:instanceId/nodes/:nodeRef/submit": { access: "custom", reason: "Plugin guard `except`; engine.service.requireStageActor: an active member who is the step's assignee, a workspace owner or admin, or holds act_on_process_stages (scoped: own / team / workspace); or the step's assigned participant who has no membership row at all. Anyone else: 404 to a non-member, 403 to a member." },
   "POST /form-process-instances/:instanceId/reject": { access: "custom", reason: "Plugin guard `except`; engine.service.requireStageActor: an active member who is the step's assignee, a workspace owner or admin, or holds act_on_process_stages (scoped: own / team / workspace); or the step's assigned participant who has no membership row at all. Anyone else: 404 to a non-member, 403 to a member. Checked on the body's fromNodeRef." },
-  "POST /form-process-instances/:instanceId/cancel": { access: "member", right: { capability: "manage_process_status" } },
-  "POST /form-process-templates/:templateId/simulate": { access: "member" },
+  "POST /form-process-instances/:instanceId/cancel": { access: "member", right: { capability: "manage_process_status" }, reason: "engine.service.cancelInstanceBy also asks act_on_process_stages, its reach measured against the run's starter and the maker of its process." },
+  "POST /form-process-templates/:templateId/simulate": { access: "member", right: { capability: "view_processes" } },
   "GET /workspaces/:workspaceId/form-process-instances/:instanceId/document.pdf": { access: "member", right: { capability: "view_processes" } },
-  "POST /form-process-instances/:instanceId/comments": { access: "member", right: { capability: "edit_processes" } },
+  "POST /form-process-instances/:instanceId/comments": { access: "member", reason: "Plugin guard membership floor; engineService.requireInstanceReader: whoever may open the run may write a note. Anyone else: 403 to a member." },
 
   // ── routes/process-attachments.route.ts (2 routes) ──
   "GET /form-process-instances/:instanceId/attachments": { access: "member", reason: "Plugin guard membership floor; engineService.requireInstanceReader allows view_processes or a caller who holds a step of this instance (spec 078 T251). Anyone else: 403 to a member." },
-  "POST /form-process-instances/:instanceId/attachments": { access: "member", right: { capability: "edit_processes" } },
+  "POST /form-process-instances/:instanceId/attachments": { access: "member", reason: "Plugin guard membership floor; engineService.requireStageActor for the step in the body: whoever may fill in the step may add a file to it. Anyone else: 403 to a member." },
 
   // ── routes/process-review-documents.route.ts (2 routes) ──
-  "GET /workspaces/:workspaceId/templates/:templateId/review-document": { access: "member" },
-  "GET /process-review-documents/:instanceId": { access: "member" },
+  "GET /workspaces/:workspaceId/templates/:templateId/review-document": { access: "member", right: { capability: "view_processes" }, reason: "Asked in the handler; without it, and for a foreign or missing process, the same 404." },
+  "GET /process-review-documents/:instanceId": { access: "member", reason: "engineService.requireInstanceReader: view_processes, or a caller who holds a step of the run. Anyone else gets the 404 of a missing id." },
 
   // ── routes/process-instance-drafts.route.ts (11 routes) ──
-  "GET /workspaces/:workspaceId/drafts": { access: "member" },
+  "GET /workspaces/:workspaceId/drafts": { access: "member", right: { capability: "trigger_processes" } },
   "POST /workspaces/:workspaceId/templates/:templateId/draft/new": { access: "member", right: { capability: "trigger_processes" } },
-  "GET /drafts/:draftId": { access: "member" },
+  "GET /drafts/:draftId": { access: "member", right: { capability: "trigger_processes" } },
   "PATCH /drafts/:draftId/fields": { access: "member", right: { capability: "trigger_processes" } },
-  "DELETE /drafts/:draftId": { access: "member", right: { minRole: "MEMBER" } },
+  "DELETE /drafts/:draftId": { access: "member", right: { capability: "trigger_processes" } },
   "POST /drafts/:draftId/submit": { access: "member", right: { capability: "trigger_processes" } },
-  "POST /workspaces/:workspaceId/templates/:templateId/draft/save-as-template": { access: "member", right: { minRole: "MEMBER" } },
-  "GET /workspaces/:workspaceId/templates/:templateId/draft-templates": { access: "member" },
-  "POST /workspaces/:workspaceId/templates/:templateId/draft-templates/:dtId/instantiate": { access: "member", right: { minRole: "MEMBER" } },
-  "DELETE /workspaces/:workspaceId/draft-templates/:dtId": { access: "member", right: { minRole: "MEMBER" } },
-  "POST /drafts/:draftId/transfer-to/:targetTemplateId": { access: "member", right: { minRole: "MEMBER" } },
+  "POST /workspaces/:workspaceId/templates/:templateId/draft/save-as-template": { access: "member", right: { capability: "trigger_processes" } },
+  "GET /workspaces/:workspaceId/templates/:templateId/draft-templates": { access: "member", right: { capability: "trigger_processes" } },
+  "POST /workspaces/:workspaceId/templates/:templateId/draft-templates/:dtId/instantiate": { access: "member", right: { capability: "trigger_processes" } },
+  "DELETE /workspaces/:workspaceId/draft-templates/:dtId": { access: "member", right: { capability: "trigger_processes" } },
+  "POST /drafts/:draftId/transfer-to/:targetTemplateId": { access: "member", right: { capability: "trigger_processes" } },
 
   // ── routes/process-instance-draft-revisions.route.ts (4 routes) ──
-  "GET /drafts/:draftId/revisions": { access: "member" },
-  "GET /drafts/:draftId/revisions/:version/diff": { access: "member" },
-  "POST /drafts/:draftId/revisions/:version/restore": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in the handler (spec 086 FR-015)." },
-  "PATCH /drafts/:draftId/revisions/:version/note": { access: "member", right: { minRole: "MEMBER" }, reason: "Enforced in the handler (spec 086 FR-015)." },
+  "GET /drafts/:draftId/revisions": { access: "member", right: { capability: "trigger_processes" } },
+  "GET /drafts/:draftId/revisions/:version/diff": { access: "member", right: { capability: "trigger_processes" } },
+  "POST /drafts/:draftId/revisions/:version/restore": { access: "member", right: { capability: "trigger_processes" } },
+  "PATCH /drafts/:draftId/revisions/:version/note": { access: "member", right: { capability: "trigger_processes" } },
 
   // ── routes/versions.route.ts (6 routes) ──
   "GET /:entityType/:entityId/versions": { access: "custom", reason: "No workspace guard; the handler's own check canEditEntity (services/entity-snapshot/permissions.ts): edit access to the entity — a page through checkPageAccess(edit), a whiteboard or diagram through canEditWhiteboard (both need active membership of the owning workspace), a workflow needs an active OWNER, ADMIN or MEMBER (not a guest) who also holds the manage_workflows capability. 403 otherwise." },

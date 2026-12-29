@@ -114,6 +114,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
         limit: q["limit"] ? Number(q["limit"]) : undefined,
         cursor: q["cursor"],
         includeChildren: q["includeChildren"] === "1" || q["includeChildren"] === "true",
+        mayEdit: q["mayEdit"] === "1",
       });
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success({ items: result.data.items, nextCursor: result.data.nextCursor }));
@@ -706,10 +707,11 @@ export default async function pagesRoute(fastify: FastifyInstance) {
     "/pages/:pageId/blocks/:blockId/submissions",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "view");
+      // The answers of all people: for those who may edit the page.
+      const hasAccess = await permService.checkPageAccess(fastify.prisma, request.params.pageId, request.user.id, "edit");
       if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access"));
       const q = request.query;
-      const result = await formService.listSubmissions(fastify.prisma, request.params.pageId, request.params.blockId, q["limit"] ? Number(q["limit"]) : undefined, q["cursor"]);
+      const result = await formService.listSubmissions(fastify.prisma, request.params.pageId, request.params.blockId, request.user.id, q["limit"] ? Number(q["limit"]) : undefined, q["cursor"]);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -723,7 +725,7 @@ export default async function pagesRoute(fastify: FastifyInstance) {
       const { pageId, blockId, submissionId } = request.params;
       const hasAccess = await permService.checkPageAccess(fastify.prisma, pageId, request.user.id, "edit");
       if (!hasAccess) return reply.status(403).send(error("FORBIDDEN", "No access"));
-      const result = await formService.deleteSubmission(fastify.prisma, pageId, blockId, submissionId);
+      const result = await formService.deleteSubmission(fastify.prisma, pageId, blockId, submissionId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

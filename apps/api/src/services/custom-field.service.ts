@@ -1,6 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { unlessApproved, type ApprovedAuthority } from "./workflow/approved-authority.js";
 import type { CreateCustomFieldInput, UpdateCustomFieldInput } from "@axon/shared-types";
-import { asMissing, openProject, openTask } from "./project-access/index.js";
+import { asMissing, openProject, openTask, openTasks } from "./project-access/index.js";
 import { publishTaskChange, taskState } from "./task-events.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import type { ActionSource } from "../lib/workflow/actions/registry.js";
@@ -13,6 +14,8 @@ import { randomUUID } from "node:crypto";
  */
 export type CustomFieldWriteOptions = {
   source?: ActionSource;
+  /** An admin approved the workflow step (spec 080). */
+  authority?: ApprovedAuthority;
 };
 
 /** The task fields a publish reads (task-events' TaskSnapshot). */
@@ -42,7 +45,7 @@ export async function getFieldsForProject(prisma: PrismaClient, projectId: strin
 }
 
 export async function createField(prisma: PrismaClient, projectId: string, userId: string, data: CreateCustomFieldInput) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
 
   const field = await prisma.customField.create({
@@ -62,7 +65,7 @@ export async function updateField(prisma: PrismaClient, fieldId: string, userId:
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await openProject(prisma, field.projectId, userId, "change");
+  const access = await openProject(prisma, field.projectId, userId, "edit_projects");
   if ("error" in access) return asMissing(access, "Field not found");
 
   const updated = await prisma.customField.update({
@@ -81,7 +84,7 @@ export async function deleteField(prisma: PrismaClient, fieldId: string, userId:
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await openProject(prisma, field.projectId, userId, "change");
+  const access = await openProject(prisma, field.projectId, userId, "edit_projects");
   if ("error" in access) return asMissing(access, "Field not found");
 
   await prisma.$transaction([
@@ -92,7 +95,7 @@ export async function deleteField(prisma: PrismaClient, fieldId: string, userId:
 }
 
 export async function reorderFields(prisma: PrismaClient, projectId: string, userId: string, fields: { id: string; sortOrder: number }[]) {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
 
   // Spec 078: every field id in the body must belong to the URL's project —
@@ -120,7 +123,7 @@ export async function setValue(
   value: unknown,
   opts: CustomFieldWriteOptions = {},
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, unlessApproved("edit_tasks", opts.authority));
   if ("error" in access) return access;
 
   // Spec 078: the field and the task must belong to the same project — a value
@@ -218,7 +221,7 @@ export async function bulkSetValues(
   const field = await prisma.customField.findUnique({ where: { id: fieldId } });
   if (!field) return { error: "NOT_FOUND" as const, message: "Field not found" };
 
-  const access = await openProject(prisma, field.projectId, userId, "change");
+  const access = await openProject(prisma, field.projectId, userId, "read");
   if ("error" in access) return asMissing(access, "Field not found");
 
   // Spec 078: every task id in the body must belong to the field's project —
@@ -231,6 +234,10 @@ export async function bulkSetValues(
   });
   if (tasks.length !== new Set(taskIds).size || tasks.some((t) => t.projectId !== field.projectId))
     return { error: "NOT_FOUND" as const, message: "Task not found in this project" };
+  // All or nothing, like the write below.
+  for (const opened of (await openTasks(prisma, taskIds, userId, "edit_tasks")).values()) {
+    if ("error" in opened) return asMissing(opened, "Task not found in this project");
+  }
 
   // The prior values are read before the write, so each task's task.field_changed carries its own before value.
   const priorRows = await prisma.customFieldValue.findMany({

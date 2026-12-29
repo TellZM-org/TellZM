@@ -11,7 +11,7 @@
  * workspaceId is the only workspace these tools can touch.
  */
 import * as tableService from "../../base/base-table.service.js";
-import { throwMcpIfPlanError } from "../errors.js";
+import { throwMcpIfPlanError, toolError } from "../errors.js";
 import * as fieldService from "../../base/base-field.service.js";
 import * as recordService from "../../base/base-record.service.js";
 import * as viewService from "../../base/base-view.service.js";
@@ -97,7 +97,7 @@ function baseTools(): ToolDefinition[] {
       },
       handler: async (_args, ctx) => {
         const result = await tableService.listTables(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           items: result.data.map((t) => ({
             id: t.id,
@@ -128,7 +128,7 @@ function baseTools(): ToolDefinition[] {
         const tableId = stringArg(args, "tableId");
         if (!tableId) throw new Error("tableId is required");
         const result = await tableService.getTable(ctx.prisma, tableId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         if (result.data.workspaceId !== ctx.connection.workspaceId) {
           throw new Error("Table not found");
         }
@@ -173,7 +173,7 @@ function baseTools(): ToolDefinition[] {
             { kind: "custom", id: sourceId },
             { cursor, limit },
           );
-          if ("error" in result) throw new Error(result.message);
+          if ("error" in result) throw toolError(result);
           return result.data;
         }
 
@@ -228,7 +228,7 @@ function baseTools(): ToolDefinition[] {
             { kind: "custom", id: sourceId },
             { filter, cursor, limit },
           );
-          if ("error" in result) throw new Error(result.message);
+          if ("error" in result) throw toolError(result);
           return result.data;
         }
         const adapter = getSystemAdapter(sourceId);
@@ -259,7 +259,7 @@ function baseTools(): ToolDefinition[] {
         const recordId = stringArg(args, "recordId");
         if (!recordId) throw new Error("recordId is required");
         const result = await recordService.getRecord(ctx.prisma, recordId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         // Verify the parent table belongs to this workspace
         const table = await ctx.prisma.baseTable.findFirst({
           where: {
@@ -302,7 +302,7 @@ function baseTools(): ToolDefinition[] {
           createdById: ctx.connection.userId,
         });
         throwMcpIfPlanError(result);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -362,8 +362,8 @@ function baseTools(): ToolDefinition[] {
           name,
           type: type as FieldType,
           config,
-        });
-        if ("error" in result) throw new Error(result.message);
+        }, ctx.connection.userId);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -398,7 +398,7 @@ function baseTools(): ToolDefinition[] {
           values,
           createdById: ctx.connection.userId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -434,7 +434,7 @@ function baseTools(): ToolDefinition[] {
         const result = await recordService.patchRecord(ctx.prisma, recordId, values, {
           actorId: ctx.connection.userId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -497,7 +497,7 @@ function baseTools(): ToolDefinition[] {
           ctx.connection.userId,
           operations,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return {
           ...result.data,
           total: result.data.results.length,
@@ -550,7 +550,7 @@ function baseTools(): ToolDefinition[] {
           refuseUpdate: (recordId) =>
             spaceWriteRefusal(ctx.prisma, tableId, ctx.connection.userId, { kind: "edit", entryIds: [recordId] }),
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -593,7 +593,7 @@ function baseTools(): ToolDefinition[] {
         await assertNotWorkspaceGuest(ctx);
         await assertTableWrite(ctx, existing.tableId, { kind: "delete", entryIds: [recordId] });
         const result = await recordService.deleteRecord(ctx.prisma, recordId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         let linksDeleted = 0;
         if (cascade === "links") {
           const deletion = await ctx.prisma.baseRecordLink.deleteMany({
@@ -799,7 +799,7 @@ function baseTools(): ToolDefinition[] {
         if (typeof args["description"] === "string") patch.description = args["description"] as string;
         if (typeof args["primaryFieldId"] === "string") patch.primaryFieldId = args["primaryFieldId"] as string;
         const result = await tableService.updateTable(ctx.prisma, tableId, patch);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -825,7 +825,7 @@ function baseTools(): ToolDefinition[] {
         if (!t) throw new Error("Table not found");
         await assertTableWrite(ctx, tableId, { kind: "structure" });
         const result = await tableService.deleteTable(ctx.prisma, tableId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true, ...result.data };
       },
     },
@@ -880,7 +880,7 @@ function baseTools(): ToolDefinition[] {
         if (args["config"] !== undefined) patch.config = args["config"] as FieldTypeConfig;
         if (typeof args["confirm"] === "boolean") patch.confirm = args["confirm"] as boolean;
         const result = await fieldService.updateField(ctx.prisma, fieldId, patch);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -911,7 +911,7 @@ function baseTools(): ToolDefinition[] {
         }
         await assertTableWrite(ctx, f.tableId, { kind: "structure" });
         const result = await fieldService.deleteField(ctx.prisma, fieldId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -1006,7 +1006,7 @@ function baseTools(): ToolDefinition[] {
           ctx.connection.userId,
           { sourceKind, sourceId },
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { items: result.data, total: result.data.length };
       },
     },
@@ -1086,7 +1086,7 @@ function baseTools(): ToolDefinition[] {
           config,
           createdById: ctx.connection.userId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -1130,7 +1130,7 @@ function baseTools(): ToolDefinition[] {
           ctx.connection.userId,
           patch,
         );
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -1168,11 +1168,6 @@ function baseTools(): ToolDefinition[] {
         if ((action === "create" || action === "delete") && !ctx.connection.scopes.includes("base.write")) {
           throw new InsufficientScopeError("base.write");
         }
-        // Link create/delete are record writes — guests are refused (reads/list stay).
-        if (action === "create" || action === "delete") {
-          await assertNotWorkspaceGuest(ctx);
-        }
-
         const record = await ctx.prisma.baseRecord.findFirst({
           where: { id: recordId, deletedAt: null },
           include: { table: { select: { workspaceId: true } } },
@@ -1181,8 +1176,10 @@ function baseTools(): ToolDefinition[] {
           throw new Error("Record not found");
         }
 
+        // Adding or removing a link changes the record; guests may only list.
         if (action === "create" || action === "delete") {
-          await assertTableWrite(ctx, record.tableId, { kind: "contribute" });
+          const refusal = await crossEntityService.recordLinkRefusal(ctx.prisma, ctx.connection.userId, recordId);
+          if (refusal) throw toolError(refusal);
         }
 
         if (action === "create") {
@@ -1204,7 +1201,7 @@ function baseTools(): ToolDefinition[] {
               entityId,
               metadata,
             });
-            if ("error" in result) throw new Error(result.message);
+            if ("error" in result) throw toolError(result);
             return result.data;
           }
 
@@ -1287,13 +1284,11 @@ function baseTools(): ToolDefinition[] {
             return { ok: true };
           }
 
-          // Try cross-entity link: it must belong to a record of THIS
-          // workspace — the service deletes by id alone.
-          const ceLink = await ctx.prisma.crossEntityLink.findUnique({ where: { id: linkId } });
+          // A link to a project, task or section: only at its own record.
+          const ceLink = await ctx.prisma.crossEntityLink.findFirst({ where: { id: linkId, recordId } });
           if (ceLink) {
-            await assertBaseRecordInWorkspace(ctx, ceLink.recordId);
-            const ceResult = await crossEntityService.deleteCrossEntityLink(ctx.prisma, linkId);
-            if ("error" in ceResult) throw new Error(ceResult.message);
+            const ceResult = await crossEntityService.deleteCrossEntityLink(ctx.prisma, ctx.connection.userId, linkId);
+            if ("error" in ceResult) throw toolError(ceResult);
             return ceResult.data;
           }
           throw new Error("Link not found");

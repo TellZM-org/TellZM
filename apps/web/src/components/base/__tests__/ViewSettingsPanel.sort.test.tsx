@@ -34,6 +34,7 @@ describe("ViewSettingsPanel sort row", () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
       <ViewSettingsPanel
+        publishing={{ publish: vi.fn(), unpublish: vi.fn(), refusal: undefined }}
         view={emptySortView}
         fields={fields}
         open

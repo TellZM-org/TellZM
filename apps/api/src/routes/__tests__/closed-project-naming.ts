@@ -45,6 +45,7 @@ export function proveNaming(input: {
     w = await exampleWorld();
     // With the rights of an admin she is stopped by the project alone.
     await prisma.workspaceMember.update({ where: { workspaceId_userId: { workspaceId: w.workspaceId, userId: w.lena.id } }, data: { role: "ADMIN" } });
+    await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { name: "Admin", isBuiltIn: true } });
     for (const name of ["olaf", "lena", "gina", "nils"] as const) assistants[name] = await connectAssistant(w[name], w.workspaceId, w.connections[name]);
     calls = callsAs({ app, assistants, w });
     kept = await keepRows();

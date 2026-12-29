@@ -29,7 +29,7 @@ export async function replaceProjectDocument(
   userId: string,
   sections: ProjectDocumentSection[],
 ): Promise<ServiceResult<{ sections: ProjectDocumentSection[] }>> {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
   await prisma.project.update({ where: { id: projectId }, data: { documentSections: sections } });
   return { data: { sections } };
@@ -42,7 +42,7 @@ export async function setProjectDocumentSection(
   userId: string,
   section: { key: string; content: string; title?: string | undefined },
 ): Promise<ServiceResult<{ sections: ProjectDocumentSection[]; created: boolean }>> {
-  const access = await openProject(prisma, projectId, userId, "change");
+  const access = await openProject(prisma, projectId, userId, "edit_projects");
   if ("error" in access) return access;
   const { key, content, title } = section;
   const { sections: current } = await readDocument(prisma, projectId);

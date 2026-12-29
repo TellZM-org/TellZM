@@ -421,7 +421,7 @@ describe("workspaceGuard", () => {
   it("capability right held → 200; lacked → 403", async () => {
     const rights: GuardOptions = {
       resolvers: TABLE_RESOLVERS,
-      rights: { "PATCH /tables/:tableId": { capability: "edit_forms" } },
+      rights: { "PATCH /tables/:tableId": { capability: "edit_forms", anyReach: "test" } },
     };
     const app = await buildApp(rights);
     const { userId, workspaceId } = await seedRoot("caps");
@@ -434,7 +434,10 @@ describe("workspaceGuard", () => {
     const withCap = await seedUser("withcap");
     await addMember(workspaceId, withCap.id, "MEMBER", true, role.id);
     const plainMember = await seedUser("plainmem");
-    await addMember(workspaceId, plainMember.id, "MEMBER");
+    const without = await prisma.workspaceRole.create({
+      data: { workspaceId, name: "No forms", isBuiltIn: false, capabilities: json({ edit_forms: "none" }) },
+    });
+    await addMember(workspaceId, plainMember.id, "MEMBER", true, without.id);
 
     actingUserId = withCap.id;
     const allowed = await app.inject({ method: "PATCH", url: `/tables/${tableId}` });
@@ -449,10 +452,10 @@ describe("workspaceGuard", () => {
     });
   });
 
-  it("minRole ADMIN: MEMBER → 403, ADMIN → 200", async () => {
+  it("administrator: MEMBER → 403, ADMIN → 200, ADMIN with another role → 403", async () => {
     const rights: GuardOptions = {
       resolvers: TABLE_RESOLVERS,
-      rights: { "PATCH /tables/:tableId": { minRole: "ADMIN" } },
+      rights: { "PATCH /tables/:tableId": { administrator: true } },
     };
     const app = await buildApp(rights);
     const { userId, workspaceId } = await seedRoot("roles");
@@ -465,6 +468,9 @@ describe("workspaceGuard", () => {
     expect((await app.inject({ method: "PATCH", url: `/tables/${tableId}` })).statusCode).toBe(403);
     actingUserId = admin.id;
     expect((await app.inject({ method: "PATCH", url: `/tables/${tableId}` })).statusCode).toBe(200);
+    const role = await prisma.workspaceRole.create({ data: { workspaceId, name: "Lead", isBuiltIn: false, capabilities: {} } });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId, userId: admin.id }, data: { roleId: role.id } });
+    expect((await app.inject({ method: "PATCH", url: `/tables/${tableId}` })).statusCode).toBe(403);
   });
 
   it("guest is refused with minRole MEMBER", async () => {

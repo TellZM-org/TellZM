@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { FormPublicStateDTO } from "@axon/shared-types";
 import { api } from "../lib/api-client";
+import { useMyCapabilities } from "./useCapabilities";
 import { apiPath } from "../lib/api-path";
 
 const formKeys = {
@@ -130,6 +131,14 @@ export function useFormPublicState(formId: string | undefined) {
     queryFn: () => api.get<FormPublicStateDTO>(apiPath`/forms/${formId}/public`),
     enabled: !!formId,
   });
+}
+
+/** Why this person cannot fill in this form now, or undefined when they can (spec 088). */
+export function useFillRefusal(form: { workspaceId?: string; status?: string } | undefined): string | undefined {
+  const { isSuccess, hasCapability } = useMyCapabilities(form?.workspaceId);
+  if (form === undefined) return undefined;
+  if (form.status !== "published") return "This form is not published, so it takes no answers.";
+  return isSuccess && !hasCapability("submit_forms") ? "Your role does not include filling in forms." : undefined;
 }
 
 export function useEnableFormPublic(formId: string) {

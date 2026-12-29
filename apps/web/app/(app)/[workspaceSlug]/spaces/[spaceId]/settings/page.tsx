@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Loader2, ArrowLeft, Plus, Trash2, Settings, Columns3, Pencil } from "lucide-react";
+import { personName } from "../../../../../../src/lib/person-name";
 import { FieldEditDialog } from "../../../../../../src/components/spaces/FieldEditDialog";
 import { EntryFilterBar } from "../../../../../../src/components/spaces/EntryFilterBar";
 import type { EntryFilterState } from "../../../../../../src/hooks/useEntryFilters";
@@ -75,7 +76,7 @@ export default function SpaceSettingsPage() {
   const { data: spaceMembers } = useWorkspaceMembers(workspace?.id);
   const memberOptions = (spaceMembers ?? [])
     .filter((m) => m.isActive)
-    .map((m) => ({ id: m.userId, label: m.user.name ?? m.user.email }));
+    .map((m) => ({ id: m.userId, label: personName(m.user) }));
   const workspaceId = workspace?.id ?? "";
 
   const { data: space, isLoading } = useSpace(spaceId || undefined);

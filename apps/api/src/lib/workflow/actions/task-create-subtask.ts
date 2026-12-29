@@ -8,7 +8,6 @@ import {
 } from "./config-schemas.js";
 import {
   CANNOT_CREATE,
-  CANNOT_CREATE_HERE,
   NO_TASK,
   createOnce,
   failed,
@@ -34,10 +33,7 @@ async function createSubtask(ctx: ActionRunContext, dry: boolean): Promise<StepO
 
   const parent = ctx.context.task;
   if (parent === undefined) return failed(NO_TASK);
-  // Checked at run time too: the owner's rights may have changed since the authority check. createOnce asks for the parent.
-  if (ctx.approvedAuthority === undefined && !(await ownerHolds(ctx, "create_tasks", CANNOT_CREATE)).allowed) {
-    return failed(CANNOT_CREATE_HERE);
-  }
+  // The owner's rights may have changed since the authority check: createOnce asks again.
 
   let dueDate: string | undefined;
   if (config.dueDate !== undefined) {

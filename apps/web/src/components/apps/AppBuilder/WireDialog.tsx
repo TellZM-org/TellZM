@@ -156,7 +156,7 @@ export function WireDialog({
               onChange={(e) => setSourceComponentId(e.target.value)}
               className="w-full mt-1 px-3 py-2 text-sm bg-[var(--color-bg)] border border-[var(--color-border)] rounded"
             >
-              <option value="">Any component</option>
+              <option value="">Everything in the workspace that the app&apos;s creator may see</option>
               {components.map((c) => (
                 <option key={c.id} value={c.id} disabled={c.closed}>{componentText(c)}</option>
               ))}

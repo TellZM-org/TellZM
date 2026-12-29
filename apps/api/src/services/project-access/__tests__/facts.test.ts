@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../../../__tests__/setup.js";
+import { getEffectiveCapabilities } from "../../permission-resolver.service.js";
 import { decideOpenProjects } from "../decide.js";
 import { factsOf, loadAccessSnapshot } from "../facts.js";
 import { accessWorld, type AccessWorld } from "./world.js";
@@ -126,6 +127,17 @@ it("the role that a partner agency gives counts, until the grant ends", async ()
   expect(await decision(lena)).toEqual(open(mine));
   await prisma.companyAccessGrant.update({ where: { id: grantId }, data: { revokedAt: new Date() } });
   expect(await decision(lena)).toEqual(open());
+});
+
+it("the people of a deleted partner company keep nothing", async () => {
+  const lena = await w.person("Lena", { view: "none" });
+  await w.project([lena]);
+  const { grantId } = await w.agencyRole(lena, "workspace");
+  expect(await decision(lena)).toEqual({ all: true });
+  const { agencyCompanyId } = await prisma.companyAccessGrant.findUniqueOrThrow({ where: { id: grantId } });
+  await prisma.company.update({ where: { id: agencyCompanyId }, data: { deletedAt: new Date() } });
+  expect(await decision(lena)).toEqual(open());
+  expect((await getEffectiveCapabilities(prisma, lena, w.workspaceId)).capabilities["view_projects"]).toBe("none");
 });
 
 it("deleted projects and other workspaces are not in it", async () => {

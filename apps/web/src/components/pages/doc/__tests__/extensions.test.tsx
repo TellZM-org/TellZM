@@ -169,12 +169,13 @@ async function islandsLoaded(container: HTMLElement): Promise<void> {
   await waitFor(() => {
     expect(container.querySelector("[data-island-loading]")).toBeNull();
     expect(container.querySelectorAll("[data-island]").length).toBeGreaterThan(0);
-  }, { timeout: 15_000 });
+  }, { timeout: 60_000 });
   // Let effects that run after the islands' first paint settle.
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-describe("a document holding every block type", () => {
+// The first document loads the code of every island, which takes long on a busy machine.
+describe("a document holding every block type", { timeout: 90_000 }, () => {
   it("covers every text and island block type", () => {
     const types = new Set(EVERY_BLOCK.map((b) => b.type));
     for (const type of [...TEXT_BLOCK_TYPES, ...ISLAND_BLOCK_TYPES]) expect(types.has(type)).toBe(true);

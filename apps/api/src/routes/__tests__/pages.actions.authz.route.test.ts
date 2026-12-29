@@ -277,6 +277,52 @@ describe("pages actions — form submit and button actions refuse cross-workspac
     expect(await prisma.formSubmission.count({ where: { blockId: rows.aFormBlock.id } })).toBe(2);
   });
 
+  describe("answers of a form on a page (spec 088)", () => {
+    const answers = () => `/pages/${rows.aPage.id}/blocks/${rows.aFormBlock.id}/submissions`;
+    async function answered(): Promise<{ id: string; recordId: string }> {
+      setActingUser(w.a.owner);
+      const res = await app.inject({ method: "POST", url: `/pages/${rows.aPage.id}/blocks/${rows.aFormBlock.id}/submit`, payload: { values: { name: "secret answer" } } });
+      const { data } = res.json() as { data: { submissionId: string; resultRecordId: string } };
+      return { id: data.submissionId, recordId: data.resultRecordId };
+    }
+    const allow = (level: string) =>
+      prisma.pagePermission.create({ data: { pageId: rows.aPage.id, subjectType: "user", subjectId: w.a.guest.id, level, grantedById: w.a.owner.id } });
+
+    it("are for those who may edit the page", async () => {
+      await answered();
+      const grant = await allow("view");
+      setActingUser(w.a.guest);
+      const refused = await app.inject({ method: "GET", url: answers() });
+      expect(refused.statusCode).toBe(403);
+      expect(refused.body).not.toContain("secret answer");
+
+      await prisma.pagePermission.update({ where: { id: grant.id }, data: { level: "edit" } });
+      const open = await app.inject({ method: "GET", url: answers() });
+      expect(open.statusCode, open.body).toBe(200);
+      expect(open.body).toContain("secret answer");
+      // A guest shares no project with the owner: the name stays, the address goes.
+      expect(open.body).not.toContain(w.a.owner.email);
+    });
+
+    it("are deleted with their record only by who may delete that record, and the record can be restored", async () => {
+      const [first, second] = [await answered(), await answered()];
+      await prisma.space.create({ data: { workspaceId: w.a.workspace.id, tableId: rows.aTable.id, name: "Space", slug: "space", createdById: w.a.owner.id } });
+      const remove = (id: string) => app.inject({ method: "DELETE", url: `${answers()}/${id}` });
+
+      setActingUser(w.a.member);
+      const refused = await remove(first.id);
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(await prisma.formSubmission.count({ where: { id: first.id } })).toBe(1);
+      expect(await prisma.baseRecord.findUnique({ where: { id: first.recordId } })).toMatchObject({ deletedAt: null });
+
+      setActingUser(w.a.owner);
+      const res = await remove(second.id);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await prisma.formSubmission.count({ where: { id: second.id } })).toBe(0);
+      expect((await prisma.baseRecord.findUnique({ where: { id: second.recordId } }))?.deletedAt).toBeInstanceOf(Date);
+    });
+  });
+
   // ── (b) button create_task — project, section and assignee in-workspace ──
 
   it("(b) execute: B's create_task aimed at A's project answers 404 and nothing in the list runs", async () => {

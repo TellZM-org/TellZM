@@ -3,7 +3,7 @@ import { setValue } from "../../../services/custom-field.service.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
 import { parseDueDate } from "./task-set-due-date.js";
-import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, ownerSeesProject, serviceFailure } from "./task-common.js";
+import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, writeOptions, ownerHolds, ownerSeesProject, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.set_custom_field (catalogue "Task actions"): edit_tasks covering the task; runs through customFieldService.setValue
@@ -90,7 +90,7 @@ async function setField(ctx: ActionRunContext, dry: boolean): Promise<StepOutcom
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
 
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const task = found.value;
 
@@ -105,7 +105,7 @@ async function setField(ctx: ActionRunContext, dry: boolean): Promise<StepOutcom
   if (!shaped.ok) return failed(shaped.reason);
   if (dry) return dryRunOutcome({ taskId: task.id, fieldId: config.fieldId, value: shaped.value });
 
-  const result = await setValue(ctx.prisma, task.id, config.fieldId, ctx.ownerId, shaped.value, { source: ctx.source });
+  const result = await setValue(ctx.prisma, task.id, config.fieldId, ctx.ownerId, shaped.value, writeOptions(ctx));
   if ("error" in result) return serviceFailure(result.error);
   return { status: "succeeded", details: { taskId: task.id, fieldId: config.fieldId, value: shaped.value } };
 }

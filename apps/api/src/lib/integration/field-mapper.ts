@@ -5,6 +5,7 @@ import { publishTaskChange } from "../../services/task-events.js";
 import { publishRecordWrite } from "../../services/base/base-record.service.js";
 import { canOpen, projectWhere, type ProjectAccess } from "../../services/project-access/index.js";
 import type { WorkflowEvent } from "../../services/workflow/events.js";
+import { makerRefusal } from "../../services/space/maker-right.service.js";
 
 type FilterCondition = {
   field: string;
@@ -120,7 +121,7 @@ const TASK_FIELDS: ReadonlySet<string> = new Set([
   "title", "description", "status", "priority", "dueDate", "startDate", "assigneeId", "projectId",
 ]);
 
-/** Who a record is written by, and what it may reach: the open projects of the integration's creator (spec 086). */
+/** The integration's creator, in whose name a record is written, and the projects open to them (spec 086). */
 export type MappingPerson = { userId: string; access: ProjectAccess };
 
 /**
@@ -312,6 +313,8 @@ export async function applyMapping(
  * integration's workspace (`workspaceId` — the value the sync worker passes).
  * A mapping stored before the fix pointing at another workspace's table is
  * skipped with a reason that names no foreign table, and writes nothing.
+ *
+ * A table of a space is written with the present role of `userId`, the integration's creator (spec 088).
  */
 async function applyToBaseTable(
   _externalRecord: ExternalRecord,
@@ -390,11 +393,22 @@ async function applyToBaseTable(
     });
   }
 
+  if (action === "insert" && existing) {
+    // No-op for insert-only when row exists.
+    return { action: "skipped_existing", recordId: existing.id, tableId };
+  }
+  if (action === "update" && !existing) {
+    // Skip rather than fail — update-only on a missing row is benign.
+    return { action: "skipped_missing", tableId };
+  }
+  const refusal = await makerRefusal(prisma, {
+    tableId,
+    makerId: userId,
+    write: existing ? { kind: "edit", entryIds: [existing.id] } : { kind: "contribute" },
+  });
+  if (refusal) throw new MappingError(refusal.message);
+
   if (action === "insert") {
-    if (existing) {
-      // No-op for insert-only when row exists.
-      return { action: "skipped_existing", recordId: existing.id, tableId };
-    }
     const created = await prisma.baseRecord.create({
       data: { tableId, values: values as unknown as Prisma.InputJsonValue, createdById: userId },
     });
@@ -402,11 +416,7 @@ async function applyToBaseTable(
     return { action: "inserted", recordId: created.id, tableId };
   }
 
-  if (action === "update") {
-    if (!existing) {
-      // Skip rather than fail — update-only on a missing row is benign.
-      return { action: "skipped_missing", tableId };
-    }
+  if (action === "update" && existing) {
     const current = await prisma.baseRecord.findUnique({ where: { id: existing.id }, select: { values: true } });
     const before = (current?.values ?? {}) as Record<string, unknown>;
     const merged = { ...before, ...values };

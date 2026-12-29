@@ -174,9 +174,9 @@ describe("exportErrorMessage", () => {
     expect(msg).toContain("does not match");
   });
 
-  it("maps FORBIDDEN to owner or admin required", () => {
+  it("maps FORBIDDEN to all rights required", () => {
     const msg = exportErrorMessage(new ApiError("FORBIDDEN", "Requires a workspace OWNER or ADMIN", 403));
-    expect(msg).toContain("owner or admin");
+    expect(msg).toContain("owner, or an admin");
   });
 
   it("falls back to the server's message for unknown codes", () => {

@@ -4,6 +4,7 @@ import { executeReportQueries } from "../../reports/query-engine.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg, numberArg } from "./types.js";
 import { assertReportInWorkspace, assertReportWidgetInWorkspace } from "./tenancy.js";
+import { toolError } from "../errors.js";
 
 export function getReportsTools(): ToolDefinition[] {
   return [
@@ -15,7 +16,7 @@ export function getReportsTools(): ToolDefinition[] {
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: async (_args, ctx) => {
         const result = await reportService.listReports(ctx.prisma, ctx.connection.workspaceId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { items: result.data };
       },
     },
@@ -35,7 +36,7 @@ export function getReportsTools(): ToolDefinition[] {
         if (!reportId) throw new Error("reportId is required");
         await assertReportInWorkspace(ctx, reportId);
         const result = await reportService.getReport(ctx.prisma, reportId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -87,7 +88,7 @@ export function getReportsTools(): ToolDefinition[] {
           name,
           description: stringArg(args, "description"),
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { reportId: result.data.id, name: result.data.name };
       },
     },
@@ -130,7 +131,7 @@ export function getReportsTools(): ToolDefinition[] {
           gridW: numberArg(args, "gridW") ?? 6,
           gridH: numberArg(args, "gridH") ?? 4,
         } as never);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { widgetId: result.data.id };
       },
     },
@@ -149,7 +150,7 @@ export function getReportsTools(): ToolDefinition[] {
         if (!reportId) throw new Error("reportId is required");
         await assertReportInWorkspace(ctx, reportId);
         const result = await reportService.deleteReport(ctx.prisma, reportId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { deleted: true };
       },
     },
@@ -196,13 +197,16 @@ export function getReportsTools(): ToolDefinition[] {
         additionalProperties: false,
       },
       handler: async (args, ctx) => {
+        const reportId = stringArg(args, "reportId");
         const widgetId = stringArg(args, "widgetId");
-        if (!widgetId) throw new Error("widgetId is required");
-        const patch: Record<string, unknown> = {};
-        if (args["title"]) patch.title = args["title"];
-        if (args["config"]) patch.config = args["config"];
-        await assertReportWidgetInWorkspace(ctx, widgetId);
-        const widget = await ctx.prisma.reportWidget.update({ where: { id: widgetId }, data: patch });
+        if (!reportId || !widgetId) throw new Error("reportId and widgetId are required");
+        await assertReportWidgetInWorkspace(ctx, reportId, widgetId);
+        const result = await widgetService.updateWidget(ctx.prisma, reportId, widgetId, ctx.connection.userId, {
+          ...(args["title"] ? { title: args["title"] } : {}),
+          ...(args["config"] ? { config: args["config"] } : {}),
+        } as Parameters<typeof widgetService.updateWidget>[4]);
+        if ("error" in result) throw toolError(result);
+        const widget = result.data;
         return { id: widget.id, title: widget.title };
       },
     },

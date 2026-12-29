@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback, useEffect } from "react";
 import { X, CheckCircle, AlertCircle, Info } from "lucide-react";
+import { onWorkRefusal } from "../../lib/work-refusal";
 
 type ToastType = "success" | "error" | "info";
 
@@ -42,11 +43,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const toast = useCallback((type: ToastType, message: string, action?: ToastAction) => {
     const id = Math.random().toString(36).slice(2);
-    setToasts((prev) => [...prev.slice(-2), { id, type, message, action }]);
+    // The same error twice is one message: a missing right is told here and often by the screen, too.
+    setToasts((prev) =>
+      type === "error" && prev.some((shown) => shown.type === type && shown.message === message)
+        ? prev
+        : [...prev.slice(-2), { id, type, message, action }],
+    );
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4000);
   }, []);
+
+  useEffect(() => onWorkRefusal((message) => toast("error", message)), [toast]);
 
   const dismiss = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

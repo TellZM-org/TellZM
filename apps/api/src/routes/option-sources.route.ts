@@ -21,7 +21,7 @@ function statusFor(code: string): number {
 const SOURCE_RIGHTS: Record<string, RouteRight> = {
   "GET /workspaces/:workspaceId/option-sources": { capability: "view_forms" },
   "GET /option-sources/:sourceId": { capability: "view_forms" },
-  "POST /workspaces/:workspaceId/option-sources": { capability: "edit_forms" },
+  "POST /workspaces/:workspaceId/option-sources": { capability: "edit_forms", anyReach: "makes something new" },
   "PATCH /option-sources/:sourceId": { capability: "edit_forms", ofOwner: true },
   "DELETE /option-sources/:sourceId": { capability: "delete_forms", ofOwner: true },
   // GET /option-sources/:sourceId/resolve is not listed: membership here, then view_forms or holding a

@@ -1,6 +1,7 @@
 import * as routineService from "../../routine.service.js";
 import type { ToolDefinition } from "./types.js";
 import { stringArg, numberArg } from "./types.js";
+import { PERSON } from "../../../lib/person-select.js";
 
 function isServiceError<T>(r: { error: string; message: string } | { data: T }): r is {
   error: string;
@@ -69,7 +70,7 @@ export function getDatapointsTools(): ToolDefinition[] {
           },
           include: {
             run: { select: { id: true, scheduledAt: true, status: true } },
-            completedBy: { select: { id: true, name: true, email: true } },
+            completedBy: { select: PERSON },
           },
           orderBy: { completedAt: "desc" },
           take: limit,
@@ -86,13 +87,7 @@ export function getDatapointsTools(): ToolDefinition[] {
             scheduledAt: rt.run.scheduledAt.toISOString(),
             runStatus: rt.run.status,
             submittedAt: rt.completedAt?.toISOString() ?? null,
-            submittedBy: rt.completedBy
-              ? {
-                  id: rt.completedBy.id,
-                  name: rt.completedBy.name,
-                  email: rt.completedBy.email,
-                }
-              : null,
+            submittedBy: rt.completedBy,
             value: rt.completionData ?? null,
             status: rt.completionStatus,
           })),

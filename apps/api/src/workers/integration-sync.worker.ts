@@ -5,7 +5,7 @@ import { getAdapter } from "../integrations/base/adapter.js";
 import { applyMapping, MappingError } from "../lib/integration/field-mapper.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { publishWorkflowEvents, type WorkflowEvent } from "../services/workflow/events.js";
-import { integrationAccess } from "../services/integration.service.js";
+import { integrationAccess, stoppedMappings } from "../services/integration.service.js";
 
 // Ensure adapters are registered
 import "../integrations/generic-rest/adapter.js";
@@ -72,13 +72,17 @@ const worker = createWorker(
       recordsIn = records.length;
 
       // Apply each active mapping
-      const inboundMappings = integration.mappings.filter(
+      const inbound = integration.mappings.filter(
         (m) => m.direction === "INBOUND" || m.direction === "BIDIRECTIONAL",
       );
+      // One line in the log for a mapping that may not write, not one for each record.
+      const stopped = await stoppedMappings(prisma, integration, inbound);
+      for (const [mappingId, error] of stopped) errors.push({ record: "all", mappingId, targetEntity: "base_table", error });
+      const inboundMappings = inbound.filter((m) => !stopped.has(m.id));
 
       // The workflow events of this sync's table writes: published once, after the records (contracts/events.md rule 2).
       const pending: WorkflowEvent[] = [];
-      // Whoever started the sync, it reaches the projects of the integration's creator (spec 086).
+      // Whoever started the sync, it writes as the integration's creator, into what is open to them (specs 086 and 088).
       const access = await integrationAccess(prisma, integration);
 
       for (const record of records) {
@@ -104,7 +108,7 @@ const worker = createWorker(
               mappingConfig,
               prisma,
               integration.workspaceId,
-              { userId: data.triggeredBy, access },
+              { userId: integration.createdById, access },
               pending,
             );
 

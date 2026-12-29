@@ -45,9 +45,12 @@ export const MoveTaskSchema = z.object({
 
 export type MoveTaskInput = z.infer<typeof MoveTaskSchema>;
 
+/** The most tasks of one bulk request. A screen sends more in parts. */
+export const BULK_TASKS_MAX = 50;
+
 export const BulkTaskSchema = z.object({
   action: z.enum(["move", "assign", "set_status", "set_priority", "delete", "duplicate"]),
-  taskIds: z.array(z.string()).min(1).max(50),
+  taskIds: z.array(z.string()).min(1).max(BULK_TASKS_MAX),
   payload: z.record(z.string(), z.unknown()).default({}),
 });
 

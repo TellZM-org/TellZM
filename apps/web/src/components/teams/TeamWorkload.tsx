@@ -1,18 +1,13 @@
 "use client";
 
+import { personName } from "../../lib/person-name";
 import type { TeamMemberWorkloadDTO } from "@axon/shared-types";
 
 type TeamWorkloadProps = {
   members: TeamMemberWorkloadDTO[];
 };
 
-function getInitial(name: string | null, email: string): string {
-  if (name) return name.charAt(0).toUpperCase();
-  return email.charAt(0).toUpperCase();
-}
-
-function getInitialColor(name: string | null, email: string): string {
-  const str = name ?? email;
+function getInitialColor(str: string): string {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     hash = str.charCodeAt(i) + ((hash << 5) - hash);
@@ -54,13 +49,13 @@ export function TeamWorkload({ members }: TeamWorkloadProps) {
               <div className="flex items-center gap-3">
                 <div
                   className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-medium text-white flex-shrink-0"
-                  style={{ backgroundColor: getInitialColor(member.name, member.email) }}
+                  style={{ backgroundColor: getInitialColor(personName(member)) }}
                 >
-                  {getInitial(member.name, member.email)}
+                  {personName(member).charAt(0).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-text truncate">
-                    {member.name ?? member.email}
+                    {personName(member)}
                   </p>
                   <p className="text-xs text-text-muted truncate">{member.email}</p>
                 </div>

@@ -830,6 +830,7 @@ describe("whole-page writes reset the live document", () => {
 
   it("(j) template upgrade while a socket is connected: page:reset {reason: upgrade}; the next join has the upgraded content under a new epoch", async () => {
     const { page, user, workspace } = await seedPage(TEXTS);
+    await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: user.id, role: "OWNER" } });
     const template = await prisma.pageTemplate.create({
       data: { workspaceId: workspace.id, sourcePageId: page.id, name: "T", authorId: user.id, status: "draft", visibility: "workspace", currentVersion: 2, tags: [] },
     });

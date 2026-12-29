@@ -19,6 +19,7 @@ export * from "./routines.js";
 export * from "./dashboard.js";
 export * from "./teams.js";
 export * from "./permissions.js";
+export * from "./work-rights.js";
 export * from "./views.js";
 export * from "./time-tracking.js";
 export * from "./base.js";

@@ -114,7 +114,8 @@ export async function grantPermission(
 
   emitAppEvent(socketService, "app:updated", { workspaceId: app.workspaceId, app: { id: appId }, changedFields: ["permissions"] });
 
-  return { ok: true, data: rowToPermission(row) };
+  const visible = await getVisiblePeople(prisma, caller.userId, app.workspaceId);
+  return { ok: true, data: rowToPermission({ ...row, user: withoutAddress(visible, row.user) }) };
 }
 
 export async function revokePermission(

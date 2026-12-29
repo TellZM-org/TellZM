@@ -43,6 +43,7 @@ import {
   deleteObject,
   type StorageConfig,
 } from "../storage/object-store.js";
+import { hasFullRights } from "../administrators.js";
 import { readAttachmentBytes } from "../file-upload.service.js";
 import { renderPageAsMarkdown } from "../page/page-render.service.js";
 import { withAbsoluteFileUrls } from "../../lib/stored-file-address.js";
@@ -152,8 +153,8 @@ export async function startUserExport(
 }
 
 /**
- * POST /workspaces/:workspaceId/export — owner or admin of a non-deleted
- * workspace. A non-member gets the same 404 as a missing workspace.
+ * POST /workspaces/:workspaceId/export — owner of a non-deleted workspace, or
+ * an admin from whose role nothing was taken away: the archive holds it all. A non-member gets the same 404 as a missing workspace.
  */
 export async function startWorkspaceExport(
   prisma: PrismaClient,
@@ -168,8 +169,8 @@ export async function startWorkspaceExport(
     where: { workspaceId, userId: requesterId, isActive: true },
   });
   if (!membership) return { error: "NOT_FOUND", message: "Workspace not found" };
-  if (membership.role !== "OWNER" && membership.role !== "ADMIN") {
-    return { error: "FORBIDDEN", message: "Requires a workspace OWNER or ADMIN" };
+  if (!(await hasFullRights(prisma, { workspaceId, userId: requesterId }))) {
+    return { error: "FORBIDDEN", message: "Only an owner, or an admin with all rights, can export the workspace" };
   }
   return startExport(prisma, requesterId, "WORKSPACE", workspaceId);
 }
@@ -248,20 +249,10 @@ export async function downloadArchive(
   if (job.expiresAt && job.expiresAt.getTime() <= Date.now()) return missing;
   // The archive holds the whole workspace. The right to it is checked again
   // at download time, not only when the job was started: someone removed
-  // from the workspace, or no longer an owner or admin, must not keep seven
+  // from the workspace, or without all rights by now, must not keep seven
   // days of access to a copy of it.
   if (job.scope === "WORKSPACE") {
-    const membership = await prisma.workspaceMember.findFirst({
-      where: {
-        workspaceId: job.targetId,
-        userId: requesterId,
-        isActive: true,
-        role: { in: ["OWNER", "ADMIN"] },
-        workspace: { deletedAt: null },
-      },
-      select: { id: true },
-    });
-    if (!membership) return missing;
+    if (!(await hasFullRights(prisma, { workspaceId: job.targetId, userId: requesterId }))) return missing;
   }
   const stream = await getObjectStream(archiveConfig(), job.objectKey);
   if (!stream) return missing;

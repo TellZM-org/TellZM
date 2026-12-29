@@ -4,6 +4,7 @@ import { useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Settings, Trash2, Loader2, ArrowRightLeft, Copy, LogOut } from "lucide-react";
+import { personName } from "../../../../../src/lib/person-name";
 import {
   useWorkspaces,
   useUpdateWorkspace,
@@ -20,7 +21,7 @@ export default function GeneralSettingsPage(props: { params: Promise<{ workspace
   const qc = useQueryClient();
   const { data: workspaces, isLoading: wsLoading } = useWorkspaces();
   const workspace = workspaces?.find((w) => w.slug === params.workspaceSlug);
-  const { hasCapability } = useMyCapabilities(workspace?.id);
+  const { hasCapability, fullRights } = useMyCapabilities(workspace?.id);
   const canManageSettings = hasCapability("access_settings");
 
   const [name, setName] = useState("");
@@ -244,14 +245,14 @@ export default function GeneralSettingsPage(props: { params: Promise<{ workspace
           </div>
         </div>
 
-        {/* Move + Duplicate (Company-aware actions) */}
-        <div className="rounded-lg border border-border bg-surface p-6 space-y-3">
+        {/* Move + Duplicate (Company-aware actions). A copy holds everything, so it takes all rights. */}
+        {(otherCompanies.length > 0 || fullRights) && <div className="rounded-lg border border-border bg-surface p-6 space-y-3">
           <h2 className="text-sm font-medium text-text mb-2 flex items-center gap-2">
             <ArrowRightLeft size={16} /> Workspace actions
           </h2>
           <p className="text-xs text-text-muted">
             {otherCompanies.length > 0 && "Move this workspace into another company you administer. "}
-            Duplicate this workspace and choose what is copied.
+            {fullRights && "Duplicate this workspace and choose what is copied."}
           </p>
           <div className="flex gap-2">
             {otherCompanies.length > 0 && (
@@ -263,15 +264,17 @@ export default function GeneralSettingsPage(props: { params: Promise<{ workspace
                 <ArrowRightLeft size={12} /> Move workspace…
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setShowDuplicateDialog(true)}
-              className="flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-border bg-surface-2 hover:bg-surface text-text"
-            >
-              <Copy size={12} /> Duplicate workspace…
-            </button>
+            {fullRights && (
+              <button
+                type="button"
+                onClick={() => setShowDuplicateDialog(true)}
+                className="flex items-center gap-2 px-3 py-1.5 text-xs rounded border border-border bg-surface-2 hover:bg-surface text-text"
+              >
+                <Copy size={12} /> Duplicate workspace…
+              </button>
+            )}
           </div>
-        </div>
+        </div>}
 
         {/* Move modal */}
         {showMoveDialog && workspace && (
@@ -305,7 +308,7 @@ export default function GeneralSettingsPage(props: { params: Promise<{ workspace
                   <ul className="space-y-1 list-none p-0 m-0 max-h-40 overflow-y-auto">
                     {accessLoss.map((p) => (
                       <li key={p.userId} className="text-xs text-text">
-                        {p.name ?? p.email}{" "}
+                        {personName(p)}{" "}
                         <span className="text-text-muted">({p.email})</span>
                       </li>
                     ))}

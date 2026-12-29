@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { FlaskConical, Plus, Loader2, Circle } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import { useFormulas } from "../../../../src/hooks/useFormulas";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 import type { FormulaStatus } from "@axon/shared-types";
@@ -41,6 +42,8 @@ export default function FormulasPage() {
   const { data: workspace, isLoading: wsLoading } = useWorkspaceBySlug(params.workspaceSlug);
   const { data: formulas, isLoading, isError } = useFormulas(workspace?.id);
 
+  const mayCreate = useMyCapabilities(workspace?.id).hasCapability("create_formulas");
+
   const base = `${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/formulas`;
 
   return (
@@ -50,13 +53,13 @@ export default function FormulasPage() {
           <FlaskConical size={20} className="text-text-muted" aria-hidden="true" />
           <h1 className="text-lg font-semibold text-text">Formulas</h1>
         </div>
-        <Link
+        {mayCreate && <Link
           href={`${base}/new`}
           className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-white bg-accent hover:bg-accent-hover rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-accent/50"
         >
           <Plus size={16} aria-hidden="true" />
           New formula
-        </Link>
+        </Link>}
       </div>
 
       <p className="text-sm text-text-muted mb-6">
@@ -74,12 +77,12 @@ export default function FormulasPage() {
         <div className="border border-dashed border-border rounded-xl p-10 text-center">
           <FlaskConical size={32} className="mx-auto text-text-muted mb-3" aria-hidden="true" />
           <p className="text-sm text-text-muted mb-3">No formulas yet.</p>
-          <Link
+          {mayCreate && <Link
             href={`${base}/new`}
             className="text-sm font-medium text-accent hover:text-accent-hover transition-colors"
           >
             Create your first formula in the Playground →
-          </Link>
+          </Link>}
         </div>
       ) : (
         <ul className="divide-y divide-border border border-border rounded-md overflow-hidden">

@@ -17,6 +17,7 @@ import type {
   DraftValues,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { PERSON } from "../../lib/person-select.js";
 
 type TxOrPrisma = Prisma.TransactionClient | PrismaClient;
 
@@ -75,7 +76,7 @@ export async function listRevisions(
   const rows = await prisma.processInstanceDraftRevision.findMany({
     where: { draftId },
     orderBy: { version: "desc" },
-    include: { takenBy: { select: { id: true, name: true, email: true } } },
+    include: { takenBy: { select: PERSON } },
   });
 
   return {
@@ -83,7 +84,7 @@ export async function listRevisions(
       id: r.id,
       version: r.version,
       takenAt: r.takenAt.toISOString(),
-      takenBy: { id: r.takenBy.id, name: r.takenBy.name ?? r.takenBy.email },
+      takenBy: { id: r.takenBy.id, name: r.takenBy.name },
       note: r.note,
       changedFieldCount: r.changedFieldCount,
       changedFields: (Array.isArray(r.changedFields) ? r.changedFields : []) as Array<{
@@ -178,8 +179,8 @@ export async function restoreRevision(
         lastEditedById: callerUserId,
       },
       include: {
-        createdBy: { select: { id: true, name: true, email: true } },
-        lastEditedBy: { select: { id: true, name: true, email: true } },
+        createdBy: { select: PERSON },
+        lastEditedBy: { select: PERSON },
       },
     });
 
@@ -195,11 +196,11 @@ export async function restoreRevision(
           values: (updated.values as unknown as DraftValues) ?? {},
           fieldUpdatedAt: (updated.fieldUpdatedAt as unknown as DraftFieldUpdatedAt) ?? {},
           createdAt: updated.createdAt.toISOString(),
-          createdBy: { id: updated.createdBy.id, name: updated.createdBy.name ?? updated.createdBy.email },
+          createdBy: { id: updated.createdBy.id, name: updated.createdBy.name },
           updatedAt: updated.updatedAt.toISOString(),
           lastEditedBy: {
             id: updated.lastEditedBy.id,
-            name: updated.lastEditedBy.name ?? updated.lastEditedBy.email,
+            name: updated.lastEditedBy.name,
           },
         },
       },

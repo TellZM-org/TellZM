@@ -28,6 +28,7 @@ import {
   upsertSystemMessageTemplate,
   deleteSystemMessageTemplate,
 } from "../services/notification-dispatcher.service.js";
+import { refuseWithoutRight } from "../services/administrators.js";
 
 export default async function notificationChannelsRoute(fastify: FastifyInstance) {
   // ─── Super-admin: communication channels ──────────────────
@@ -86,24 +87,12 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
 
   // ─── Workspace admin: per-type notification rules ─────────
 
-  type Gate = { ok: true } | { ok: false; error: string; message: string };
-  async function requireWsAdmin(workspaceId: string, userId: string): Promise<Gate> {
-    const m = await fastify.prisma.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-    });
-    if (!m) return { ok: false, error: "FORBIDDEN", message: "Not a workspace member" };
-    if (m.role !== "OWNER" && m.role !== "ADMIN") {
-      return { ok: false, error: "FORBIDDEN", message: "Workspace owner or admin required" };
-    }
-    return { ok: true };
-  }
-
   fastify.get<{ Params: { workspaceId: string } }>(
     "/workspaces/:workspaceId/notification-rules",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const rows = await listWorkspaceRules(fastify.prisma, request.params.workspaceId);
       // Merge with the type catalogue so the UI gets one row per type, even if
       // the workspace hasn't customized it yet (in which case `channels` reflects
@@ -132,8 +121,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const data = validate(UpdateWorkspaceNotificationRuleSchema, request.body);
       const updated = await upsertWorkspaceRule(fastify.prisma, {
         workspaceId: request.params.workspaceId,
@@ -151,8 +140,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       await deleteWorkspaceRule(
         fastify.prisma,
         request.params.workspaceId,
@@ -169,8 +158,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/messages",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const rows = await listMessageTemplates(
         fastify.prisma,
         request.params.workspaceId,
@@ -187,8 +176,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       if (!(CHANNEL_KEYS as readonly string[]).includes(request.params.channelKey)) {
         return reply.status(400).send(error("BAD_REQUEST", "Unknown channel"));
       }
@@ -210,8 +199,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       if (!(CHANNEL_KEYS as readonly string[]).includes(request.params.channelKey)) {
         return reply.status(400).send(error("BAD_REQUEST", "Unknown channel"));
       }
@@ -239,8 +228,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey/messages/:channelKey",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       if (!(CHANNEL_KEYS as readonly string[]).includes(request.params.channelKey)) {
         return reply.status(400).send(error("BAD_REQUEST", "Unknown channel"));
       }
@@ -394,8 +383,8 @@ export default async function notificationChannelsRoute(fastify: FastifyInstance
     "/workspaces/:workspaceId/notification-rules/:typeKey/test",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const gate = await requireWsAdmin(request.params.workspaceId, request.user.id);
-      if (!gate.ok) return reply.status(403).send(error(gate.error, gate.message));
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: request.params.workspaceId, userId: request.user.id }, "access_settings");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
       const result = await dispatchNotification(fastify.prisma, {
         typeKey: request.params.typeKey,
         userId: request.user.id,

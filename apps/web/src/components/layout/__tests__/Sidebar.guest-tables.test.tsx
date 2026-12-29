@@ -15,8 +15,7 @@ vi.mock("../../../lib/api-client", async (importOriginal) => {
   const get = async (path: string) => {
     if (path === "/workspaces") return [{ id: "w1", slug: "ws", name: "Work" }];
     if (path === "/users/me") return { id: "u1" };
-    if (path === "/workspaces/w1/members") return [{ userId: "u1", role: me.role }];
-    if (path.endsWith("/my-capabilities")) return { capabilities: {}, teamRoles: [], hasOpenProjects: false };
+    if (path.endsWith("/my-capabilities")) return { capabilities: {}, isGuest: me.role === "GUEST", teamRoles: [], hasOpenProjects: false };
     return [];
   };
   return { ...actual, api: { ...actual.api, get } };
@@ -31,7 +30,7 @@ it.each([["GUEST", false], ["MEMBER", true]])("%s: data in the menu %s", async (
   me.role = role;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><Sidebar /></QueryClientProvider>);
-  await waitFor(() => expect(client.getQueryData(["members", "w1"])).toBeTruthy());
+  await waitFor(() => expect(client.getQueryData(["myCapabilities", "w1"])).toBeTruthy());
   await waitFor(() => expect(screen.queryAllByRole("link", { name: "Data" }).length > 0).toBe(shown));
   expect(screen.queryAllByRole("link", { name: "Forms" }).length).toBeGreaterThan(0);
 });

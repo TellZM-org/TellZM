@@ -13,11 +13,15 @@ import {
   Clock,
   ChevronRight,
 } from "lucide-react";
+import { personName } from "../../../../../src/lib/person-name";
 import {
   useChecklistRun,
   useSetChecklistItemStatus,
   type ChecklistRunItem,
 } from "../../../../../src/hooks/useProcessChecklists";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { useReach } from "../../../../../src/hooks/useCapabilities";
+import { useMe } from "../../../../../src/hooks/useWorkspace";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 
 const STATUS_STYLES: Record<ChecklistRunItem["status"], { label: string; cls: string; Icon: typeof Circle }> = {
@@ -33,6 +37,13 @@ export default function ChecklistRunPage(props: { params: Promise<{ workspaceSlu
   const companySlug = useCompanySlug();
   const { data: run, isLoading } = useChecklistRun(params.runId);
   const setStatus = useSetChecklistItemStatus(params.runId);
+  const { data: me } = useMe();
+  const refusalFor = useReach(run?.workspaceId, "act_on_process_stages", "items");
+  /** As the server decides it (setRunItemStatus): who holds the item may always act, others as far as their role reaches. */
+  const refusedItem = (ri: ChecklistRunItem): string | undefined => {
+    const holder = ri.assigneeId ?? ri.item.assigneeId;
+    return holder !== null && holder === me?.id ? undefined : refusalFor(holder ?? run?.startedById);
+  };
 
   // Build a tree-ordered list with depth for indent rendering.
   const orderedWithDepth = useMemo(() => {
@@ -133,7 +144,7 @@ export default function ChecklistRunPage(props: { params: Promise<{ workspaceSlu
                   </div>
                   <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-text-muted">
                     {ri.assignee && (
-                      <span>Assignee: <strong className="text-text">{ri.assignee.name ?? ri.assignee.email}</strong></span>
+                      <span>Assignee: <strong className="text-text">{personName(ri.assignee)}</strong></span>
                     )}
                     {ri.dueAt && (
                       <span className="inline-flex items-center gap-1">
@@ -146,7 +157,7 @@ export default function ChecklistRunPage(props: { params: Promise<{ workspaceSlu
                   </div>
                 </div>
                 {run.status === "ACTIVE" && ri.status !== "completed" && ri.status !== "skipped" && (
-                  <div className="flex items-center gap-1">
+                  <Refused reason={refusedItem(ri)}><fieldset disabled={refusedItem(ri) !== undefined} className="min-w-0 m-0 border-0 p-0 flex items-center gap-1 disabled:opacity-50">
                     {ri.status === "ready" && (
                       <button
                         onClick={() => setStatus.mutate({ runItemId: ri.id, status: "in_progress" })}
@@ -169,7 +180,7 @@ export default function ChecklistRunPage(props: { params: Promise<{ workspaceSlu
                     >
                       Skip
                     </button>
-                  </div>
+                  </fieldset></Refused>
                 )}
               </div>
             );

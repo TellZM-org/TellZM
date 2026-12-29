@@ -9,8 +9,13 @@ import { assertCanCreate, assertCapability } from "../edition/entitlements.js";
 import { visibleDeliveries, type VisibleDelivery } from "./outbound-events/event-access.js";
 import { networkFailure } from "../lib/network-failure.js";
 import { getProjectAccess, type ProjectAccess } from "./project-access/index.js";
+import { changeAddress } from "./workflow/address-change.service.js";
 import { successorOf } from "./workflow/owner-left.service.js";
 import { isActiveWorkspaceMember } from "./workspace-membership.service.js";
+import { administratorWhere } from "./administrators.js";
+import { stoppedMakers } from "./space/maker-right.service.js";
+import { spaceWriteRefusal } from "./space/space-permissions.service.js";
+import { tellStopped } from "./stopped-notice.service.js";
 
 /**
  * The projects an integration may write to (spec 086, R17): those its creator can open. An integration goes on when its
@@ -23,6 +28,47 @@ export async function integrationAccess(
   const creatorIsHere = await isActiveWorkspaceMember(prisma, workspaceId, createdById);
   const userId = creatorIsHere ? createdById : ((await successorOf(prisma, workspaceId, createdById)) ?? createdById);
   return getProjectAccess(prisma, userId, workspaceId);
+}
+
+/**
+ * The mappings that cannot write into their table any more, because the integration's creator lost the role in its space
+ * (spec 088). Asked once before a sync; the creator is told.
+ */
+export async function stoppedMappings<M extends { id: string; targetEntity: string; config: Prisma.JsonValue }>(
+  prisma: PrismaClient,
+  integration: { id: string; createdById: string; workspaceId: string; name: string },
+  mappings: readonly M[],
+): Promise<Map<string, string>> {
+  const rows = mappings.flatMap((mapping) => {
+    const tableId = mapping.targetEntity === "base_table" ? (mapping.config as { baseTableId?: unknown } | null)?.baseTableId : undefined;
+    return typeof tableId === "string" ? [{ mappingId: mapping.id, tableId, makerId: integration.createdById }] : [];
+  });
+  const stopped = new Map<string, string>();
+  for (const [{ mappingId, tableId }, answer] of await stoppedMakers(prisma, rows)) {
+    if (answer === null) continue;
+    stopped.set(mappingId, answer.message);
+    await tellIntegrationStopped(prisma, integration, tableId, answer.message);
+  }
+  return stopped;
+}
+
+/** The creator learns it, and the people who can give the role back or set the integration up again. */
+export async function tellIntegrationStopped(
+  prisma: PrismaClient,
+  integration: { id: string; createdById: string; workspaceId: string; name: string },
+  tableId: string,
+  message: string,
+): Promise<void> {
+  const admins = await prisma.workspaceMember.findMany({ where: administratorWhere(integration.workspaceId), select: { userId: true } });
+  await tellStopped(prisma, {
+    typeKey: "integration.stopped",
+    key: `${integration.id}:${tableId}`,
+    userIds: [integration.createdById, ...admins.map((admin) => admin.userId)],
+    workspaceId: integration.workspaceId,
+    title: `The integration "${integration.name}" stopped`,
+    body: `${message} It writes again when the role is given back.`,
+    data: { integrationId: integration.id, tableId },
+  });
 }
 
 /**
@@ -92,25 +138,32 @@ async function verifyWorkspaceMembership(
   });
 }
 
+const NO_INTEGRATION = { error: "NOT_FOUND" as const, message: "Integration not found" };
+const NEEDS_MANAGE_INTEGRATIONS = { error: "FORBIDDEN" as const, message: 'You need the right "Manage Integrations".' };
+
+/** "manage" is every change, test and sync: one right for all of them, whatever the type of the member (spec 088). */
 async function verifyIntegrationAccess(
   prisma: PrismaClient,
   integrationId: string,
   userId: string,
+  purpose: "read" | "manage",
 ) {
   const integration = await prisma.integration.findUnique({
     where: { id: integrationId },
     select: { id: true, workspaceId: true, provider: true },
   });
-  if (!integration) return null;
+  if (!integration) return NO_INTEGRATION;
 
   const member = await verifyWorkspaceMembership(
     prisma,
     integration.workspaceId,
     userId,
   );
-  if (!member) return null;
+  if (!member) return NO_INTEGRATION;
+  if (purpose === "manage" && !(await hasCapability(prisma, userId, integration.workspaceId, "manage_integrations")))
+    return NEEDS_MANAGE_INTEGRATIONS;
 
-  return { integration, member };
+  return { integration };
 }
 
 // ─── Integration CRUD ──────────────────────────────────────────
@@ -205,10 +258,8 @@ export async function updateIntegration(
     archivedAt?: string | Date | null;
   },
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
-  if (access.member.role === "GUEST")
-    return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   // Spec 078 T218 — same save-time URL check on a config patch (a patch
   // REPLACES config wholesale, so the patched object alone is checked).
@@ -255,10 +306,8 @@ export async function deleteIntegration(
   integrationId: string,
   userId: string,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
-  if (access.member.role !== "OWNER" && access.member.role !== "ADMIN")
-    return { error: "FORBIDDEN" as const, message: "Only owners and admins can delete integrations" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   await prisma.integration.delete({ where: { id: integrationId } });
   return { data: { deleted: true } };
@@ -292,8 +341,8 @@ export async function testConnection(
   integrationId: string,
   userId: string,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   const integration = await prisma.integration.findUnique({
     where: { id: integrationId },
@@ -376,8 +425,8 @@ export async function syncIntegration(
   integrationId: string,
   userId: string,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   const integration = await prisma.integration.findUnique({
     where: { id: integrationId },
@@ -432,13 +481,26 @@ async function assertMappingTargetInWorkspace(
   return true;
 }
 
+/** Why this person may not point a mapping at its table, or null: a table of a space asks for the contributor role (spec 088). */
+async function mappingTableRefusal(
+  prisma: PrismaClient,
+  userId: string,
+  targetEntity: string | undefined | null,
+  config: Record<string, unknown> | null | undefined,
+) {
+  const tableId = targetEntity === "base_table" ? config?.["baseTableId"] : undefined;
+  if (typeof tableId !== "string") return null;
+  const message = await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" });
+  return message === null ? null : { error: "FORBIDDEN" as const, message };
+}
+
 export async function listMappings(
   prisma: PrismaClient,
   integrationId: string,
   userId: string,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "read");
+  if ("error" in access) return access;
 
   const mappings = await prisma.integrationMapping.findMany({
     where: { integrationId },
@@ -462,10 +524,8 @@ export async function createMapping(
     config?: Record<string, unknown>;
   },
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
-  if (access.member.role === "GUEST")
-    return { error: "FORBIDDEN" as const, message: "Insufficient permissions" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   // Review R3 F2 — the destination table/routine must be the integration's
   // own workspace's; a foreign id is refused before anything is written.
@@ -479,6 +539,8 @@ export async function createMapping(
   ) {
     return { error: "NOT_FOUND" as const, message: "Not found" };
   }
+  const refusal = await mappingTableRefusal(prisma, userId, data.targetEntity, data.config);
+  if (refusal) return refusal;
 
   const mapping = await prisma.integrationMapping.create({
     data: {
@@ -513,8 +575,8 @@ export async function updateMapping(
     isActive?: boolean;
   },
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   const existing = await prisma.integrationMapping.findFirst({
     where: { id: mappingId, integrationId },
@@ -538,6 +600,8 @@ export async function updateMapping(
     ) {
       return { error: "NOT_FOUND" as const, message: "Not found" };
     }
+    const refusal = await mappingTableRefusal(prisma, userId, effectiveTargetEntity, effectiveConfig);
+    if (refusal) return refusal;
   }
 
   const updateData: Record<string, unknown> = {};
@@ -566,8 +630,8 @@ export async function deleteMapping(
   mappingId: string,
   userId: string,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "manage");
+  if ("error" in access) return access;
 
   const existing = await prisma.integrationMapping.findFirst({
     where: { id: mappingId, integrationId },
@@ -586,8 +650,8 @@ export async function getSyncLogs(
   userId: string,
   limit = 50,
 ) {
-  const access = await verifyIntegrationAccess(prisma, integrationId, userId);
-  if (!access) return { error: "NOT_FOUND" as const, message: "Integration not found" };
+  const access = await verifyIntegrationAccess(prisma, integrationId, userId, "read");
+  if ("error" in access) return access;
 
   const logs = await prisma.integrationSyncLog.findMany({
     where: { integrationId },
@@ -694,11 +758,8 @@ export async function updateWebhookEndpoint(
   // A caller who is not an active member gets the same answer as for an id
   // that does not exist.
   if (!member) return { error: "NOT_FOUND" as const, message: "Webhook endpoint not found" };
-  // Changing an endpoint needs what creating one needs: a workspace owner or
-  // admin, or the manage_integrations capability.
-  if (!(await mayManageWebhookEndpoints(prisma, userId, endpoint.workspaceId, member.role))) {
-    return { error: "FORBIDDEN" as const, message: "Missing capability: manage_integrations" };
-  }
+  // Changing an endpoint needs what creating one needs.
+  if (!(await hasCapability(prisma, userId, endpoint.workspaceId, "manage_integrations"))) return NEEDS_MANAGE_INTEGRATIONS;
   // The route hands over the request body as it came, so each field is
   // checked for its type here; a missing body changes nothing.
   const input = (data ?? {}) as Record<string, unknown>;
@@ -720,9 +781,12 @@ export async function updateWebhookEndpoint(
       const check = checkOutboundUrl(url);
       if (!check.ok) return invalid(check.message);
     }
-    updateData["url"] = url;
-    // What goes to an address is what the person who set it can open (spec 086, R17).
-    if (url !== endpoint.url) updateData["createdById"] = userId;
+    // The address it has is not written again: somebody else may be changing it at this moment, and that would undo it unasked.
+    if (url !== endpoint.url) {
+      updateData["url"] = url;
+      // What goes to an address is what the person who set it can open (spec 086, R17).
+      updateData["createdById"] = userId;
+    }
   }
   if (input["events"] !== undefined) {
     const events = input["events"];
@@ -740,12 +804,12 @@ export async function updateWebhookEndpoint(
     }
   }
 
-  const updated = await prisma.webhookEndpoint.update({
-    where: { id: endpointId },
-    data: updateData as Prisma.WebhookEndpointUpdateInput,
-  });
+  const write = (db: Prisma.TransactionClient) =>
+    db.webhookEndpoint.update({ where: { id: endpointId }, data: updateData as Prisma.WebhookEndpointUpdateInput });
+  if (updateData["url"] === undefined) return { data: stripSecretEnc(await write(prisma)) };
 
-  return { data: stripSecretEnc(updated) };
+  const { written, waitingWorkflows } = await changeAddress(prisma, { workspaceId: endpoint.workspaceId, endpointId, changerId: userId }, write);
+  return { data: { ...stripSecretEnc(written), waitingWorkflows } };
 }
 
 export async function deleteWebhookEndpoint(
@@ -764,26 +828,10 @@ export async function deleteWebhookEndpoint(
     userId,
   );
   if (!member) return { error: "NOT_FOUND" as const, message: "Webhook endpoint not found" };
-  if (member.role !== "OWNER" && member.role !== "ADMIN")
-    return { error: "FORBIDDEN" as const, message: "Only owners and admins can delete endpoints" };
+  if (!(await hasCapability(prisma, userId, endpoint.workspaceId, "manage_integrations"))) return NEEDS_MANAGE_INTEGRATIONS;
 
   await prisma.webhookEndpoint.delete({ where: { id: endpointId } });
   return { data: { deleted: true } };
-}
-
-/**
- * Who may edit webhook endpoints: a workspace OWNER or ADMIN, or the
- * manage_integrations capability. updateWebhookEndpoint (PATCH) applies this
- * check; the list uses it to decide whether the plain signing secret is shown.
- */
-async function mayManageWebhookEndpoints(
-  prisma: PrismaClient,
-  userId: string,
-  workspaceId: string,
-  role: string,
-): Promise<boolean> {
-  if (role === "OWNER" || role === "ADMIN") return true;
-  return hasCapability(prisma, userId, workspaceId, "manage_integrations");
 }
 
 export async function listWebhookEndpoints(
@@ -797,7 +845,7 @@ export async function listWebhookEndpoints(
   // The plain signing secret lets its holder forge signed inbound requests, so
   // it goes only to the people who may edit endpoints. Everyone else (a plain
   // Member, a Guest) gets secret: null and secretHidden: true.
-  const mayReadSecret = await mayManageWebhookEndpoints(prisma, userId, workspaceId, member.role);
+  const mayReadSecret = await hasCapability(prisma, userId, workspaceId, "manage_integrations");
 
   const endpoints = await prisma.webhookEndpoint.findMany({
     where: { workspaceId },

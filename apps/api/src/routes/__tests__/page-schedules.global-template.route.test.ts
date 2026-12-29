@@ -121,6 +121,24 @@ describe("page-schedules.route.ts — schedules on global library templates", ()
     expect(await prisma.pageSchedule.count({ where: { id: aScheduleId } })).toBe(0);
   });
 
+  it("another member cannot change, stop or delete it, but may run it now", async () => {
+    const { world, aScheduleId } = await seedGlobalSchedule();
+    const url = `/page-schedules/${aScheduleId}`;
+    const refused = "Only the person who made this schedule, an owner or an admin can change it.";
+    setActingUser(world.a.member);
+    for (const payload of [{ isActive: false }, { takeOver: true }, { acceptVersionId: "x" }]) {
+      const res = await app.inject({ method: "PATCH", url, payload });
+      expect([res.statusCode, res.json<{ error: { message: string } }>().error.message]).toEqual([403, refused]);
+    }
+    expect((await app.inject({ method: "DELETE", url })).statusCode).toBe(403);
+    expect(await prisma.pageSchedule.findUnique({ where: { id: aScheduleId } })).toMatchObject({ isActive: true, createdById: world.a.owner.id });
+    expect((await app.inject({ method: "POST", url: `${url}/trigger` })).statusCode).toBe(200);
+
+    setActingUser(world.a.owner);
+    expect((await app.inject({ method: "PATCH", url, payload: { takeOver: true } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "PATCH", url, payload: { cronExpression: "weekly" } })).statusCode).toBe(400);
+  });
+
   it("case 2: B's owner is refused PATCH, trigger and DELETE; nothing changes", async () => {
     const { world, aScheduleId } = await seedGlobalSchedule();
     const aWsId = world.a.workspace.id;

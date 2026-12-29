@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Plus, BarChart3, MoreHorizontal, Copy, Trash2, LayoutTemplate } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { formatDistanceToNow } from "date-fns";
+import { personName } from "../../../../src/lib/person-name";
 import { useWorkspaceBySlug, useMe } from "../../../../src/hooks/useWorkspace";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import {
@@ -14,8 +15,9 @@ import {
   type ReportDTO,
 } from "../../../../src/hooks/useReports";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
+import { withAccess } from "../../../../src/components/access/withAccess";
 
-export default function ReportsLibraryPage() {
+function ReportsLibraryPage() {
   const companySlug = useCompanySlug();
   const params = useParams<{ workspaceSlug: string }>();
   const router = useRouter();
@@ -85,7 +87,7 @@ export default function ReportsLibraryPage() {
           ))}
         </div>
       ) : !reports || reports.length === 0 ? (
-        <EmptyState workspaceSlug={params!.workspaceSlug} />
+        <EmptyState workspaceSlug={params!.workspaceSlug} mayCreate={mayCreate} />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {reports.map((report) => (
@@ -170,7 +172,7 @@ function ReportCard({
       <div className="flex items-center gap-3 mt-3 text-[10px] text-text-muted">
         <span>{report._count.widgets} widget{report._count.widgets === 1 ? "" : "s"}</span>
         <span>·</span>
-        <span>{report.createdBy.name ?? report.createdBy.email}</span>
+        <span>{personName(report.createdBy)}</span>
         <span>·</span>
         <span>{formatDistanceToNow(new Date(report.updatedAt), { addSuffix: true })}</span>
       </div>
@@ -186,7 +188,7 @@ function ReportCard({
   );
 }
 
-function EmptyState({ workspaceSlug }: { workspaceSlug: string }) {
+function EmptyState({ workspaceSlug, mayCreate }: { workspaceSlug: string; mayCreate: boolean }) {
   const companySlug = useCompanySlug();
   return (
     <div className="text-center py-16 border border-dashed border-border rounded-lg">
@@ -195,7 +197,7 @@ function EmptyState({ workspaceSlug }: { workspaceSlug: string }) {
       <p className="text-xs text-text-muted mb-4 max-w-sm mx-auto">
         Build custom dashboards to visualize metrics from your projects, routines, and processes.
       </p>
-      <div className="flex items-center justify-center gap-2">
+      {mayCreate && <div className="flex items-center justify-center gap-2">
         <Link
           href={`${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}/reports/new`}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded hover:bg-accent-hover"
@@ -208,7 +210,9 @@ function EmptyState({ workspaceSlug }: { workspaceSlug: string }) {
         >
           <LayoutTemplate size={14} /> Start from a template
         </Link>
-      </div>
+      </div>}
     </div>
   );
 }
+
+export default withAccess({ capability: "view_reports" }, ReportsLibraryPage);

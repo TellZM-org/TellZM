@@ -25,11 +25,11 @@ export default async function radarRoute(fastify: FastifyInstance) {
       resolvers: { presetId: radarService.resolveRadarPreset },
       rights: {
         "GET /workspaces/:workspaceId/radar": { capability: "view_routines" },
-        "POST /workspaces/:workspaceId/radar/toggle": { capability: "manage_routines" },
+        "POST /workspaces/:workspaceId/radar/toggle": { capability: "manage_routines", anyReach: "ticking off a day is work other people are invited to; toggleDailyCompletion refuses the routine of somebody else" },
         "GET /workspaces/:workspaceId/radar/presets": { capability: "view_routines" },
-        "POST /workspaces/:workspaceId/radar/presets": { capability: "manage_routines" },
-        "PATCH /workspaces/:workspaceId/radar/presets/:presetId": { capability: "manage_routines" },
-        "DELETE /workspaces/:workspaceId/radar/presets/:presetId": { capability: "manage_routines" },
+        "POST /workspaces/:workspaceId/radar/presets": { capability: "manage_routines", anyReach: "makes something new" },
+        "PATCH /workspaces/:workspaceId/radar/presets/:presetId": { capability: "manage_routines", ofOwner: true },
+        "DELETE /workspaces/:workspaceId/radar/presets/:presetId": { capability: "manage_routines", ofOwner: true },
       },
     }),
   );
@@ -84,7 +84,7 @@ export default async function radarRoute(fastify: FastifyInstance) {
       );
 
       if (isServiceError(result)) {
-        const status = result.error === "NOT_FOUND" ? 404 : 400;
+        const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
         return reply.status(status).send(error(result.error, result.message));
       }
       return reply.send(success(result.data));

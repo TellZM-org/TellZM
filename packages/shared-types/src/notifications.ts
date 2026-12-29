@@ -252,6 +252,10 @@ export const NOTIFICATION_TYPES: NotificationTypeDef[] = [
   { key: "space_entry_updated",              name: "Space post updated",     description: "A space post you're assigned to, authored, or follow changed.", category: "work",     defaultChannels: ["in_app", "email"] },
   { key: "space_comment_added",              name: "Comment on space post",  description: "Someone commented on a space post you're involved with.",    category: "work",       defaultChannels: ["in_app", "email"] },
   { key: "space_mention",                    name: "Mention in a space",     description: "Someone mentioned you in a space post comment.",             category: "work",       defaultChannels: ["in_app", "email"] },
+  // Forms
+  { key: "form.action_stopped",              name: "Form action stopped",    description: "An action of a form you made or own stopped: the person who saved it lost the role in its space (at most once a week per action).", category: "work", defaultChannels: ["in_app"] },
+  // Apps
+  { key: "app.step_stopped",                 name: "App step stopped",       description: "A step of an app you made or changed stopped: a person behind it lost a right (at most once a week per step).", category: "work", defaultChannels: ["in_app"] },
   // Process engine
   { key: "form_process_node_active",         name: "Process stage assigned", description: "A form-process stage is now waiting for your input.",        category: "process",    defaultChannels: ["in_app", "email"] },
   { key: "form_process_node_stale",          name: "Process stage stale",    description: "A stage you submitted was reopened for revision.",           category: "process",    defaultChannels: ["in_app"] },
@@ -264,6 +268,7 @@ export const NOTIFICATION_TYPES: NotificationTypeDef[] = [
   { key: "workspace_role_changed",           name: "Role changed",           description: "Your role in a workspace was changed.",                      category: "membership", defaultChannels: ["in_app"] },
   // System
   { key: "integration_sync_failed",          name: "Integration sync failed",description: "An integration sync errored.",                               category: "system",     defaultChannels: ["in_app"] },
+  { key: "integration.stopped",              name: "Integration stopped",    description: "An integration you made cannot write into a table any more: you lost the role in its space (at most once a week per table).", category: "system", defaultChannels: ["in_app"] },
   // Workflows (spec 080, T040): the notify action's message, sent to the people a rule names.
   { key: "workflow.message",                 name: "Workflow message",       description: "A workflow rule sent you a message.",                        category: "work",       defaultChannels: ["in_app"] },
   // Workflow owner notices (spec 080, R13, data-model "notification type keys"). Sent to the workflow's owner.

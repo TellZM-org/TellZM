@@ -33,6 +33,8 @@ export type DashboardWorkspaceDTO = {
   projectCount: number;
   memberCount: number;
   projects: { id: string; slug: string; name: string; color: string | null }[];
+  /** Whether the person's role lets them add tasks there (spec 088). */
+  mayCreateTasks: boolean;
 };
 
 export type DashboardRoutineDTO = {

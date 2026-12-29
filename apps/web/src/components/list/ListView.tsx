@@ -18,7 +18,7 @@ import { useProjectTasks, useUpdateTask, useCreateTask } from '../../hooks/useTa
 import { useTags } from '../../hooks/useWorkspaceLists';
 import { useSectionReorder, computeSectionReorder } from '../../hooks/useSectionReorder';
 import { useSections } from '../../hooks/useProjects';
-import { useCustomFields, useUpdateFieldValue } from '../../hooks/useCustomFields';
+import { useCustomFields } from '../../hooks/useCustomFields';
 import { useWorkspaceMembers } from '../../hooks/useWorkspace';
 import { useTaskPanel } from '../../hooks/useTaskPanel';
 import { api, errorText } from '../../lib/api-client';
@@ -26,7 +26,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useToast } from '../ui/Toast';
 import { getGroupByConfig, groupTasksByField, NO_SECTION_GROUP_KEY } from '../../lib/group-by';
-import { useViewOnly } from "../access/ViewOnly";
+import { AmongTasks, ViewOnly, useRights } from "../access/ViewOnly";
+import { useBulkTasks } from "../../hooks/useBulkTasks";
+import { anyAllowed, type TaskOwners } from "../../hooks/useWorkRights";
 
 type SortConfig = {
   key: string;
@@ -36,14 +38,16 @@ type SortConfig = {
 function SortableHierarchyRow({
   id,
   depth,
+  mayMove,
   children,
 }: {
   id: string;
   depth: number;
+  mayMove: boolean;
   children: (listeners: unknown) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id, disabled: useViewOnly(), data: { type: "task" } });
+    useSortable({ id, disabled: { draggable: !mayMove, droppable: false }, data: { type: "task" } });
   return (
     <div
       ref={setNodeRef}
@@ -64,15 +68,17 @@ function SortableSectionHeader({
   id,
   kind,
   parentSectionId,
+  mayMove,
   children,
 }: {
   id: string;
   kind: "section" | "milestone";
   parentSectionId: string | null;
+  mayMove: boolean;
   children: (dragHandle: React.HTMLAttributes<HTMLButtonElement>) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id, disabled: useViewOnly(), data: { type: "section", kind, parentSectionId } });
+    useSortable({ id, disabled: { draggable: !mayMove, droppable: false }, data: { type: "section", kind, parentSectionId } });
   return (
     <div
       ref={setNodeRef}
@@ -116,7 +122,7 @@ const FILTERS_STORAGE = (pid: string) => `list_filters_${pid}`;
 const COLUMNS_STORAGE = (pid: string) => `list_columns_${pid}`;
 
 export function ListView({ projectId, onSectionClick, onSectionAdded }: ListViewProps) {
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
   const [sort, setSort] = useState<SortConfig>({ key: 'sortOrder', direction: 'asc' });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -167,7 +173,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
   const updateTask = useUpdateTask();
   const createTask = useCreateTask(projectId);
   const queryClient = useQueryClient();
-  const updateFieldValueShared = useUpdateFieldValue('');
+  const { toast } = useToast();
 
   const handleAddSection = useCallback(async () => {
     try {
@@ -180,10 +186,10 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
       }>(`/projects/${projectId}/sections`, { name: "New section" });
       void queryClient.invalidateQueries({ queryKey: ["sections", projectId] });
       onSectionAdded?.(created);
-    } catch {
-      // ignore — toast handled by api client
+    } catch (err) {
+      toast('error', errorText(err, 'The section could not be added.'));
     }
-  }, [projectId, queryClient, onSectionAdded]);
+  }, [projectId, queryClient, onSectionAdded, toast]);
 
   // Create a new task for the given group key, then open its detail panel.
   // groupBy=section → groupKey is the sectionId.
@@ -193,15 +199,18 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
     (groupKey: string) => {
       const data: Parameters<typeof createTask.mutate>[0] = { title: "New task" };
       if (groupBy === "section" || groupBy === "subSection") {
-        if (groupKey !== "__no_section__") data.sectionId = groupKey;
+        if (groupKey !== NO_SECTION_GROUP_KEY) data.sectionId = groupKey;
       } else if (groupBy === "status") {
         data.status = groupKey;
       } else if (groupBy === "priority") {
         data.priority = groupKey;
       }
-      createTask.mutate(data, { onSuccess: (task) => openTask(task.id) });
+      createTask.mutate(data, {
+        onSuccess: (task) => openTask(task.id),
+        onError: (err) => toast('error', errorText(err, 'The task could not be added.')),
+      });
     },
-    [createTask, groupBy, openTask],
+    [createTask, groupBy, openTask, toast],
   );
 
   // Persist state
@@ -429,96 +438,32 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
         });
         void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
       } catch (err) {
-        console.error('Failed to update custom field', err);
+        toast('error', errorText(err, 'The value could not be saved.'));
       }
     },
-    [queryClient, projectId]
+    [queryClient, projectId, toast]
   );
 
-  // Silence unused var warning — we kept this hook import for reference
-  void updateFieldValueShared;
+  // For the rights: also the tasks a filter hides, a subtask may be mine through one of them.
+  const tasksById = useMemo(() => new Map<string, TaskOwners>(rawTasks.map((task) => [task.id, task])), [rawTasks]);
+  const chosenTasks = rawTasks.filter((task) => selectedIds.has(task.id));
 
-  const { toast } = useToast();
-
-  // Bulk actions
-  const selectedArray = useMemo(() => [...selectedIds], [selectedIds]);
-
-  const handleBulkSetStatus = useCallback(
-    async (status: string) => {
-      try {
-        await api.post('/tasks/bulk', {
-          action: 'set_status',
-          taskIds: selectedArray,
-          payload: { status },
-        });
-        void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
-        setSelectedIds(new Set());
-      } catch (err) {
-        console.error('Bulk status failed', err);
-      }
-    },
-    [selectedArray, queryClient, projectId]
-  );
-
-  const handleBulkSetPriority = useCallback(
-    async (priority: string) => {
-      try {
-        await api.post('/tasks/bulk', {
-          action: 'set_priority',
-          taskIds: selectedArray,
-          payload: { priority },
-        });
-        void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
-        setSelectedIds(new Set());
-      } catch (err) {
-        console.error('Bulk priority failed', err);
-      }
-    },
-    [selectedArray, queryClient, projectId]
-  );
-
-  const handleBulkAssign = useCallback(
-    async (assigneeId: string | null) => {
-      try {
-        await api.post('/tasks/bulk', {
-          action: 'assign',
-          taskIds: selectedArray,
-          payload: { assigneeId },
-        });
-        void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
-        setSelectedIds(new Set());
-      } catch (err) {
-        toast('error', errorText(err, 'The tasks could not be assigned.'));
-      }
-    },
-    [selectedArray, queryClient, projectId, toast]
-  );
-
+  // Many at once. The tasks that were left out stay chosen, so that the person sees which.
+  const bulk = useBulkTasks();
   const router = useRouter();
+  const changeChosen = async (
+    action: 'set_status' | 'set_priority' | 'assign' | 'delete',
+    payload: Record<string, unknown> = {},
+    next?: { label: string; onClick: () => void },
+  ) => setSelectedIds(new Set(await bulk.run(action, [...selectedIds], payload, next)));
 
-  const handleBulkDelete = useCallback(async () => {
-    if (selectedArray.length === 0) return;
-    const n = selectedArray.length;
+  const handleBulkDelete = () => {
+    const n = selectedIds.size;
     const plural = n === 1 ? '' : 's';
     const restoreHint = n === 1 ? 'restore it' : 'restore them';
     if (!confirm(`Move ${n} task${plural} to Trash? You can ${restoreHint} within 30 days.`)) return;
-    try {
-      await api.post('/tasks/bulk', {
-        action: 'delete',
-        taskIds: selectedArray,
-        payload: {},
-      });
-      void queryClient.invalidateQueries({ queryKey: ['tasks', projectId] });
-      setSelectedIds(new Set());
-      toast('success', `${n} task${plural} moved to Trash — restore within 30 days`, {
-        label: 'View',
-        onClick: () => router.push('/deleted-items'),
-      });
-    } catch (err) {
-      console.error('Bulk delete failed', err);
-      toast('error', 'The tasks could not be deleted.');
-    }
-  }, [selectedArray, queryClient, projectId, toast, router]);
+    void changeChosen('delete', {}, { label: 'View', onClick: () => router.push('/deleted-items') });
+  };
 
   const memberData = useMemo(
     () =>
@@ -597,7 +542,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
         />
 
         <div className="ml-auto flex items-center gap-2">
-          {!isViewOnly && (
+          {rights.mayManageSections(projectId).allowed && (
             <button
               type="button"
               onClick={() => void handleAddSection()}
@@ -641,10 +586,11 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
       </div>
 
       {/* Groups */}
+      <AmongTasks tasks={tasksById}>
       <div className="flex-1 overflow-y-auto">
         {groupBy === 'section' ? (
           <SectionGroupedList
-            onAddTask={isViewOnly ? undefined : handleAddTask}
+            onAddTask={rights.mayCreateTask.allowed ? handleAddTask : undefined}
             projectId={projectId}
             sections={sections}
             config={config}
@@ -660,7 +606,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
             handleExpandToggle={handleExpandToggle}
             handleUpdateTask={handleUpdateTask}
             handleUpdateCustomField={handleUpdateCustomField}
-            onSectionClick={isViewOnly ? undefined : onSectionClick}
+            onSectionClick={rights.isGuest ? undefined : onSectionClick}
             hierarchy={hierarchy}
             collapsedTaskIds={collapsedIds}
             toggleTaskCollapsed={toggleCollapsed}
@@ -688,7 +634,7 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
                 onExpandToggle={handleExpandToggle}
                 onUpdateTask={handleUpdateTask}
                 onUpdateCustomField={handleUpdateCustomField}
-                onAddTask={isViewOnly ? undefined : handleAddTask}
+                onAddTask={rights.mayCreateTask.allowed ? handleAddTask : undefined}
               />
             );
           })
@@ -706,17 +652,21 @@ export function ListView({ projectId, onSectionClick, onSectionAdded }: ListView
           </div>
         )}
       </div>
+      </AmongTasks>
 
       {/* Bulk action bar */}
-      {!isViewOnly && selectedIds.size > 0 && (
+      {rights.mayChooseTasks && selectedIds.size > 0 && (
         <BulkActionBar
           selectedCount={selectedIds.size}
           members={memberData}
           projectId={projectId}
           workspaceId={workspaceId}
-          onSetStatus={handleBulkSetStatus}
-          onSetPriority={handleBulkSetPriority}
-          onAssign={handleBulkAssign}
+          mayEdit={anyAllowed(chosenTasks.map((task) => rights.mayEditTask(task, tasksById)))}
+          mayDelete={anyAllowed(chosenTasks.map((task) => rights.mayDeleteTask(task)))}
+          isRunning={bulk.isRunning}
+          onSetStatus={(status) => void changeChosen('set_status', { status })}
+          onSetPriority={(priority) => void changeChosen('set_priority', { priority })}
+          onAssign={(assigneeId) => void changeChosen('assign', { assigneeId })}
           onDelete={handleBulkDelete}
           onClear={() => setSelectedIds(new Set())}
         />
@@ -771,7 +721,7 @@ function SectionGroupedList({
   toggleTaskCollapsed: (id: string) => void;
   visibleTree: Array<{ task: Record<string, unknown>; depth: number; code: string; hasChildren: boolean; ancestors: string[] }>;
 }) {
-  const isViewOnly = useViewOnly();
+  const mayMoveSections = useRights().mayManageSections(projectId).allowed;
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
 
   const toggleSection = (sectionId: string) => {
@@ -864,12 +814,12 @@ function SectionGroupedList({
         const totalCount = directTasks.length + childTaskCount;
 
         return (
-          <SortableSectionHeader key={parentCol.key} id={parentCol.key} kind="section" parentSectionId={null}>
+          <SortableSectionHeader key={parentCol.key} id={parentCol.key} kind="section" parentSectionId={null} mayMove={mayMoveSections}>
             {(dragHandle) => (
           <div className="mb-1">
             {/* Parent section header */}
             <div className="flex items-center gap-2 px-2 py-1.5 bg-surface sticky top-0 z-[5] border-b border-border">
-              {!isViewOnly && (
+              {mayMoveSections && (
                 <button
                   type="button"
                   {...dragHandle}
@@ -940,11 +890,12 @@ function SectionGroupedList({
                     id={childCol.key}
                     kind="milestone"
                     parentSectionId={parentCol.key}
+                    mayMove={mayMoveSections}
                   >
                     {(milestoneDragHandle) => (
                   <div className="ml-6 mb-1">
                     <div className="flex items-center gap-2 py-1.5 px-2 bg-surface/60 border-b border-border">
-                      {!isViewOnly && (
+                      {mayMoveSections && (
                         <button
                           type="button"
                           {...milestoneDragHandle}
@@ -1006,24 +957,6 @@ function SectionGroupedList({
   );
 }
 
-function SortableSectionBlock({ id, children }: { id: string; children: (h: React.HTMLAttributes<HTMLButtonElement>) => React.ReactNode }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
-  return (
-    <div
-      ref={setNodeRef}
-      {...attributes}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.4 : 1,
-      }}
-      className="mb-1"
-    >
-      {children((listeners ?? {}) as React.HTMLAttributes<HTMLButtonElement>)}
-    </div>
-  );
-}
-
 function SectionTasksWithHierarchy({
   sectionId,
   visibleTree,
@@ -1053,7 +986,7 @@ function SectionTasksWithHierarchy({
   handleUpdateTask: (id: string, data: Record<string, unknown>) => void;
   handleUpdateCustomField: (taskId: string, fieldId: string, value: unknown) => void;
 }) {
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
   const sectionNodes = useMemo(() => {
     const filtered = visibleTree.filter((node) => {
       const taskSectionId = (node.task['sectionId'] as string | null) ?? '';
@@ -1089,12 +1022,14 @@ function SectionTasksWithHierarchy({
       {sectionNodes.map((node) => {
           const taskId = node.task['id'] as string;
           const isCollapsed = collapsedTaskIds.has(taskId);
+          const mayEdit = rights.mayEditTask(node.task);
           return (
-            <SortableHierarchyRow key={taskId} id={taskId} depth={node.depth}>
+            <SortableHierarchyRow key={taskId} id={taskId} depth={node.depth} mayMove={mayEdit.allowed}>
               {(listeners) => (
                 <div className="flex items-center group">
-                  {!isViewOnly && (
-                    <div className="flex items-center gap-0.5 w-16 shrink-0 pl-1 text-text-muted">
+                  {/* The room stays, so that all rows stand in one line. A guest has it on no row. */}
+                  {!rights.isGuest && (
+                    <div className={`flex items-center gap-0.5 w-16 shrink-0 pl-1 text-text-muted ${mayEdit.allowed ? "" : "invisible"}`}>
                       <button
                         type="button"
                         {...(listeners as React.HTMLAttributes<HTMLButtonElement>)}
@@ -1121,6 +1056,7 @@ function SectionTasksWithHierarchy({
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
+                    <ViewOnly reason={mayEdit.reason}>
                     <TaskRow
                       task={
                         node.hasChildren
@@ -1153,6 +1089,7 @@ function SectionTasksWithHierarchy({
                         handleUpdateCustomField(taskId, fieldId, value)
                       }
                     />
+                    </ViewOnly>
                   </div>
                 </div>
               )}

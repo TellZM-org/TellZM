@@ -23,6 +23,8 @@ import type {
 } from "@axon/shared-types";
 import { getOAuth2Client } from "./client.js";
 import { readTab } from "./google-sheets.service.js";
+import { tellIntegrationStopped } from "../integration.service.js";
+import { makerRefusal } from "../space/maker-right.service.js";
 import { diffColumns, type DiffResult } from "./column-diff.js";
 
 const MAX_SKIP_SAMPLES = 100;
@@ -59,6 +61,11 @@ export async function runPull(
   });
   if (!table) {
     return finishWithError(startedAt, "error", "Target BaseTable not found");
+  }
+  const refusal = await makerRefusal(prisma, { tableId: table.id, makerId: mapping.integration.createdById, write: { kind: "structure" } });
+  if (refusal) {
+    await tellIntegrationStopped(prisma, mapping.integration, table.id, refusal.message);
+    return finishWithError(startedAt, "error", refusal.message);
   }
 
   // Get authenticated client (will refresh token if needed)

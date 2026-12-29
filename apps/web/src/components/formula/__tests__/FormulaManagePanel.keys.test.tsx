@@ -9,6 +9,9 @@ import { FormulaManagePanel } from "../FormulaManagePanel";
 const issueMutateAsync = vi.fn();
 const revokeMutateAsync = vi.fn();
 
+/** Why the role does not reach the formula, per right; nothing = it does. */
+const refused: Record<string, string | undefined> = {};
+
 const activeKeysFixture: FormulaApiKeySummary[] = [
   {
     id: "key-1",
@@ -38,10 +41,7 @@ vi.mock("../../../hooks/useFormulas", () => ({
 }));
 
 vi.mock("../../../hooks/useCapabilities", () => ({
-  useMyCapabilities: () => ({
-    hasCapability: (cap: string) =>
-      cap === "edit_formulas" || cap === "delete_formulas" || cap === "view_formulas",
-  }),
+  useReach: (_workspaceId: string, capability: string) => () => refused[capability],
 }));
 
 const baseFormula: FormulaDTO = {
@@ -120,5 +120,19 @@ describe("FormulaManagePanel — API keys (feature 074 T029)", () => {
     await waitFor(() =>
       expect(revokeMutateAsync).toHaveBeenCalledWith({ formulaId: "formula-1", keyId: "key-1" }),
     );
+  });
+});
+
+describe("somebody else's formula", () => {
+  afterEach(() => {
+    delete refused.edit_formulas;
+    delete refused.delete_formulas;
+  });
+
+  it("can be read, not changed, published or deleted, and says why", () => {
+    refused.edit_formulas = refused.delete_formulas = "Your role allows this only for your own formulas.";
+    render(<FormulaManagePanel formula={baseFormula} workspaceId="ws-1" />);
+    expect(screen.getByRole("note").textContent).toContain("only for your own formulas");
+    expect(screen.queryByRole("button", { name: /Playground|Publish|Delete|Save/ })).toBeNull();
   });
 });

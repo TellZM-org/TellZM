@@ -2,6 +2,7 @@ import type { PrismaClient, Prisma } from "@prisma/client";
 import type { CreateComponentInput, UpdateComponentInput, ReorderComponentsInput } from "@axon/shared-types";
 import { detectCycle } from "../lib/template-cycle-detector.js";
 import { assertCapability } from "../edition/entitlements.js";
+import { isAdministrator } from "./administrators.js";
 
 async function verifyWorkspaceMembership(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -20,6 +21,12 @@ async function verifyTemplateAccess(prisma: PrismaClient, templateId: string, us
   if (!member) return null;
 
   return { template, member };
+}
+
+/** The same for changing its parts: guests change nothing. */
+async function verifyTemplateChange(prisma: PrismaClient, templateId: string, userId: string) {
+  const access = await verifyTemplateAccess(prisma, templateId, userId);
+  return access === null || access.member.role === "GUEST" ? null : access;
 }
 
 export async function getTemplate(
@@ -134,7 +141,7 @@ export async function addComponent(
   userId: string,
   data: CreateComponentInput,
 ) {
-  const access = await verifyTemplateAccess(prisma, parentTemplateId, userId);
+  const access = await verifyTemplateChange(prisma, parentTemplateId, userId);
   if (!access) return { error: "NOT_FOUND" as const, message: "Parent template not found" };
 
   const childTemplate = await prisma.template.findUnique({
@@ -204,7 +211,7 @@ export async function updateComponent(
     return { error: "NOT_FOUND" as const, message: "Component not found" };
   }
 
-  const access = await verifyTemplateAccess(prisma, component.parentTemplateId, userId);
+  const access = await verifyTemplateChange(prisma, component.parentTemplateId, userId);
   if (!access) return { error: "NOT_FOUND" as const, message: "Component not found" };
 
   const updated = await prisma.templateComponent.update({
@@ -240,6 +247,9 @@ export async function deleteComponent(
 
   const access = await verifyTemplateAccess(prisma, component.parentTemplateId, userId);
   if (!access) return { error: "NOT_FOUND" as const, message: "Component not found" };
+  if (!(await isAdministrator(prisma, { workspaceId: access.template.workspaceId, userId }))) {
+    return { error: "FORBIDDEN" as const, message: "Only an owner or an admin can delete a component" };
+  }
 
   await prisma.templateComponent.delete({
     where: { id: componentId },
@@ -254,7 +264,7 @@ export async function reorderComponents(
   userId: string,
   data: ReorderComponentsInput,
 ) {
-  const access = await verifyTemplateAccess(prisma, parentTemplateId, userId);
+  const access = await verifyTemplateChange(prisma, parentTemplateId, userId);
   if (!access) return { error: "NOT_FOUND" as const, message: "Template not found" };
 
   // Every component id must belong to the URL template — the access check

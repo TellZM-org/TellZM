@@ -15,6 +15,7 @@
 
 import { API_URL, getAuthHeader } from "./api-client";
 import { notifyPlanLimitFromApi } from "@edition/client-events";
+import { reportWorkRefusal } from "./work-refusal";
 
 export type UploadedFile = {
   attachmentId: string;
@@ -72,6 +73,7 @@ export async function uploadWorkspaceFile(
       const message = json?.error?.message;
       if (typeof code === "string" && typeof message === "string") {
         notifyPlanLimitFromApi(code, message, json?.error?.details);
+        reportWorkRefusal(message);
       }
       if (typeof message === "string" && message) return { error: message };
     } catch {

@@ -10,7 +10,7 @@ import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutco
 // the template's structure, made by instantiateTemplate (the service the REST route uses).
 //
 // The template is looked up in this workspace before the service runs; instantiateTemplate itself checks the
-// owner is an active member of the target workspace. The run's origin goes to the service, so the tasks it
+// owner is an active member of the target workspace and, unless an admin approved the step, may create projects. The run's origin goes to the service, so the tasks it
 // creates publish with it and can chain. A dry run makes the same checks and writes nothing.
 
 const Config = z.object({ templateId: IdSchema, name: TemplateTextSchema });
@@ -53,7 +53,7 @@ async function createFromTemplate(ctx: ActionRunContext, dry: boolean): Promise<
     template.id,
     ctx.ownerId,
     { workspaceId: ctx.workspaceId, name: config.name, variables: {}, componentChoices: {} },
-    { origin: ctx.source.origin },
+    { origin: ctx.source.origin, ...(ctx.approvedAuthority && { authority: ctx.approvedAuthority }) },
   );
   if ("error" in result) return failed(result.message, { code: result.error, templateId: template.id });
 

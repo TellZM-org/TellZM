@@ -3,6 +3,7 @@ import { getProjectAccess, openTask, taskWhere } from "../project-access/index.j
 import { openProcess } from "./open-process.js";
 import { patchTaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
+import { PERSON } from "../../lib/person-select.js";
 
 export type ErrorReasonCategory =
   | "MISSING_STEP"
@@ -20,7 +21,7 @@ export async function reopenTaskWithReason(
   reasonCategory: ErrorReasonCategory | undefined,
   reasonNote: string | undefined,
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return access;
 
   const task = await prisma.task.findUnique({
@@ -132,7 +133,7 @@ export async function listErrorLogs(
     },
     include: {
       task: { select: { id: true, title: true } },
-      reportedBy: { select: { id: true, name: true, email: true } },
+      reportedBy: { select: PERSON },
     },
     orderBy: { createdAt: "desc" },
     take: filters.limit ?? 100,

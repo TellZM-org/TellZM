@@ -6,6 +6,8 @@
  *   GET /process-review-documents/:instanceId                           — instance mode (stored)
  */
 import type { FastifyInstance } from "fastify";
+import { requireInstanceReader } from "../services/form-process/engine.service.js";
+import { hasCapability } from "../services/permission-resolver.service.js";
 import * as svc from "../services/form-process/review-document.service.js";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
@@ -33,25 +35,16 @@ export default async function processReviewDocumentsRoute(fastify: FastifyInstan
       }
       const { workspaceId, templateId } = request.params;
 
-      // Workspace ACL + cross-workspace template check (T216): non-members,
-      // missing templates, and foreign templates answer the exact same 404.
-      const [member, tplWs] = await Promise.all([
-        fastify.prisma.workspaceMember.findFirst({
-          where: {
-            workspaceId,
-            userId: request.user.id,
-            isActive: true,
-            workspace: { deletedAt: null },
-            user: { deletedAt: null },
-          },
-          select: { id: true },
-        }),
+      // Workspace ACL + cross-workspace template check (T216): non-members, people
+      // without "View Processes", missing and foreign templates answer the same 404.
+      const [mayView, tplWs] = await Promise.all([
+        hasCapability(fastify.prisma, request.user.id, workspaceId, "view_processes"),
         fastify.prisma.formProcessTemplate.findUnique({
           where: { id: templateId },
           select: { workspaceId: true },
         }),
       ]);
-      if (!member || !tplWs || tplWs.workspaceId !== workspaceId) {
+      if (!mayView || !tplWs || tplWs.workspaceId !== workspaceId) {
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
       }
 
@@ -76,25 +69,8 @@ export default async function processReviewDocumentsRoute(fastify: FastifyInstan
       }
       const { instanceId } = request.params;
 
-      // ACL via the underlying instance: caller must be a member of its workspace.
-      const instance = await fastify.prisma.formProcessInstance.findUnique({
-        where: { id: instanceId },
-        select: { id: true, workspaceId: true },
-      });
-      if (!instance) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
-      const member = await fastify.prisma.workspaceMember.findFirst({
-        where: {
-          workspaceId: instance.workspaceId,
-          userId: request.user.id,
-          isActive: true,
-          workspace: { deletedAt: null },
-          user: { deletedAt: null },
-        },
-        select: { id: true },
-      });
-      if (!member) {
+      // As open as its run: "View Processes", or a step of it that the caller holds.
+      if (await requireInstanceReader(fastify.prisma, instanceId, request.user.id)) {
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
       }
 

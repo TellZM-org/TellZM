@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { X, Search, Plus, Trash2, GripVertical } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../hooks/useWorkspace";
 import { useBaseTables, useBaseTable, useCreateBaseTable, useCreateBaseField } from "../../../hooks/useBaseTables";
-import type { FormFieldType, FormFieldDef } from "@axon/shared-types";
+import { errorText } from "../../../lib/api-client";
+import { newSelectOption, type FieldTypeConfig, type FormFieldType, type FormFieldDef } from "@axon/shared-types";
 
 type FieldMapping = { formFieldKey: string; targetFieldId: string; required: boolean; label: string };
 type Props = {
@@ -27,13 +28,19 @@ const FIELD_TYPES: { value: FormFieldType; label: string }[] = [
   { value: "checkbox", label: "Checkbox" },
 ];
 
-const FORM_TO_BASE: Record<FormFieldType, string> = {
-  text: "text", textarea: "text", number: "number", email: "text",
-  date: "date", url: "url", phone: "text", select: "select",
-  multi_select: "select", checkbox: "boolean",
-  table_group: "rich_text", checklist: "rich_text", approval: "rich_text",
-  lookup: "text", formula: "number", variable: "text", steps: "rich_text", attachment: "rich_text",
-};
+/** The column for a new field of one of FIELD_TYPES. */
+function columnOf(type: FormFieldType, options: string[]): FieldTypeConfig {
+  switch (type) {
+    case "number": case "date": case "url": case "checkbox":
+      return { type };
+    case "select": case "multi_select":
+      return { type, options: options.filter((o) => o.trim()).map((o, i) => newSelectOption(o.trim(), i)) };
+    case "textarea":
+      return { type: "long_text" };
+    default:
+      return { type: "text" };
+  }
+}
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 const inp = "text-sm bg-bg border border-border rounded px-2 py-1.5 text-text focus:outline-none focus:border-accent";
@@ -58,6 +65,7 @@ export function FormConfigPanel({ currentTarget, onSave, onClose }: Props) {
   const { data: td } = useBaseTable(tableId || undefined);
   const createField = useCreateBaseField(tableId);
   const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     if (!tables) return [];
@@ -78,6 +86,7 @@ export function FormConfigPanel({ currentTarget, onSave, onClose }: Props) {
   const handleCreate = async () => {
     if (!newName.trim() || saving) return;
     setSaving(true);
+    setFailure(null);
     try {
       const validFields = newFields.filter((f) => f.name.trim());
       const t = await createTable.mutateAsync({ name: newName.trim() });
@@ -85,17 +94,13 @@ export function FormConfigPanel({ currentTarget, onSave, onClose }: Props) {
       const createdFields: { fieldId: string; field: NewField }[] = [];
       for (let i = 0; i < validFields.length; i++) {
         const f = validFields[i]!;
-        const baseType = FORM_TO_BASE[f.type];
-        const config: Record<string, unknown> = {};
-        if (f.type === "select" || f.type === "multi_select") {
-          config.options = f.options.filter(o => o.trim());
-          if (f.type === "multi_select") config.multiple = true;
+        const config = columnOf(f.type, f.options);
+        // A new table has a text column "Name" already.
+        if (t.primaryFieldId && config.type === "text" && f.name.trim().toLowerCase() === "name") {
+          createdFields.push({ fieldId: t.primaryFieldId, field: f });
+          continue;
         }
-        const created = await createField.mutateAsync({
-          name: f.name.trim(),
-          type: baseType as never,
-          config: config as never,
-        });
+        const created = await createField.mutateAsync({ tableId: t.id, name: f.name.trim(), type: config.type, config });
         createdFields.push({ fieldId: created.id, field: f });
       }
 
@@ -117,6 +122,8 @@ export function FormConfigPanel({ currentTarget, onSave, onClose }: Props) {
       }));
 
       onSave({ targetType: "base_table", targetId: t.id, fields, fieldMappings });
+    } catch (err) {
+      setFailure(errorText(err, "The table could not be made. Try again."));
     } finally {
       setSaving(false);
     }
@@ -240,6 +247,7 @@ export function FormConfigPanel({ currentTarget, onSave, onClose }: Props) {
         </div>
         <div className="flex justify-end gap-2 px-4 py-3 border-t border-border">
           <button type="button" onClick={onClose} className="text-sm px-3 py-1.5 rounded text-text-muted hover:text-text hover:bg-surface-2">Cancel</button>
+          {failure !== null && <p role="alert" className="mr-auto text-xs text-danger">{failure}</p>}
           {creating ? <button type="button" onClick={handleCreate} disabled={!newName.trim() || saving} className={btn}>{saving ? "Creating..." : "Create Table & Save"}</button>
            : step === 1 ? <button type="button" onClick={() => tableId && setStep(2)} disabled={!tableId} className={btn}>Next</button>
            : <button type="button" onClick={handleSave} className={btn}>Save</button>}

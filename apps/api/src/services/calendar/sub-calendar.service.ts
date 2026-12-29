@@ -29,6 +29,7 @@ import {
   type CalendarAudience,
 } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 export type CallerCtx = {
   userId: string;
@@ -159,7 +160,7 @@ export async function listSubCalendars(
   const rows = await prisma.subCalendar.findMany({
     where: { workspaceId, deletedAt: null },
     include: {
-      createdBy: { select: { name: true, email: true } },
+      createdBy: { select: PERSON },
       _count: { select: { events: { where: { deletedAt: null } }, access: true } },
     },
     orderBy: [{ name: "asc" }],
@@ -180,7 +181,7 @@ export async function listSubCalendars(
       const wire = dbToWire(r);
       const summary: SubCalendarSummary = {
         ...wire,
-        createdByName: r.createdBy?.name ?? r.createdBy?.email ?? "Unknown",
+        createdByName: r.createdBy?.name ?? "Unknown",
         eventCount: r._count.events,
         grantCount: r._count.access,
         canEdit: canEditSubCalendar(

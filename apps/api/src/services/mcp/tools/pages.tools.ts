@@ -27,7 +27,7 @@ import { actionProjectRefusal } from "../../page/page-place.js";
 import { assertNotGuest, assertPageAllows, assertPageOpens, assertProjectInWorkspace, type PageNeed } from "./tenancy.js";
 import type { ToolDefinition, ToolContext } from "./types.js";
 import { stringArg, numberArg, boolArg, stringArrayArg } from "./types.js";
-import { McpServiceError, throwMcpIfPlanError } from "../errors.js";
+import { McpServiceError, throwMcpIfPlanError, toolError } from "../errors.js";
 
 function svcUnwrap<T>(result: { data: T } | { error: string; message: string }): T {
   throwMcpIfPlanError(result);
@@ -170,11 +170,8 @@ async function assertCommentInWorkspace(ctx: ToolContext, commentId: string | un
   await assertPageAllows(ctx, found?.pageId, "Comment not found", "comment");
 }
 
-// A template is visible to this connection iff it belongs to the caller's
-// workspace OR it is a published public template — the exact predicate
-// listTemplates() uses. Otherwise another workspace's private template (the
-// default `visibility: "workspace"`) could be read by id. Reported as "not
-// found" so a private template's existence never leaks across tenants.
+// A template of the connection's workspace or of the library (no workspace), as in the app. One of another workspace
+// cannot be used, so its contents are not shown either, public or not: "not found", like a missing id.
 async function assertTemplateVisible(ctx: ToolContext, templateId: string | undefined): Promise<void> {
   if (!templateId) throw new Error("Template not found");
   const found = await ctx.prisma.pageTemplate.findFirst({
@@ -183,7 +180,7 @@ async function assertTemplateVisible(ctx: ToolContext, templateId: string | unde
       deletedAt: null,
       OR: [
         { workspaceId: ctx.connection.workspaceId },
-        { visibility: "public", status: "published" },
+        { workspaceId: null },
       ],
     },
     select: { id: true },
@@ -366,7 +363,7 @@ export function getPageTools(): ToolDefinition[] {
         await assertPageInWorkspace(ctx, pageId);
         // One reader, one filter: only sources in the page's workspace that are not deleted and open to the person.
         const listed = await listBacklinks(ctx.prisma, pageId, ctx.connection.userId);
-        if ("error" in listed) throw new Error(listed.message);
+        if ("error" in listed) throw toolError(listed);
         // The source pages' icon and status, for exactly the sources the service listed.
         const sources = await ctx.prisma.page.findMany({
           where: { id: { in: listed.data.map((b) => b.sourcePageId) } },
@@ -1088,7 +1085,7 @@ export function getPageTools(): ToolDefinition[] {
         const name = stringArg(args, "name");
         if (!sourcePageId || !name) throw new Error("sourcePageId and name are required");
         await assertNotGuest(ctx);
-        await assertPageInWorkspace(ctx, sourcePageId, "view");
+        await assertPageInWorkspace(ctx, sourcePageId);
         return svcUnwrap(await templateService.createFromPage(
           ctx.prisma,
           sourcePageId,

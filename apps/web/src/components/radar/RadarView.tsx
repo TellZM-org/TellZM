@@ -4,8 +4,9 @@ import { useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Plus, Inbox, Archive, UserPlus, X, AlertTriangle, Calendar, Clock, Folder } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useRadarData, useToggleCompletion } from "../../hooks/useRadar";
-import { useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useAllWork } from "../../hooks/useAllWork";
 // Note: inline rename + bulk ops use api.patch directly (no per-routine hook needed)
 import { DailyCalendarGrid } from "./DailyCalendarGrid";
@@ -24,9 +25,9 @@ import type {
   RadarRoutineInfo,
 } from "@axon/shared-types";
 import { taskPath } from "@axon/shared-types";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
-import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { useMyCapabilities, useReach } from "../../hooks/useCapabilities";
 import { NoProjects } from "../access/NoProjects";
 
 type Props = {
@@ -302,7 +303,12 @@ function UpcomingWeekPanel({ label, dateRange, tasks, workspaceSlug, color }: {
 }
 
 export function RadarView({ workspaceId, workspaceSlug }: Props) {
-  const { hasOpenProjects, hasCapability } = useMyCapabilities(workspaceId);
+  const { hasOpenProjects, hasCapability, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId);
+  const refusalFor = useReach(workspaceId, "manage_routines", "routines");
+  const { data: me } = useMe();
+  // As the server decides it (toggleDailyCompletion): who takes part or holds the step ticks off, if the role includes it at all.
+  const mayToggle = ({ ownerId, participantIds, stepHolderId }: RadarRoutineInfo) =>
+    !isRightsKnown || me === undefined || (hasCapability("manage_routines") && (refusalFor(ownerId) === undefined || participantIds.includes(me.id) || stepHolderId === me.id));
   const mayAddRoutines = hasCapability("create_routines");
   const companySlug = useCompanySlug();
   const router = useRouter();
@@ -317,6 +323,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   const handleToggle = (routineId: string, date: string, completed: boolean) => {
     toggleMutation.mutate({ routineId, date, completed });
@@ -369,6 +376,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
   // Bulk archive
   const handleBulkArchive = useCallback(async () => {
     setBulkLoading(true);
+    setBulkError(null);
     try {
       await Promise.all(
         Array.from(selectedIds).map((id) =>
@@ -377,6 +385,8 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
       );
       clearSelection();
       window.location.reload();
+    } catch (err) {
+      setBulkError(errorText(err, "The routines could not be archived. Try again."));
     } finally {
       setBulkLoading(false);
     }
@@ -386,6 +396,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
   const handleBulkReassign = useCallback(
     async (userId: string) => {
       setBulkLoading(true);
+      setBulkError(null);
       try {
         await Promise.all(
           Array.from(selectedIds).map((id) =>
@@ -395,6 +406,8 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
         clearSelection();
         setShowReassignModal(false);
         window.location.reload();
+      } catch (err) {
+        setBulkError(errorText(err, "The routines could not be reassigned. Try again."));
       } finally {
         setBulkLoading(false);
       }
@@ -434,22 +447,22 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
     };
   }, [data, filters]);
 
-  // Collect routine IDs per section for select-all
-  const dailyIds = useMemo(
-    () => (filteredData?.daily ?? []).map((i) => i.routine.id),
-    [filteredData?.daily],
+  // Routine IDs per section for select-all: only those that this person may change
+  const changeable = useCallback(
+    (items: { routine: RadarRoutineInfo }[] | undefined) => (items ?? []).filter((i) => refusalFor(i.routine.ownerId) === undefined).map((i) => i.routine.id),
+    [refusalFor],
   );
   const weeklyIds = useMemo(
-    () => (filteredData?.weekly ?? []).map((i) => i.routine.id),
-    [filteredData?.weekly],
+    () => changeable(filteredData?.weekly),
+    [filteredData?.weekly, changeable],
   );
   const monthlyIds = useMemo(
-    () => (filteredData?.monthly ?? []).map((i) => i.routine.id),
-    [filteredData?.monthly],
+    () => changeable(filteredData?.monthly),
+    [filteredData?.monthly, changeable],
   );
   const quarterlyIds = useMemo(
-    () => (filteredData?.quarterly ?? []).map((i) => i.routine.id),
-    [filteredData?.quarterly],
+    () => changeable(filteredData?.quarterly),
+    [filteredData?.quarterly, changeable],
   );
 
   const memberList = useMemo(
@@ -460,7 +473,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
           user: { name: string | null; email: string };
         }) => ({
           id: m.userId,
-          name: m.user?.name || m.user?.email || "Unknown",
+          name: personName(m.user),
         }),
       ),
     [members],
@@ -559,6 +572,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
     selectedIds,
     onToggleSelection: toggleSelection,
     onRename: handleRename,
+    refusalFor,
     showArchived: filters.showArchived,
   };
 
@@ -609,6 +623,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
               items={filteredData.daily}
               workspaceSlug={workspaceSlug}
               onToggle={handleToggle}
+              mayToggle={mayToggle}
               {...bulkProps}
             />
           )}
@@ -799,6 +814,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
             >
               Deselect all
             </button>
+            {bulkError && <span role="alert" className="text-xs text-danger">{bulkError}</span>}
           </div>
           <div className="flex items-center gap-2">
             <button

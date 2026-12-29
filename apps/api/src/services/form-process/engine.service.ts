@@ -8,12 +8,13 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { DetailedError, DetailedResult, ServiceResult } from "../../lib/service-result.js";
 import { validateSubmission } from "../../lib/form-conditions.js";
+import { capabilityName } from "@axon/shared-types";
 import type {
   FormProcessNodeDef, FormProcessEdgeDef, NodeStatus, InstanceStatus,
   CompletedNodeEntry, TransitionLogEntry, NodeState, SimulationStep, SimulationResult,
 } from "@axon/shared-types";
 import { evaluateEdgeCondition, buildNodeSubmissionsMap, evaluateEdgeConditionTrace } from "./dag-condition.js";
-import { hasCapability, decideScopedAccess } from "../permission-resolver.service.js";
+import { hasCapability, decideScopedAccess, reachesAnyOf } from "../permission-resolver.service.js";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
 import { renderNameTemplate, renderNameParts, type NameRenderContext } from "../../lib/name-template.js";
 import type { NameTemplateConfig } from "@axon/shared-types";
@@ -31,6 +32,8 @@ import { isProcessFinished } from "./instance-completion.js";
 import { addStageHolders } from "./stage-holders.js";
 import { hideClosedProjects, RUN_NAME_TEMPLATE, runName, runNameIsClosed, runSearch } from "./run-projects.js";
 import { canOpen, getProjectAccess, projectWhere } from "../project-access/index.js";
+import { makerRefusal } from "../space/maker-right.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 // Review-document hook helper. Runs the given operation and swallows any failure
 // so the engine's primary state advance is never blocked by a doc-update failure.
@@ -149,7 +152,7 @@ export async function requireStageActor(
       deletedAt: true,
       members: {
         where: { userId },
-        select: { isActive: true, role: true, user: { select: { deletedAt: true } } },
+        select: { isActive: true, user: { select: { deletedAt: true } } },
       },
     },
   });
@@ -175,11 +178,8 @@ export async function requireStageActor(
   const isFullyActive = membership.isActive && membership.user.deletedAt === null;
   if (!isFullyActive) return { error: "NOT_FOUND", message: "Instance not found" };
 
-  // Fully active member: assigned to the step, or workspace OWNER/ADMIN (their
-  // membership carries no roleId in some fixtures/paths, where capability
-  // resolution would resolve to nothing), or holds the capability.
+  // Fully active member: assigned to the step, or holds the capability.
   if (assignedToEveryRef) return null;
-  if (membership.role === "OWNER" || membership.role === "ADMIN") return null;
 
   // The capability is scoped (spec 078 T209): "workspace" reaches any step,
   // "team" a step that is the caller's own or a teammate's, "own" only the
@@ -197,7 +197,7 @@ export async function requireStageActor(
     stepOwners,
   );
   if (decision === "no_capability") {
-    return { error: "FORBIDDEN", message: "Missing capability: act_on_process_stages" };
+    return { error: "FORBIDDEN", message: `Your role does not include "${capabilityName("act_on_process_stages")}".` };
   }
   if (decision === "out_of_scope") {
     return {
@@ -267,6 +267,10 @@ export async function triggerInstance(
     select: { id: true },
   });
   if (!masterTableOwned) return { error: "NOT_FOUND", message: "Not found" };
+  // Whoever starts it needs no role in the space of the table: the process writes there for the person who chose the table (spec 088).
+  const makerId = template.tableSetById ?? template.createdById;
+  const refusal = await makerRefusal(prisma, { tableId: template.masterTableId, makerId, write: { kind: "contribute" } });
+  if (refusal) return { error: "FORBIDDEN", message: `This process cannot save its record: ${refusal.message}` };
 
   const wsSlug = (template as any).workspace?.slug ?? "app";
 
@@ -1412,6 +1416,27 @@ export async function cancelInstance(
   return { data: { cancelled: true } };
 }
 
+/**
+ * Cancelling a run as such, not as the action of a step: "Act on Process Stages" has to reach its starter or the maker
+ * of its process. Its callers ask "Manage Process Status" (spec 088).
+ */
+export async function cancelInstanceBy(
+  prisma: PrismaClient,
+  instanceId: string,
+  userId: string,
+): Promise<ServiceResult<{ cancelled: boolean }>> {
+  const instance = await prisma.formProcessInstance.findUnique({
+    where: { id: instanceId },
+    select: { workspaceId: true, triggeredById: true, template: { select: { createdById: true } } },
+  });
+  if (!instance) return { error: "NOT_FOUND", message: "Instance not found" };
+  const owners = [instance.triggeredById, instance.template.createdById];
+  if (!(await reachesAnyOf(prisma, userId, instance.workspaceId, "act_on_process_stages", owners))) {
+    return { error: "FORBIDDEN", message: "Your role allows cancelling only runs that are yours or your team's" };
+  }
+  return cancelInstance(prisma, instanceId);
+}
+
 // ─── Get Instance ───────────────────────────────────────────
 
 export async function getInstance(
@@ -1428,7 +1453,7 @@ export async function getInstance(
           masterTable: { select: { primaryFieldId: true } },
         },
       },
-      triggeredBy: { select: { id: true, name: true, email: true } },
+      triggeredBy: { select: PERSON },
       // Master record values feed the document renderer's "Master record" summary
       // section. Selecting `values` keeps the payload bounded — no need for the
       // full BaseRecord row's relations.
@@ -1484,7 +1509,7 @@ export async function getInstance(
         where: { id: { in: submissionIds } },
         select: {
           id: true, values: true, status: true, createdAt: true, submitterId: true,
-          submitter: { select: { name: true, email: true } },
+          submitter: { select: PERSON },
         },
       })
     : [];
@@ -1504,7 +1529,7 @@ export async function getInstance(
       status: row.status,
       createdAt: row.createdAt.toISOString(),
       submitterId: row.submitterId,
-      submitterName: row.submitter?.name ?? row.submitter?.email ?? "Unknown",
+      submitterName: row.submitter?.name ?? "Unknown",
     };
   }
 

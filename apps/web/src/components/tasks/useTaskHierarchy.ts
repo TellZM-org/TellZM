@@ -3,7 +3,9 @@ import { useCallback, useMemo } from "react";
 import { useSensors, useSensor, PointerSensor, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { patchTasksInLists } from "../../lib/task-lists";
+import { useToast } from "../ui/Toast";
 import {
   flattenTaskTree,
   computeIndentTarget,
@@ -23,6 +25,7 @@ export function useTaskHierarchy<T extends TaskWithHierarchy>(
   tasks: T[],
 ) {
   const qc = useQueryClient();
+  const { toast } = useToast();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
@@ -56,48 +59,32 @@ export function useTaskHierarchy<T extends TaskWithHierarchy>(
         };
       });
 
-      // Optimistic: snapshot all cached task lists, apply the new
-      // parent/section/sortOrder locally so the table/list refreshes
-      // *before* the server responds. The reorder endpoint returns just
-      // { reordered: true } — there's no payload to wait on for state.
-      const queries = qc.getQueriesData<Array<Record<string, unknown>>>({
-        queryKey: ["tasks", projectId],
-      });
-      const previous: Array<[unknown, unknown]> = [];
-      const positionById = new Map<string, number>();
-      enriched.forEach((it, idx) => positionById.set(it.id, idx));
-      for (const [key, list] of queries) {
-        if (!Array.isArray(list)) continue;
-        previous.push([key, list]);
-        const updateById = new Map(enriched.map((e) => [e.id, e]));
-        qc.setQueryData(
-          key as readonly unknown[],
-          list.map((t) => {
-            const upd = updateById.get(t["id"] as string);
-            if (!upd) return t;
-            return {
-              ...t,
-              parentTaskId: upd.parentTaskId,
-              sectionId: upd.sectionId,
-              subSectionId: upd.subSectionId,
-              sortOrder: (positionById.get(t["id"] as string) ?? 0) * 1000,
-            };
-          }),
-        );
-      }
-
+      // Shown at once in every loaded list, before the server responds.
+      const takeBack = patchTasksInLists(
+        qc,
+        new Map(
+          enriched.map(({ id, parentTaskId, sectionId, subSectionId }, idx) => [
+            id,
+            { parentTaskId, sectionId, subSectionId, sortOrder: idx * 1000 },
+          ]),
+        ),
+      );
       try {
-        await api.post<{ reordered: true }>(`/projects/${projectId}/tasks/reorder`, {
+        const { leftOut } = await api.post<{ reordered: true; leftOut?: number }>(`/projects/${projectId}/tasks/reorder`, {
           items: enriched,
         });
+        if (leftOut) {
+          const [tasksStay, them] = leftOut === 1 ? ["1 task stays", "it"] : [`${leftOut} tasks stay`, "them"];
+          toast("error", `${tasksStay} in the old place: your role does not allow you to change ${them}.`);
+        }
       } catch (err) {
-        for (const [key, prev] of previous) qc.setQueryData(key as readonly unknown[], prev);
-        throw err;
+        takeBack();
+        toast("error", errorText(err, "The new order could not be saved."));
       }
       // Background reconcile — server is source of truth.
       void qc.invalidateQueries({ queryKey: ["tasks", projectId] });
     },
-    [projectId, qc, taskById],
+    [projectId, qc, taskById, toast],
   );
 
   const handleDragEnd = useCallback(

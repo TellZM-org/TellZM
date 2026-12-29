@@ -10,6 +10,7 @@ import {
 } from "../../../../../src/hooks/useOptionSources";
 import { useBaseTables, useBaseTable } from "../../../../../src/hooks/useBaseTables";
 import type { OptionSourceDTO, OptionItem, BaseField } from "@axon/shared-types";
+import { withAccess } from "../../../../../src/components/access/withAccess";
 
 const TYPE_ICONS: Record<string, typeof Database> = { static: List, base_table: Database, entity_list: Users };
 const TYPE_LABELS: Record<string, string> = { static: "Static List", base_table: "Base Table", entity_list: "Entity List" };
@@ -20,7 +21,7 @@ const ENTITY_TYPES = [
   { value: "sections", label: "Sections" },
 ];
 
-export default function OptionSourcesPage() {
+function OptionSourcesPage() {
   const params = useParams();
   const { data: ws } = useWorkspaceBySlug(params?.workspaceSlug as string);
   const { data: rawSources } = useOptionSources(ws?.id);
@@ -354,3 +355,5 @@ export default function OptionSourcesPage() {
     </div>
   );
 }
+
+export default withAccess({ capability: "view_forms" }, OptionSourcesPage);

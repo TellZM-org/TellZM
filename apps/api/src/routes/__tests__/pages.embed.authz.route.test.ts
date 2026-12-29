@@ -157,3 +157,42 @@ describe("page embeds — an embed cannot read another workspace's data", () => 
     }
   });
 });
+
+describe("page embeds — the reader's own rights count (spec 088)", () => {
+  async function readerOf(ws: Ws, role: "MEMBER" | "GUEST"): Promise<string> {
+    const s = sfx();
+    const user = await prisma.user.create({ data: { clerkId: `c_${s}`, email: `reader-${s}@example.test`, name: "Reader", updatedAt: new Date() } });
+    await prisma.workspaceMember.create({ data: { workspaceId: ws.workspaceId, userId: user.id, role, isActive: true } });
+    await prisma.pagePermission.create({ data: { pageId: ws.pageId, subjectType: "user", subjectId: user.id, level: "view", grantedById: ws.userId } });
+    return user.id;
+  }
+
+  it("routines and reports show nothing to a guest and everything to a member, and nobody an address", async () => {
+    const own = await seed("att");
+    await prisma.page.update({ where: { id: own.pageId }, data: { status: "published" } });
+    await prisma.routineParticipant.create({ data: { routineId: own.source.routine, userId: own.userId } });
+    const [guest, member] = [await readerOf(own, "GUEST"), await readerOf(own, "MEMBER")];
+    for (const [type, key, warning] of [["routine", "routine", "Routine not found"], ["report", "report", "Report not found"]] as const) {
+      const block = await own.blockFor(type, own.source[key]);
+      actingUserId = guest;
+      const closed = await getEmbed(own.pageId, block);
+      expect(closed.statusCode, closed.body).toBe(200);
+      expect(closed.json()).toMatchObject({ data: { fields: [], records: [], warnings: [warning] } });
+      expect(closed.body).not.toContain("ATTACKER-OWN");
+
+      actingUserId = member;
+      const open = await getEmbed(own.pageId, block);
+      expect(open.body).toContain(`ATTACKER-OWN-${type}`);
+      expect(open.body).not.toContain("@");
+    }
+  });
+
+  it("a deleted report is not found", async () => {
+    const own = await seed("att");
+    await prisma.report.update({ where: { id: own.source.report }, data: { deletedAt: new Date() } });
+    actingUserId = own.userId;
+    const res = await getEmbed(own.pageId, await own.blockFor("report", own.source.report));
+    expect(res.json()).toMatchObject({ data: { warnings: ["Report not found"] } });
+    expect(res.body).not.toContain("ATTACKER-OWN");
+  });
+});

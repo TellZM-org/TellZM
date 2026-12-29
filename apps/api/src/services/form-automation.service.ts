@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { PrismaClient, Prisma } from "@prisma/client";
-import type { ServiceResult } from "../lib/service-result.js";
+import type { ServiceError, ServiceResult } from "../lib/service-result.js";
 import type { FieldValue } from "@axon/shared-types";
 import { createRecord, publishRecordWrite } from "./base/base-record.service.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
@@ -9,6 +9,10 @@ import { publishTaskChange } from "./task-events.js";
 import { openProject } from "./project-access/index.js";
 import { namesOfOpen } from "./linked-entity.service.js";
 import { createNotification } from "./notification.service.js";
+import { tellStopped } from "./stopped-notice.service.js";
+import { makerRefusal, stoppedMakers, type MakerRefusal, type Stopped } from "./space/maker-right.service.js";
+import { spaceRoleRefusal } from "./space/space-permissions.service.js";
+import { reportError } from "../lib/instrument.js";
 
 type AutomationAction = {
   type: string;
@@ -67,12 +71,10 @@ function keepClosed(sent: AutomationAction[], closed: AutomationAction[]): { act
 /** Null when the person may point every "create task" action at its project. Without a project it could never run. */
 async function projectRefusal(
   prisma: PrismaClient,
-  formId: string,
+  workspaceId: string,
   userId: string,
   actions: AutomationAction[],
 ): Promise<{ error: "NOT_FOUND" | "FORBIDDEN"; message: string } | null> {
-  const form = await prisma.form.findUnique({ where: { id: formId }, select: { workspaceId: true } });
-  if (!form) return { error: "NOT_FOUND", message: "Form not found" };
   const missing = { error: "NOT_FOUND" as const, message: "Project not found" };
   const wanted = new Set<string>();
   for (const action of actions) {
@@ -82,11 +84,86 @@ async function projectRefusal(
     if (projectId !== null) wanted.add(projectId);
   }
   for (const projectId of wanted) {
-    const opened = await openProject(prisma, projectId, userId, "change");
+    const opened = await openProject(prisma, projectId, userId, "create_tasks");
     if ("error" in opened) return opened;
-    if (opened.project.workspaceId !== form.workspaceId) return missing;
+    if (opened.project.workspaceId !== workspaceId) return missing;
   }
   return null;
+}
+
+// ─── The space of a "create space entry" action (spec 088) ───
+//
+// Like the project: the person who saves the action needs the contributor role there, at the save and at every run.
+
+/** The space a "create space entry" action names itself; null when an answer names it, or nothing. */
+function fixedSpaceOf(action: AutomationAction): string | null {
+  const spaceId = action.type === "create_space_entry" ? action.config?.spaceId : undefined;
+  return typeof spaceId === "string" && spaceId !== "" && !/\{\{\w+\}\}/.test(spaceId) ? spaceId : null;
+}
+
+/** Null when the person may write into the space of every one of these actions. */
+async function spaceRefusal(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+  actions: AutomationAction[],
+): Promise<{ error: "NOT_FOUND" | "FORBIDDEN"; message: string } | null> {
+  for (const spaceId of new Set(actions.flatMap((action) => fixedSpaceOf(action) ?? []))) {
+    const space = await prisma.space.findFirst({ where: { id: spaceId, workspaceId, deletedAt: null }, select: { id: true, tableId: true } });
+    if (!space) return { error: "NOT_FOUND", message: "Space not found" };
+    const message = await spaceRoleRefusal(prisma, space, userId, { kind: "contribute" });
+    if (message !== null) return { error: "FORBIDDEN", message };
+  }
+  return null;
+}
+
+/** The actions that are not stored already, each stored one counted once. */
+function newActions(sent: AutomationAction[], stored: AutomationAction[]): AutomationAction[] {
+  const left = [...stored];
+  return sent.filter((action) => {
+    const at = left.findIndex((known) => isDeepStrictEqual(known, action));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/** For each automation the actions that do not run any more, and why. */
+async function stoppedActions(
+  prisma: PrismaClient,
+  workspaceId: string,
+  automations: { id: string; createdById: string; actions: Prisma.JsonValue }[],
+): Promise<Map<string, (Stopped | null)[]>> {
+  const spaceIds = automations.flatMap(actionsOf).flatMap((action) => fixedSpaceOf(action) ?? []);
+  const spaces = await prisma.space.findMany({ where: { id: { in: spaceIds }, workspaceId }, select: { id: true, tableId: true } });
+  const tableOf = new Map(spaces.map((space) => [space.id, space.tableId]));
+  const rows = automations.flatMap((automation) =>
+    actionsOf(automation).flatMap((action, index) => {
+      const tableId = tableOf.get(fixedSpaceOf(action) ?? "");
+      return tableId === undefined ? [] : [{ automationId: automation.id, index, tableId, makerId: automation.createdById }];
+    }),
+  );
+  const answers = new Map(automations.map((automation) => [automation.id, actionsOf(automation).map((): Stopped | null => null)]));
+  for (const [{ automationId, index }, stopped] of await stoppedMakers(prisma, rows)) answers.get(automationId)![index] = stopped;
+  return answers;
+}
+
+/** The person who saved the action and the owner of the form learn that it stopped. */
+async function tellActionStopped(
+  prisma: PrismaClient,
+  stopped: { formId: string; automationId: string; index: number; makerId: string; workspaceId: string; refusal: MakerRefusal },
+): Promise<void> {
+  const { formId, automationId, index, makerId, workspaceId, refusal } = stopped;
+  const form = await prisma.form.findUnique({ where: { id: formId }, select: { name: true, createdById: true } });
+  if (!form) return;
+  await tellStopped(prisma, {
+    typeKey: "form.action_stopped",
+    key: `${automationId}:${index}`,
+    userIds: [makerId, form.createdById],
+    workspaceId,
+    title: `An action of the form "${form.name}" stopped`,
+    body: `${refusal.message} It creates entries again when the role is given back, or when an admin saves the action again.`,
+    data: { formId, automationId, action: index },
+  });
 }
 
 // ─── CRUD ────────────────────────────────────────────────────
@@ -100,6 +177,8 @@ export type FormAutomationDTO = {
   conditions: Prisma.JsonValue;
   /** A closed project of a "create task" action comes as `projectId: null, closed: true`. */
   actions: AutomationAction[];
+  /** For each of `actions`: why it does not run any more, or null (spec 088). */
+  stopped: (Stopped | null)[];
   isActive: boolean;
   createdAt: string;
 };
@@ -120,16 +199,24 @@ export async function listAutomations(
   const [first] = items;
   if (!first) return { data: [] };
   const isClosed = await closedFor(prisma, first.form.workspaceId, viewerId, items.flatMap(actionsOf));
+  const stopped = await stoppedActions(prisma, first.form.workspaceId, items);
   return {
     data: items.map((a) => ({
       id: a.id, formId: a.formId, name: a.name,
       triggerType: a.triggerType, triggerConfig: a.triggerConfig,
       conditions: a.conditions,
       actions: actionsOf(a).map((action) => (isClosed(action) ? withoutProject(action) : action)),
+      stopped: stopped.get(a.id) ?? [],
       isActive: a.isActive,
       createdAt: a.createdAt.toISOString(),
     })),
   };
+}
+
+/** Why `userId` may not set up these actions, or null: closed projects and spaces they may not write into. */
+export async function refuseActions(prisma: PrismaClient, workspaceId: string, userId: string, stored: unknown): Promise<ServiceError | null> {
+  const actions = stored as AutomationAction[];
+  return (await projectRefusal(prisma, workspaceId, userId, actions)) ?? (await spaceRefusal(prisma, workspaceId, userId, actions));
 }
 
 export async function createAutomation(
@@ -144,7 +231,9 @@ export async function createAutomation(
     actions: unknown[];
   },
 ): Promise<ServiceResult<{ id: string }>> {
-  const refusal = await projectRefusal(prisma, formId, userId, input.actions as AutomationAction[]);
+  const form = await prisma.form.findUnique({ where: { id: formId }, select: { workspaceId: true } });
+  if (!form) return { error: "NOT_FOUND", message: "Form not found" };
+  const refusal = await refuseActions(prisma, form.workspaceId, userId, input.actions);
   if (refusal) return refusal;
   const auto = await prisma.formAutomation.create({
     data: {
@@ -176,11 +265,14 @@ export async function updateAutomation(
   if (Array.isArray(input.actions)) {
     const isClosed = await closedFor(prisma, auto.form.workspaceId, userId, actionsOf(auto));
     const { actions, asked } = keepClosed(input.actions as AutomationAction[], actionsOf(auto).filter(isClosed));
-    const refusal = await projectRefusal(prisma, auto.formId, userId, asked);
+    const { workspaceId } = auto.form;
+    const added = newActions(actions, actionsOf(auto));
+    const refusal = (await projectRefusal(prisma, workspaceId, userId, asked)) ?? (await spaceRefusal(prisma, workspaceId, userId, added));
     if (refusal) return refusal;
     data.actions = actions;
-    // A project that an answer names is asked for this person now, not for whoever saved the actions before.
-    data.createdById = userId;
+    // A project or space that an answer names is asked for this person now, not for whoever saved the actions before.
+    // Somebody who only sends the stored actions back and may not write into their space does not stop them.
+    if (added.length > 0 || (await spaceRefusal(prisma, workspaceId, userId, actions)) === null) data.createdById = userId;
   }
   await prisma.formAutomation.update({ where: { id: automationId }, data });
   return { data: { updated: true } };
@@ -225,8 +317,10 @@ export async function executeFormAutomations(
     try {
       const actions = auto.actions as AutomationAction[];
       const skipped: SkippedAction[] = [];
-      for (const action of actions) {
-        const skipReason = await executeAction(prisma, action, { ...context, actorId, savedById: auto.createdById });
+      for (const [index, action] of actions.entries()) {
+        const onStopped = (refusal: MakerRefusal) =>
+          tellActionStopped(prisma, { formId, automationId: auto.id, index, makerId: auto.createdById, workspaceId: context.workspaceId, refusal });
+        const skipReason = await executeAction(prisma, action, { ...context, actorId, savedById: auto.createdById, onStopped });
         if (skipReason) skipped.push({ type: action.type, reason: skipReason });
       }
       results.push({ automationId: auto.id, status: "ok", ...(skipped.length > 0 ? { skipped } : {}) });
@@ -248,7 +342,15 @@ export async function executeFormAutomations(
 async function executeAction(
   prisma: PrismaClient,
   action: AutomationAction,
-  ctx: { submissionId?: string; values: Record<string, unknown>; userId: string; actorId: string | null; savedById: string; workspaceId: string },
+  ctx: {
+    submissionId?: string;
+    values: Record<string, unknown>;
+    userId: string;
+    actorId: string | null;
+    savedById: string;
+    workspaceId: string;
+    onStopped: (refusal: MakerRefusal) => Promise<void>;
+  },
 ): Promise<string | null> {
   const cfg = action.config;
 
@@ -271,7 +373,7 @@ async function executeAction(
       });
       const opens =
         project !== null &&
-        (fixedProjectOf(action) !== null || !("error" in (await openProject(prisma, projectId, ctx.savedById, "change"))));
+        (fixedProjectOf(action) !== null || !("error" in (await openProject(prisma, projectId, ctx.savedById, "create_tasks"))));
       if (!opens) throw new Error("create_task: project not found in this workspace");
 
       // The resolved assignee must be an active member of the form's workspace
@@ -356,6 +458,12 @@ async function executeAction(
         select: { tableId: true, table: { select: { primaryFieldId: true } } },
       });
       if (!space) return null;
+      const refusal = await makerRefusal(prisma, { tableId: space.tableId, makerId: ctx.savedById, write: { kind: "contribute" } });
+      if (refusal) {
+        // Whoever filled in the form can see this reason: it names neither the person nor the space.
+        await ctx.onStopped(refusal);
+        return "create_space_entry: this action does not run at the moment";
+      }
 
       // Live fields of the space's backing table — lets the config address a
       // space field by NAME as well as id (ids are opaque cuids to the author).

@@ -71,6 +71,7 @@ export function AppBuilder({
             app={data.app}
             components={data.components}
             workspaceSlug={workspaceSlug}
+            canEdit={data.canEdit}
           />
         </div>
       </div>

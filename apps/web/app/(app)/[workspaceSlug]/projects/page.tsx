@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, use } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Folder, Loader2, Workflow } from "lucide-react";
+import { personName } from "../../../../src/lib/person-name";
 import { api } from "../../../../src/lib/api-client";
 import { useWorkspaces, useWorkspaceMembers } from "../../../../src/hooks/useWorkspace";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
@@ -103,7 +104,7 @@ export default function ProjectsIndexPage(props: { params: Promise<{ workspaceSl
             <option value="">All members</option>
             {members.map((m) => (
               <option key={m.userId} value={m.userId}>
-                {m.user?.name ?? m.user?.email ?? "Unknown"}
+                {personName(m.user)}
               </option>
             ))}
           </select>

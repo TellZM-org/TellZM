@@ -1192,7 +1192,7 @@ describe("forms family — controls (owner and plain member keep access)", () =>
 
   // ── submissions (submit_forms / manage_form_submissions — member holds both) ──
   it("[forms.route.ts] POST /forms/:formId/submit — owner+member keep access", async () => {
-    await bothControls("submit form", (r) => ({ method: "POST", url: `/forms/${r.formId}/submit`, payload: { values: { name: "ctl" } } }));
+    await bothControls("submit form", (r) => ({ method: "POST", url: `/forms/${r.formId}/submit`, payload: { values: { name: "ctl" } } }), "published");
   });
   it("[forms.route.ts] PATCH /submissions/:submissionId/values — owner+member keep access", async () => {
     await bothControls("update submission values", (r) => ({
@@ -1390,6 +1390,61 @@ describe("forms family — controls (owner and plain member keep access)", () =>
       payload: { values: { name: "anonymous-control" } },
     });
     expect(res.statusCode, res.body.slice(0, 200)).toBe(201);
+  });
+});
+
+// ─── submitting: only what the person may open, and only while it is published (spec 088) ───
+
+describe("forms family — submitting", () => {
+  const entries = (formId: string) => prisma.formSubmission.count({ where: { formId } });
+  const submit = (formId: string) => app.inject({ method: "POST", url: `/forms/${formId}/submit`, payload: { values: { name: "entry" } } });
+
+  async function giveStepTo(world: TwoWorkspaceWorld, rows: FamilyRows, assigneeId: string): Promise<void> {
+    const nodes = [{ ref: "fill", formId: rows.formId, label: "Fill in", ownerResolver: { type: "user", userId: assigneeId } }];
+    const record = await prisma.baseRecord.create({ data: { tableId: rows.tableId, createdById: rows.ownerId, values: {} } });
+    const template = await prisma.formProcessTemplate.create({
+      data: {
+        workspaceId: rows.workspaceId, name: "Process", status: "PUBLISHED", triggerFormId: rows.formId, triggerFormRef: "start",
+        masterTableId: rows.tableId, nodes, edges: [], createdById: world.a.owner.id,
+      },
+    });
+    await prisma.formProcessInstance.create({
+      data: {
+        templateId: template.id, workspaceId: rows.workspaceId, masterRecordId: record.id, triggeredById: world.a.owner.id, status: "ACTIVE",
+        activeNodeRefs: ["fill"], completedNodes: [], transitionLog: [],
+        nodeStates: [{ ref: "fill", status: "active", assigneeId, currentRevision: 0, submissions: [] }],
+      },
+    });
+  }
+
+  it("a guest submits only a form they were given with a step", async () => {
+    const { world, rowsA } = await seedCase({ status: "published" });
+    const before = await entries(rowsA.formId);
+    setActingUser(world.a.guest);
+    const refused = await submit(rowsA.formId);
+    expectRefused(refused);
+    expect(refused.body).toContain("Form not found");
+    expect(await entries(rowsA.formId)).toBe(before);
+
+    await giveStepTo(world, rowsA, world.a.guest.id);
+    const res = await submit(rowsA.formId);
+    expect(res.statusCode, res.body).toBe(201);
+  });
+
+  it.each(["draft", "archived"])("nobody submits a form that is %s, and only who may open it learns that", async (status) => {
+    const { world, rowsA } = await seedCase({});
+    await prisma.form.update({ where: { id: rowsA.formId }, data: { status } });
+    const [before, records] = [await entries(rowsA.formId), await prisma.baseRecord.count({ where: { tableId: rowsA.tableId } })];
+    for (const actor of [world.a.owner, world.a.member]) {
+      setActingUser(actor);
+      const res = await submit(rowsA.formId);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({ error: { code: "FORM_NOT_PUBLISHED", message: "This form is not published" } });
+    }
+    setActingUser(world.a.guest);
+    expectRefused(await submit(rowsA.formId));
+    expect(await entries(rowsA.formId)).toBe(before);
+    expect(await prisma.baseRecord.count({ where: { tableId: rowsA.tableId } })).toBe(records);
   });
 });
 

@@ -31,6 +31,7 @@ import type {
 import type { ServiceResult } from "../../lib/service-result.js";
 import { getProjectAccess } from "../project-access/index.js";
 import { hideInResults, RUN_NAME_TEMPLATE, runName } from "./run-projects.js";
+import { PERSON } from "../../lib/person-select.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -267,7 +268,7 @@ async function buildCurrentState(
   const instance = await prisma.formProcessInstance.findUnique({
     where: { id: instanceId },
     include: {
-      triggeredBy: { select: { id: true, name: true, email: true } },
+      triggeredBy: { select: PERSON },
       masterRecord: { select: { id: true } },
     },
   });
@@ -313,13 +314,13 @@ async function buildCurrentState(
         id: true,
         values: true,
         createdAt: true,
-        submitter: { select: { name: true, email: true } },
+        submitter: { select: PERSON },
       },
     });
     for (const s of subs) {
       submissionsById.set(s.id, {
         values: s.values,
-        submitterName: s.submitter?.name ?? s.submitter?.email ?? null,
+        submitterName: s.submitter?.name ?? null,
         createdAt: s.createdAt,
       });
     }
@@ -380,7 +381,7 @@ async function buildCurrentState(
       masterRecordName,
       status: instance.status,
       triggeredById: instance.triggeredById,
-      triggeredByName: instance.triggeredBy?.name ?? instance.triggeredBy?.email ?? null,
+      triggeredByName: instance.triggeredBy?.name ?? null,
       triggeredAt: instance.triggeredAt.toISOString(),
       completedAt: instance.completedAt ? instance.completedAt.toISOString() : null,
     },

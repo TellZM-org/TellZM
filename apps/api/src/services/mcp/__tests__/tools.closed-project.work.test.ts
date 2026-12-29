@@ -120,7 +120,7 @@ describe("activity and calls", () => {
       "items", expect.arrayContaining(listed.map((paramsSummary) => expect.objectContaining({ paramsSummary }))),
     );
     expect(JSON.stringify(await call(w.tarek, "list_mcp_invocations"))).toContain("ZZCLOSED");
-    const own = await listInvocations(prisma, w.lena.id, { connectionId: lenas.id }, 10);
-    expect(own.map((item) => item.paramsSummary)).toEqual([{ search: "my words" }]);
+    const own = await listInvocations(prisma, { readerId: w.lena.id, workspaceId: w.workspaceId }, { connectionId: lenas.id }, 10);
+    expect(own.items.map((item) => item.paramsSummary)).toEqual([{ search: "my words" }]);
   });
 });

@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import type { WidgetConfig, PivotTableData, LineChartData, NumberTileEnhanced, StackedBarData, HeatmapData, LeaderboardData } from "@axon/shared-types";
+import { hasCapability } from "../../permission-resolver.service.js";
 import type { MetricOptions } from "./projects.source.js";
+import { PERSON } from "../../../lib/person-select.js";
 
 function getDateRange(config: WidgetConfig): { gte?: Date; lte?: Date } {
   if (config.timeRange.from && config.timeRange.to) {
@@ -108,6 +110,7 @@ export async function queryRoutineMetric(
   config: WidgetConfig,
   options: MetricOptions = {},
 ): Promise<unknown> {
+  if (!(await hasCapability(prisma, userId, workspaceId, "view_routines"))) throw new Error("Your role does not include viewing routines");
   const routineWhere = config.sourceIds?.length
     ? { id: { in: config.sourceIds }, workspaceId }
     : { workspaceId };
@@ -202,7 +205,7 @@ export async function queryRoutineMetric(
       if (runIds.length === 0) return { series: [] };
       const runTasks = await prisma.routineRunTask.findMany({
         where: { runId: { in: runIds }, completedById: { not: null } },
-        select: { runId: true, completedBy: { select: { id: true, name: true, email: true } } },
+        select: { runId: true, completedBy: { select: PERSON } },
       });
       const byUser = new Map<string, { userId: string; label: string; value: number }>();
       const seenRuns = new Map<string, Set<string>>();
@@ -214,7 +217,7 @@ export async function queryRoutineMetric(
         seenRuns.get(uid)!.add(rt.runId);
         const existing = byUser.get(uid);
         if (existing) existing.value++;
-        else byUser.set(uid, { userId: uid, label: rt.completedBy.name ?? rt.completedBy.email, value: 1 });
+        else byUser.set(uid, { userId: uid, label: rt.completedBy.name ?? "Somebody", value: 1 });
       }
       return { series: Array.from(byUser.values()).sort((a, b) => b.value - a.value) };
     }
@@ -333,7 +336,7 @@ export async function queryRoutineMetric(
       if (runIds.length === 0) return { entries: [] };
       const runTasks = await prisma.routineRunTask.findMany({
         where: { runId: { in: runIds }, completedById: { not: null } },
-        select: { runId: true, completedBy: { select: { id: true, name: true, email: true } } },
+        select: { runId: true, completedBy: { select: PERSON } },
       });
       const byUser = new Map<string, { userId: string; name: string; value: number }>();
       const seenRuns = new Map<string, Set<string>>();
@@ -345,7 +348,7 @@ export async function queryRoutineMetric(
         seenRuns.get(uid)!.add(rt.runId);
         const existing = byUser.get(uid);
         if (existing) existing.value++;
-        else byUser.set(uid, { userId: uid, name: rt.completedBy.name ?? rt.completedBy.email, value: 1 });
+        else byUser.set(uid, { userId: uid, name: rt.completedBy.name ?? "Somebody", value: 1 });
       }
       const sorted = Array.from(byUser.values()).sort((a, b) => b.value - a.value);
       let rank = 0;
@@ -496,7 +499,7 @@ async function queryPivotTable(
       completionData: true,
       completedAt: true,
       run: { select: { id: true, createdAt: true } },
-      completedBy: { select: { id: true, name: true, email: true } },
+      completedBy: { select: PERSON },
     },
     orderBy: { completedAt: "asc" },
   });
@@ -506,7 +509,7 @@ async function queryPivotTable(
 
   // Merge all run tasks from the same run into one combined data object
   // This is critical because each step (SMS Balance, Delivery Rate, Date) is a separate run task
-  type MergedRun = { cd: Record<string, unknown>; completedAt: Date; runCreatedAt: Date; completedBy: { id: string; name: string | null; email: string } | null };
+  type MergedRun = { cd: Record<string, unknown>; completedAt: Date; runCreatedAt: Date; completedBy: { id: string; name: string | null } | null };
   const mergedByRun = new Map<string, MergedRun>();
 
   for (const rt of runTasks) {
@@ -556,7 +559,7 @@ async function queryPivotTable(
           groupParts.push(weekStart.toISOString().slice(0, 10));
         } else groupParts.push(d.toISOString().slice(0, 10));
       } else if (dim.dimension === "assignee") {
-        const label = completedBy?.name ?? completedBy?.email ?? "Unassigned";
+        const label = completedBy ? (completedBy.name ?? "Somebody") : "Unassigned";
         groupParts.push(label);
         if (completedBy) people.set(label, (people.get(label) ?? new Set()).add(completedBy.id));
       } else if (dim.dimension.startsWith("field_date:")) {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { ClipboardList, Folder, Workflow, Calendar, FileText, Zap } from "lucide-react";
 import type { AppComponentKind } from "@axon/shared-types";
-import { api } from "../../../lib/api-client";
+import { api, errorText } from "../../../lib/api-client";
 import { useAddComponent } from "../../../hooks/useAppBuilder";
 
 type Primitive = { id: string; name: string };
@@ -38,6 +38,7 @@ export function ComponentPicker({
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Primitive | null>(null);
   const [label, setLabel] = useState("");
+  const [listError, setListError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const addComponent = useAddComponent(appId);
@@ -48,6 +49,8 @@ export function ComponentPicker({
     setSelected(null);
     setLabel("");
     setLoading(true);
+    setListError(null);
+    let isCurrent = true;
     const meta = KINDS.find((k) => k.kind === kind)!;
     api
       .get<unknown>(meta.endpoint(workspaceId))
@@ -63,10 +66,19 @@ export function ComponentPicker({
             name: (it["name"] ?? it["title"] ?? "Untitled") as string,
           }))
           .filter((p) => Boolean(p.id));
-        setPrimitives(list);
+        if (isCurrent) setPrimitives(list);
       })
-      .catch(() => setPrimitives([]))
-      .finally(() => setLoading(false));
+      .catch((e: unknown) => {
+        if (!isCurrent) return;
+        setPrimitives([]);
+        setListError(errorText(e, "The list could not be loaded. Try again."));
+      })
+      .finally(() => {
+        if (isCurrent) setLoading(false);
+      });
+    return () => {
+      isCurrent = false;
+    };
   }, [open, kind, workspaceId]);
 
   if (!open) return null;
@@ -85,7 +97,7 @@ export function ComponentPicker({
       });
       onClose();
     } catch (e) {
-      setError((e as Error).message ?? "Add failed");
+      setError(errorText(e, "Add failed"));
     }
   };
 
@@ -121,7 +133,8 @@ export function ComponentPicker({
 
         <div className="flex-1 overflow-auto border border-[var(--color-border)] rounded mb-3 min-h-[200px]">
           {loading && <div className="p-4 text-xs text-[var(--color-text-muted)]">Loading…</div>}
-          {!loading && primitives.length === 0 && (
+          {!loading && listError && <p role="alert" className="p-4 text-xs text-danger">{listError}</p>}
+          {!loading && !listError && primitives.length === 0 && (
             <div className="p-4 text-xs text-[var(--color-text-muted)]">
               No {KINDS.find((k) => k.kind === kind)?.label.toLowerCase()}s in this workspace yet. Create one outside the app, then come back here.
             </div>
@@ -157,7 +170,7 @@ export function ComponentPicker({
           </div>
         )}
 
-        {error && <div className="text-sm text-[var(--color-danger)] mb-2">{error}</div>}
+        {error && <div role="alert" className="text-sm text-[var(--color-danger)] mb-2">{error}</div>}
 
         <div className="flex justify-end gap-2 mt-2">
           <button

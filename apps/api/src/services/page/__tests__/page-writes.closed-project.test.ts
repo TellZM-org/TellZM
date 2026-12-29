@@ -156,27 +156,32 @@ describe("pages made from a template", () => {
     const opens = (userId: string) => scheduleInUrlOpens(prisma, { scheduleId: saved.data.id }, userId);
     expect([await opens(lena), await opens(w.tarek.id)]).toEqual([false, true]);
 
-    // It goes on for the workspace when the person who saved it can no longer open the project.
-    await prisma.workspaceMember.updateMany({ where: { userId: w.tarek.id }, data: { isActive: false } });
-    const run = await triggerSchedule(prisma, saved.data.id, w.tarek.id, { system: true });
+    const run = await triggerSchedule(prisma, saved.data.id, w.tarek.id);
     expect("data" in run && (await projectOf(run.data.pageId))).toBe(w.b.projectId);
+    // It makes no more pages when the person who saved it is no longer there.
+    await prisma.workspaceMember.updateMany({ where: { userId: w.tarek.id }, data: { isActive: false } });
+    expect(said(await triggerSchedule(prisma, saved.data.id, w.tarek.id))).toMatch(/^NOT_FOUND/);
   });
 
-  it("the tasks of a schedule go on like its page: asked while the person is there, no longer when they left", async () => {
+  it("the tasks of a schedule need an open project of its maker, who is still there", async () => {
     const actions = [{ type: "create_tasks", config: { projectId: w.b.projectId, tasks: [{ title: "Weekly task" }] }, order: 0 }];
-    const run = (userId: string) =>
-      executeTemplateActions(prisma, actions, {}, userId, w.workspaceId, undefined, undefined, { scheduled: true });
+    const run = (userId: string) => executeTemplateActions(prisma, actions, {}, userId, w.workspaceId);
     const made = () => prisma.task.count({ where: { title: "Weekly task", projectId: w.b.projectId } });
     await run(w.lena.id);
     expect(await made()).toBe(0);
-    await prisma.workspaceMember.updateMany({ where: { userId: w.lena.id }, data: { isActive: false } });
-    await run(w.lena.id);
+    await run(w.tarek.id);
+    expect(await made()).toBe(1);
+    await prisma.workspaceMember.updateMany({ where: { userId: w.tarek.id }, data: { isActive: false } });
+    await run(w.tarek.id);
     expect(await made()).toBe(1);
   });
 
   it("their tasks go into open projects of the person, asked when saved and when run", async () => {
     const actions = [{ type: "create_tasks", config: { projectId: w.b.projectId, tasks: [{ title: "Injected" }] }, order: 0 }];
     const templateId = await template();
+    // Two people who may change this template: its maker and an admin.
+    await prisma.pageTemplate.update({ where: { id: templateId }, data: { authorId: w.lena.id } });
+    await prisma.workspaceMember.updateMany({ where: { userId: w.tarek.id }, data: { role: "ADMIN", roleId: null } });
     const version = { blocks: [{ type: "paragraph", content: "Hi" }], variables: [], conditions: [] };
     expect(said(await publishVersion(prisma, templateId, w.lena.id, { ...version, actions }))).toMatch(/^NOT_FOUND/);
     expect(said(await publishVersion(prisma, templateId, w.tarek.id, { ...version, actions }))).toBe("ok");

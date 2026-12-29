@@ -15,6 +15,7 @@ import {
   AUTH_ADMIN_SELF_ACTION,
   AUTH_ADMIN_TARGET_PENDING,
 } from "@axon/shared-types";
+import { personName } from "../lib/person-name";
 import type {
   CompanyMemberSignInActionsProps,
   InviteLinkShownOnceProps,
@@ -367,7 +368,7 @@ export function CompanySecuritySettingsPage() {
 
   const data = settings.data;
   const activeMembers = (members ?? []).filter((m) => !m.pending && m.isActive);
-  const nameById = new Map(activeMembers.map((m) => [m.userId, m.user.name ?? m.user.email]));
+  const nameById = new Map(activeMembers.map((m) => [m.userId, personName(m.user)]));
   const missing = data.members
     .filter((row) => !row.twoStep)
     .map((row) => nameById.get(row.userId))

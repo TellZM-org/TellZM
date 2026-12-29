@@ -11,10 +11,13 @@ import { ownerCanCreateInProject, ownerSeesProject } from "../../lib/workflow/ac
 // The action modules register themselves on import. The worker imports them; the API process (where saves and
 // dry runs run this analysis) does not, so without this every step would find no module and pass unchecked.
 import "../../lib/workflow/actions/index.js";
+import { isAdministrator } from "../administrators.js";
 import { callerMayEditSubCalendar } from "../calendar/calendar-event.service.js";
 import { openPlace } from "../page/page-place.js";
-import { canOpen, getProjectAccess } from "../project-access/index.js";
-import { decideScopedAccess, getCapabilityScope } from "../permission-resolver.service.js";
+import { canOpen, getProjectAccess, openTask } from "../project-access/index.js";
+import { getCapabilityScope } from "../permission-resolver.service.js";
+
+type TaskRight = "create_tasks" | "edit_tasks";
 
 // The authority service (spec 080, T088, R6). Three jobs:
 //
@@ -67,7 +70,7 @@ function actionDefinition(type: string): workflowV2.ActionDefinition | undefined
 }
 
 /** Every action step of a step tree, in order, branch arms included. */
-function actionStepsOf(steps: readonly workflowV2.Step[]): workflowV2.ActionStep[] {
+export function actionStepsOf(steps: readonly workflowV2.Step[]): workflowV2.ActionStep[] {
   const found: workflowV2.ActionStep[] = [];
   for (const step of steps) {
     if (step.kind === "action") found.push(step);
@@ -232,7 +235,8 @@ function isWireActionType(value: string): value is WireActionType {
  */
 type WireRequirement =
   | { capability: null; onItem: false; refusal?: string }
-  | { capability: string; onItem: boolean; refusal?: undefined };
+  | { capability: string; onItem: false; refusal?: undefined }
+  | { capability: TaskRight; onItem: true; refusal?: undefined };
 
 /** A branch's nested actions would run through the legacy executor with no check, so a wire may not hold one. */
 const WIRE_BRANCH_REFUSED = "Branches cannot be used in an app wire";
@@ -267,8 +271,8 @@ const WIRE_REQUIREMENTS: Record<WireActionType, WireRequirement> = {
   "conditional_branch": { capability: null, onItem: false, refusal: WIRE_BRANCH_REFUSED },
 };
 
-/** The item a wire acts on: the event's task, with the creator the scope is read against. `projectId` is the task's project. */
-export type WireItem = { creatorId: string; projectId?: string };
+/** The item a wire acts on: the event's task and its project. */
+export type WireItem = { id: string; projectId?: string };
 
 export const WIRE_ACTION_UNSUPPORTED = "This action cannot be used in an app wire yet";
 export const WIRE_NO_TASK = "This wire acts on a task, and the event has none";
@@ -404,6 +408,11 @@ async function calendarRefusal(person: OwnerContext, subId: string, who: "you" |
   return null;
 }
 
+/** Whose rights a wire needs at every run: the app's creator, in whose name it acts, and the person who saved it last. */
+export type WireActor = "creator" | "saver";
+const CREATOR = "The app's creator";
+const SAVER = "The person who last changed this step";
+
 /** What a wire's authority reads of the wire: its action and its settings. */
 export type WireSubject = {
   targetAction: string;
@@ -411,13 +420,25 @@ export type WireSubject = {
 };
 
 /**
- * The reason a wire's action may not run for its creator, or null when it may. Read at the save of the wire
- * and again at each run (the worker calls it before the pre-action hook, so a refusal writes nothing).
+ * The reason a wire's action may not run for this person, or null when it may. Asked at each run, for the app's creator
+ * and for whoever saved the wire last (the worker calls it before the pre-action hook, so a refusal writes nothing).
+ * With "any" item the question is asked before a run, for the builder: what depends on the task is left out.
  */
 export async function wireAuthority(
+  person: OwnerContext,
+  wire: WireSubject,
+  item: WireItem | "any" | undefined,
+  who: WireActor = "creator",
+): Promise<string | null> {
+  const refusal = await wireRefusal(person, wire, item, who);
+  return who === "saver" && refusal !== null ? refusal.replace(CREATOR, SAVER) : refusal;
+}
+
+async function wireRefusal(
   creator: OwnerContext,
   wire: WireSubject,
-  item: WireItem | undefined,
+  item: WireItem | "any" | undefined,
+  who: WireActor,
 ): Promise<string | null> {
   const { prisma, ownerId, workspaceId } = creator;
   const action = wire.targetAction;
@@ -437,10 +458,10 @@ export async function wireAuthority(
   } else {
     const scope = await getCapabilityScope(prisma, ownerId, workspaceId, requirement.capability);
     if (scope === "none") return creatorDoesNotHold(requirement.capability);
-    if (requirement.onItem) {
+    if (requirement.onItem && item !== "any") {
       if (item === undefined) return WIRE_NO_TASK;
-      const decision = await decideScopedAccess(prisma, ownerId, workspaceId, requirement.capability, [item.creatorId]);
-      if (decision !== "allowed") return WIRE_CANNOT_CHANGE_TASK;
+      const opened = await openTask(prisma, item.id, ownerId, requirement.capability);
+      if ("error" in opened || opened.task.workspaceId !== workspaceId) return WIRE_CANNOT_CHANGE_TASK;
     }
   }
 
@@ -456,11 +477,15 @@ export async function wireAuthority(
   // (b): creating a task needs the right to create in its project: the settings' project, or the event task's
   // project when the settings name none (the legacy executor's fallback).
   if (action === "task.create") {
-    const target = idIn(config, "projectId") ?? item?.projectId;
+    const target = idIn(config, "projectId") ?? (item === "any" ? undefined : item?.projectId);
     if (target !== undefined && !(await ownerCanCreateInProject(creator, target))) return WIRE_CANNOT_CREATE_IN_PROJECT;
   }
 
-  if (action === "task.move_project" && idIn(config, "projectId") === undefined) return WIRE_CANNOT_MOVE_TO_PROJECT;
+  // To the project it moves to, the task is a new one (spec 088).
+  if (action === "task.move_project") {
+    const target = idIn(config, "projectId");
+    if (target === undefined || !(await ownerCanCreateInProject(creator, target))) return WIRE_CANNOT_MOVE_TO_PROJECT;
+  }
 
   // (c) and (b): a sub-calendar the settings name must be in the workspace and one the creator may edit. Naming none
   // passes here: the executor fails that step itself ("subCalendarId required").
@@ -472,14 +497,15 @@ export async function wireAuthority(
     }
   }
 
-  // (c) and the rule of the workflow: a workflow run only runs a workflow this creator owns.
+  // (c) and the rule of the workflow: a workflow run only runs a workflow this creator owns. An administrator may change
+  // the step of somebody else's app without stopping it.
   if (action === "workflow.run") {
     const workflowId = idIn(config, "workflowId");
     const target = workflowId === undefined
       ? null
       : await prisma.workflow.findFirst({ where: { id: workflowId, workspaceId }, select: { ownerId: true } });
     if (target === null) return WIRE_NAME_OUTSIDE_WORKSPACE;
-    if (target.ownerId !== ownerId) return WIRE_OTHER_OWNER;
+    if (target.ownerId !== ownerId && !(who === "saver" && (await isAdministrator(prisma, { workspaceId, userId: ownerId })))) return WIRE_OTHER_OWNER;
   }
 
   return null;

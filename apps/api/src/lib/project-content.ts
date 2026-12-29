@@ -163,7 +163,7 @@ export const PROJECT_CONTENT_OF_ROUTES: readonly ProjectContentLine[] = [
   ["no", "* /companies*"],
   ["no", "* /invites/*"],
   ["no", "* /teams/*"],
-  ["no", "* /tags/*", "a tag of the workspace; deleting it takes it off the tasks of all projects, so a guest is refused"],
+  ["no", "* /tags/*", "a tag of the workspace; deleting it takes it off the tasks of all projects, so it asks for the right to edit everybody's tasks"],
   ["no", "* /routines/*", "routines have their own tasks and no link to projects"],
   ["no", "* /process-checklist*"],
   ["filtered", "GET /forms/:formId", "names what the form is linked to"],

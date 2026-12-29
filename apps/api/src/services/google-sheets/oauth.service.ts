@@ -13,6 +13,7 @@ import { encryptString, decryptString } from "../../lib/crypto.js";
 import { googleSheetsConfig } from "./config.js";
 import { assertCanCreate } from "../../edition/entitlements.js";
 import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
+import { hasCapability } from "../permission-resolver.service.js";
 import type { DetailedResult } from "../../lib/service-result.js";
 
 const SCOPES = [
@@ -138,19 +139,49 @@ export function decryptRefreshToken(creds: GoogleSheetsCredentials): string {
 
 // ─── Caller-scoped access (spec 078 T076, review R3 F4) ─────────────────────
 
+/** Who may connect Google Sheets and use the connection (spec 088). A stranger gets the answer of a missing workspace. */
+export async function mayConnectGoogleSheets(
+  prisma: PrismaClient,
+  workspaceId: string,
+  userId: string,
+): Promise<{ error: "NOT_FOUND" | "FORBIDDEN"; message: string } | null> {
+  if (!(await isActiveWorkspaceMember(prisma, workspaceId, userId))) return { error: "NOT_FOUND", message: "Not found" };
+  if (await hasCapability(prisma, userId, workspaceId, "manage_integrations")) return null;
+  return { error: "FORBIDDEN", message: 'You need the right "Manage Integrations" to connect Google Sheets.' };
+}
+
+/** The address of Google's consent page, for somebody who may connect and has no connection yet. */
+export async function startGoogleSheetsConnection(
+  prisma: PrismaClient,
+  input: { workspaceId: string; userId: string; direction?: "pull" | "push" },
+): Promise<DetailedResult<{ authorizeUrl: string }>> {
+  const refusal = await mayConnectGoogleSheets(prisma, input.workspaceId, input.userId);
+  if (refusal) return refusal;
+  const existingIntegrationId = await findOwnActiveIntegration(prisma, input.workspaceId, input.userId);
+  if (existingIntegrationId) {
+    return {
+      error: "DUPLICATE_INTEGRATION",
+      message: "You already have a Google Sheets integration",
+      details: { existingIntegrationId },
+    };
+  }
+  return { data: { authorizeUrl: buildAuthorizeUrl(input) } };
+}
+
 /**
  * The caller's OWN active GOOGLE_SHEETS integration for `workspaceId` — or
  * null. Review R3 F4: the creator must ALSO be an ACTIVE member of a LIVE
  * workspace (isActive membership, workspace not deleted, user not deleted), so
  * a deactivated member (or a member of a soft-deleted workspace) can no longer
  * reach the workspace's stored Google credential through the wizard routes.
+ * The same holds for somebody who lost "Manage Integrations" (spec 088).
  */
 export async function findOwnActiveIntegration(
   prisma: PrismaClient,
   workspaceId: string,
   userId: string,
 ): Promise<string | null> {
-  if (!(await isActiveWorkspaceMember(prisma, workspaceId, userId))) return null;
+  if (await mayConnectGoogleSheets(prisma, workspaceId, userId)) return null;
   const integration = await prisma.integration.findFirst({
     where: { workspaceId, provider: "GOOGLE_SHEETS", isActive: true, createdById: userId },
     select: { id: true },
@@ -179,13 +210,12 @@ export async function authorizeDisconnect(
 
   const member = await prisma.workspaceMember.findFirst({
     where: { workspaceId: input.workspaceId, userId: input.userId, isActive: true, workspace: { deletedAt: null } },
-    select: { role: true },
+    select: { id: true },
   });
-  if (member?.role === "OWNER" || member?.role === "ADMIN") return { ok: true };
-
-  const isCreator = integration.createdById === input.userId;
-  if (isCreator && member) return { ok: true };
-  return { ok: false, code: member ? "FORBIDDEN" : "NOT_FOUND" };
+  if (!member) return { ok: false, code: "NOT_FOUND" };
+  if (integration.createdById === input.userId) return { ok: true };
+  const mayManage = await hasCapability(prisma, input.userId, input.workspaceId, "manage_integrations");
+  return mayManage ? { ok: true } : { ok: false, code: "FORBIDDEN" };
 }
 
 export async function revokeRefreshToken(

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, RefreshCw, Users } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { personName } from "../../lib/person-name";
 import { useTeamDashboard } from "../../hooks/useTeamDashboard";
 import { qk } from "../../lib/queryKeys";
 import { TeamTaskList } from "./TeamTaskList";
@@ -87,9 +88,9 @@ export function TeamDashboard({ teamId, workspaceSlug }: TeamDashboardProps) {
                   key={member.id}
                   className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-medium text-white border-2 border-bg"
                   style={{ backgroundColor: getInitialColor(member.name) }}
-                  title={member.name ?? member.email}
+                  title={personName(member)}
                 >
-                  {member.name ? member.name.charAt(0).toUpperCase() : member.email.charAt(0).toUpperCase()}
+                  {personName(member).charAt(0).toUpperCase()}
                 </div>
               ))}
             </div>

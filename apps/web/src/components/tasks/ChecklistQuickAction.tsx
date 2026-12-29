@@ -3,9 +3,10 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { CheckSquare, Loader2, Plus, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../lib/api-client";
+import { api, ApiError, errorText } from "../../lib/api-client";
 import { useToggleChecklistItem } from "../../hooks/useChecklist";
-import { useViewOnly } from "../access/ViewOnly";
+import { useToast } from "../ui/Toast";
+import { useViewOnlyReason } from "../access/ViewOnly";
 
 type ChecklistItem = {
   id: string;
@@ -42,7 +43,9 @@ export function ChecklistQuickAction({
   inlineItems,
   compact = true,
 }: Props) {
-  const isViewOnly = useViewOnly();
+  const refusal = useViewOnlyReason();
+  const isViewOnly = refusal !== undefined;
+  const { toast } = useToast();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -132,21 +135,21 @@ export function ChecklistQuickAction({
       setNewTitle("");
       setAdding(false);
       refresh();
-    } catch {
-      /* ignore */
+    } catch (err) {
+      toast("error", errorText(err, "The item could not be added."));
     }
-  }, [newTitle, taskId, refresh]);
+  }, [newTitle, taskId, refresh, toast]);
 
   const handleDelete = useCallback(
     async (itemId: string) => {
       try {
         await api.delete(`/tasks/${taskId}/checklist/${itemId}`);
         refresh();
-      } catch {
-        /* ignore */
+      } catch (err) {
+        toast("error", errorText(err, "The item could not be deleted."));
       }
     },
-    [taskId, refresh],
+    [taskId, refresh, toast],
   );
 
   const handleToggle = useCallback(
@@ -218,7 +221,7 @@ export function ChecklistQuickAction({
           </div>
 
           {/* Items */}
-          <div className="max-h-72 overflow-y-auto px-2 py-2 space-y-0.5">
+          <div title={refusal} className="max-h-72 overflow-y-auto px-2 py-2 space-y-0.5">
             {isLoading && items.length === 0 ? (
               <div className="flex items-center justify-center py-4 text-xs text-text-muted">
                 <Loader2 size={12} className="animate-spin mr-2" /> Loading…

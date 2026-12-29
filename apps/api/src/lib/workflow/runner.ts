@@ -13,6 +13,7 @@ import {
 } from "./actions/registry.js";
 import { LEASE_TTL_MS, type RunLease } from "./run-lease.js";
 import { classifyFailure, TemporaryStepError } from "./failure-class.js";
+import { administratorWhere } from "../../services/administrators.js";
 import type { EventOrigin, WorkflowJobEvent } from "../../services/workflow/events.js";
 import { checkStep, type StepCheck } from "../../services/workflow/authority.service.js";
 import {
@@ -20,7 +21,7 @@ import {
   runnableDefinition,
   type WorkflowRef,
 } from "../../services/workflow/approval.service.js";
-import { canOpenItem } from "../../services/workflow/item-access.js";
+import { itemOf, itemOpens } from "../../services/workflow/item-access.js";
 import { recordRunStart, type RunStartDecision } from "../../services/workflow/usage.service.js";
 import {
   DEFINITION_UNREADABLE,
@@ -1001,9 +1002,7 @@ async function noticeOwnerGone(
     // The owner and admins who can act on the workflow, the leaving person excluded, as a leave's notice lists them.
     const admins = await prisma.workspaceMember.findMany({
       where: {
-        workspaceId: workflow.workspaceId,
-        role: { in: ["OWNER", "ADMIN"] },
-        isActive: true,
+        ...administratorWhere(workflow.workspaceId),
         userId: { not: ownerId },
       },
       select: { userId: true, inviteTokenHash: true, user: { select: { clerkId: true } } },
@@ -1238,7 +1237,7 @@ export async function runRule(
         return isResume ? await end("CANCELLED", ITEM_DELETED) : await end("FAILED", MISSING_ITEM);
       }
       // Asked before the conditions, so that nothing of the item is read into the run, and again after a wait.
-      if (!(await canOpenItem(prisma, owner, job.event))) return await end("SKIPPED", OWNER_CANNOT_OPEN);
+      if (!(await itemOpens(prisma, owner, job.event.workspaceId, itemOf(job.event)))) return await end("SKIPPED", OWNER_CANNOT_OPEN);
 
       // Conditions are evaluated once per run. A resumed run keeps the first result, which
       // can only have passed (a run that did not match is terminal).

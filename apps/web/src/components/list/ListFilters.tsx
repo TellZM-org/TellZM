@@ -1,5 +1,6 @@
 'use client';
 
+import { personName } from "../../lib/person-name";
 import { useState, useRef, useEffect } from 'react';
 import { Search, Filter, X, Check, ChevronDown } from 'lucide-react';
 import { STATUS_COLUMNS, PRIORITY_COLUMNS } from '../../lib/group-by';
@@ -169,7 +170,7 @@ export function ListFilters({ filters, onChange, members, tags }: ListFiltersPro
     { value: '_unassigned', label: 'Unassigned' },
     ...members.map((m) => ({
       value: m.userId,
-      label: m.user.name ?? m.user.email,
+      label: personName(m.user),
     })),
   ];
 

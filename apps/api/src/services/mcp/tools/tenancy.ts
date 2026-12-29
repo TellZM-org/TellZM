@@ -19,7 +19,7 @@
  */
 import { checkPageAccess } from "../../page/page-permission.service.js";
 import { tableOpens } from "../../base/table-access.js";
-import { openProject, openTask, type Purpose } from "../../project-access/index.js";
+import { openProject, openTask, type ProjectPurpose, type TaskPurpose } from "../../project-access/index.js";
 import { mayChangeWorkspace } from "../../../lib/workspace-guard.js";
 import { McpServiceError } from "../errors.js";
 import type { ToolContext } from "./types.js";
@@ -28,12 +28,15 @@ import type { ToolContext } from "./types.js";
 // Being in the connection's workspace is not enough for them: the person who connected the assistant must be able to
 // open them ("View Projects"). A closed one is "not found", like a missing id. A tool that writes is refused to guests.
 
-/** What the running tool does. Not set (outside the server): the stricter one. */
-function purposeOf(ctx: ToolContext): Purpose {
-  return ctx.purpose ?? "change";
+/**
+ * What the running tool does. Not set (outside the server): the stricter one. The right for a change is asked by the
+ * service that makes it (spec 088); a tool that writes by itself names the right instead.
+ */
+function purposeOf(ctx: ToolContext): "read" | "take_part" {
+  return ctx.purpose === "read" ? "read" : "take_part";
 }
 
-async function projectOpens(ctx: ToolContext, projectId: string | null | undefined, missing: string, purpose = purposeOf(ctx)): Promise<void> {
+async function projectOpens(ctx: ToolContext, projectId: string | null | undefined, missing: string, purpose: ProjectPurpose = purposeOf(ctx)): Promise<void> {
   if (!projectId) throw new Error(missing);
   const opened = await openProject(ctx.prisma, projectId, ctx.connection.userId, purpose);
   if ("project" in opened) {
@@ -42,7 +45,7 @@ async function projectOpens(ctx: ToolContext, projectId: string | null | undefin
   throw new Error(missing);
 }
 
-async function taskOpens(ctx: ToolContext, taskId: string | null | undefined, missing: string, purpose = purposeOf(ctx)): Promise<void> {
+async function taskOpens(ctx: ToolContext, taskId: string | null | undefined, missing: string, purpose: TaskPurpose = purposeOf(ctx)): Promise<void> {
   if (!taskId) throw new Error(missing);
   const opened = await openTask(ctx.prisma, taskId, ctx.connection.userId, purpose);
   if ("task" in opened) {
@@ -119,10 +122,10 @@ export async function assertReportInWorkspace(ctx: ToolContext, reportId: string
   if (!row) throw new Error("Report not found");
 }
 
-/** Report widgets of the connection's workspace (widget → report → workspace). */
-export async function assertReportWidgetInWorkspace(ctx: ToolContext, widgetId: string): Promise<void> {
+/** Widgets of this report, which is one of the connection's workspace. */
+export async function assertReportWidgetInWorkspace(ctx: ToolContext, reportId: string, widgetId: string): Promise<void> {
   const row = await ctx.prisma.reportWidget.findFirst({
-    where: { id: widgetId, deletedAt: null, report: { workspaceId: ctx.connection.workspaceId } },
+    where: { id: widgetId, reportId, deletedAt: null, report: { workspaceId: ctx.connection.workspaceId, deletedAt: null } },
     select: { id: true },
   });
   if (!row) throw new Error("Report widget not found");
@@ -285,13 +288,10 @@ export async function assertBaseRecordInWorkspace(ctx: ToolContext, recordId: st
   if (!row || !(await tableOpens(ctx.prisma, ctx.connection.userId, row.tableId))) throw new Error("Record not found");
 }
 
-/**
- * Notifications of the CALLER (a notification id is personal, not
- * workspace-shared): the row must belong to the connection's user.
- */
+/** Notifications of the caller in the connection's workspace. */
 export async function assertNotificationOwned(ctx: ToolContext, notificationId: string): Promise<void> {
   const row = await ctx.prisma.notification.findFirst({
-    where: { id: notificationId, userId: ctx.connection.userId },
+    where: { id: notificationId, userId: ctx.connection.userId, workspaceId: ctx.connection.workspaceId },
     select: { id: true },
   });
   if (!row) throw new Error("Notification not found");

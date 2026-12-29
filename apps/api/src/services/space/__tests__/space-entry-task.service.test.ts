@@ -31,7 +31,7 @@ async function entryOfNewSpace(name: string): Promise<{ spaceId: string; entryId
 beforeEach(async () => {
   vi.clearAllMocks();
   w = await accessWorld();
-  lena = await w.person("Lena", { view: "own" });
+  lena = await w.person("Lena", { view: "own", rights: { create_tasks: true } });
   open = await w.project([lena]);
   closed = await w.project([w.owner]);
   ({ spaceId, entryId } = await entryOfNewSpace("Ideas"));
@@ -53,6 +53,12 @@ describe("a space entry becomes a task", () => {
     expect(out).toMatchObject({ data: { title: "Write the report", projectId: open } });
     expect(await prisma.spaceEntryLink.count({ where: { entryId } })).toBe(1);
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("not by somebody who may not add tasks", async () => {
+    const reader = await w.person("Rita", { view: "workspace" });
+    expect(await convert({ userId: reader })).toMatchObject({ error: "FORBIDDEN" });
+    await nothingHappened();
   });
 
   it("not in a closed project: the same answer as for a missing one", async () => {

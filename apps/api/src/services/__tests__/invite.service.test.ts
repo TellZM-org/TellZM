@@ -401,7 +401,7 @@ describe("withdraw (T140)", () => {
     const placeholderId = invited.data.member.userId;
     scheduleSeatSync.mockClear();
 
-    const result = await withdrawWorkspaceInvite(prisma, workspaceId, invited.data.member.id);
+    const result = await withdrawWorkspaceInvite(prisma, workspaceId, invited.data.member.id, ownerId);
     expect(result).toMatchObject({ ok: true });
 
     expect(await getMembership(workspaceId, placeholderId)).toBeNull();
@@ -427,7 +427,7 @@ describe("withdraw (T140)", () => {
     const plainMember = await prisma.workspaceMember.create({
       data: { workspaceId, userId: plain.id, role: "MEMBER", isActive: true },
     });
-    const result = await withdrawWorkspaceInvite(prisma, workspaceId, plainMember.id);
+    const result = await withdrawWorkspaceInvite(prisma, workspaceId, plainMember.id, ownerId);
     expect("error" in result && result.error).toBe("NOT_PENDING");
     void ownerId;
   });

@@ -3,6 +3,7 @@ import type { BaseField, FieldType, FieldTypeConfig, FieldValue } from "@axon/sh
 import { FieldTypeConfigSchema, fieldFromDb } from "./field-types.js";
 import { touchTableVersion } from "./table-version.js";
 import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
 
 type FieldRow = {
   id: string;
@@ -61,10 +62,31 @@ async function assertFieldTargetInWorkspace(
   return null;
 }
 
+/** The column on the other side of a relation is made and named here only: a request that names one could reach any column. */
+function withInverse(config: FieldTypeConfig, stored?: FieldTypeConfig): FieldTypeConfig {
+  if (config.type !== "relation") return config;
+  const { inverseFieldId: _named, ...own } = config;
+  const kept = stored?.type === "relation" && stored.targetTableId === config.targetTableId ? stored.inverseFieldId : null;
+  return kept ? { ...own, inverseFieldId: kept } : own;
+}
+
+/** The column on the other side, when it is a relation of the target table that points back to this one. */
+export async function inverseOf(prisma: PrismaClient, field: { id: string; tableId: string; config: unknown }): Promise<{ id: string; tableId: string } | null> {
+  const config = field.config as FieldTypeConfig | null;
+  if (config?.type !== "relation" || !config.inverseFieldId) return null;
+  const inverse = await prisma.baseField.findFirst({ where: { id: config.inverseFieldId, deletedAt: null }, select: { id: true, tableId: true, config: true } });
+  const back = inverse?.config as FieldTypeConfig | null | undefined;
+  return inverse && back?.type === "relation" && back.inverseFieldId === field.id && back.targetTableId === field.tableId
+    ? { id: inverse.id, tableId: inverse.tableId }
+    : null;
+}
+
 export async function createField(
   prisma: PrismaClient,
   tableId: string,
   input: { name: string; type: FieldType; config: FieldTypeConfig },
+  /** Who adds it. A relation to the table of a space puts a column there only for somebody who manages the space. */
+  userId: string,
 ): Promise<ServiceResult<BaseField>> {
   const name = input.name.trim();
   if (!name || name.length > 80)
@@ -74,13 +96,14 @@ export async function createField(
   if (!configParse.success) return { error: "VALIDATION", message: "Invalid field config" };
   if (configParse.data.type !== input.type)
     return { error: "VALIDATION", message: "type and config.type mismatch" };
+  const config = withInverse(configParse.data);
 
   const table = await prisma.baseTable.findFirst({ where: { id: tableId, deletedAt: null }, select: { id: true, name: true, workspaceId: true } });
   if (!table) return { error: "NOT_FOUND", message: "Table not found" };
 
   // Destination-side check: a relation/link config pointing at another
   // workspace's table is refused BEFORE any field or inverse field is written.
-  const targetErr = await assertFieldTargetInWorkspace(prisma, table.workspaceId, configParse.data);
+  const targetErr = await assertFieldTargetInWorkspace(prisma, table.workspaceId, config);
   if (targetErr) return targetErr;
 
   const conflict = await prisma.baseField.findFirst({
@@ -99,22 +122,24 @@ export async function createField(
       tableId,
       name,
       type: input.type,
-      config: configParse.data as unknown as object,
+      config: config as unknown as object,
       position,
       isPrimary: false,
     },
   });
 
-  if (input.type === "relation" && configParse.data.type === "relation" && !configParse.data.inverseFieldId) {
-    const targetTableId = configParse.data.targetTableId;
-    if (targetTableId !== tableId || configParse.data.cardinality === "many_to_many") {
-      const inverseResult = await createInverseField(prisma, created, table, configParse.data);
+  if (config.type === "relation") {
+    const { targetTableId } = config;
+    const changesTarget = targetTableId !== tableId || config.cardinality === "many_to_many";
+    // Without the right the relation goes one way: the table of the space stays as it is.
+    if (changesTarget && (await spaceWriteRefusal(prisma, targetTableId, userId, { kind: "structure" })) === null) {
+      const inverseResult = await createInverseField(prisma, created, table, config);
       if (inverseResult) {
         await prisma.baseField.update({
           where: { id: created.id },
           data: {
             config: {
-              ...(configParse.data as unknown as object),
+              ...config,
               inverseFieldId: inverseResult.id,
             },
           },
@@ -353,7 +378,7 @@ export async function updateField(
   if (configChanged) {
     const parse = FieldTypeConfigSchema.safeParse(patch.config);
     if (!parse.success) return { error: "VALIDATION", message: "Invalid field config" };
-    newConfig = parse.data;
+    newConfig = withInverse(parse.data, existing.config as unknown as FieldTypeConfig);
     if (patch.type && newConfig.type !== patch.type)
       return { error: "VALIDATION", message: "type and config.type mismatch" };
   }
@@ -590,15 +615,8 @@ export async function deleteField(
   }
   await prisma.baseField.update({ where: { id: fieldId }, data: { deletedAt: new Date() } });
 
-  const cfg = existing.config as Record<string, unknown> | null;
-  if (cfg?.type === "relation" && typeof cfg.inverseFieldId === "string") {
-    const inverse = await prisma.baseField.findFirst({
-      where: { id: cfg.inverseFieldId, deletedAt: null },
-    });
-    if (inverse) {
-      await prisma.baseField.update({ where: { id: inverse.id }, data: { deletedAt: new Date() } });
-    }
-  }
+  const inverse = await inverseOf(prisma, existing);
+  if (inverse) await prisma.baseField.update({ where: { id: inverse.id }, data: { deletedAt: new Date() } });
 
   await touchTableVersion(prisma, existing.tableId);
   return { data: { fieldId, tableId: existing.tableId } };

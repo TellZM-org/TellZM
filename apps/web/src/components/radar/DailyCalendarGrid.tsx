@@ -4,10 +4,13 @@ import { useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { ClipboardList } from "lucide-react";
 import type { DailyRadarItem, DailyCellState } from "@axon/shared-types";
+import { Refused } from "../access/ViewOnly";
 import { RadarCellStates } from "./RadarCellStates";
 import { RadarTooltip } from "./RadarTooltip";
 import { OwnerAvatar } from "./OwnerAvatar";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+
+const NOT_YOURS_TO_TICK = "Only people who take part in this routine can tick it off.";
 
 type Props = {
   items: DailyRadarItem[];
@@ -16,6 +19,10 @@ type Props = {
   selectedIds?: Set<string>;
   onToggleSelection?: (id: string) => void;
   onRename?: (routineId: string, newName: string) => Promise<void>;
+  /** Why the person may not change the routine of this owner, or undefined (spec 088). */
+  refusalFor?: (ownerId: string | null) => string | undefined;
+  /** Ticking a day off is also for the people who take part. */
+  mayToggle?: (routine: DailyRadarItem["routine"]) => boolean;
   showArchived?: boolean;
 };
 
@@ -133,6 +140,8 @@ export function DailyCalendarGrid({
   selectedIds,
   onToggleSelection,
   onRename,
+  refusalFor,
+  mayToggle,
   showArchived,
 }: Props) {
   const companySlug = useCompanySlug();
@@ -182,12 +191,14 @@ export function DailyCalendarGrid({
               >
                 {hasSelection && (
                   <td className="px-2 py-2">
-                    <input
+                    <Refused reason={refusalFor?.(item.routine.ownerId)}><input
                       type="checkbox"
+                      aria-label={`Select ${item.routine.name}`}
+                      disabled={refusalFor?.(item.routine.ownerId) !== undefined}
                       checked={selectedIds.has(item.routine.id)}
                       onChange={() => onToggleSelection(item.routine.id)}
-                      className="w-3.5 h-3.5 rounded border-border accent-accent cursor-pointer"
-                    />
+                      className="w-3.5 h-3.5 rounded border-border accent-accent cursor-pointer disabled:cursor-default disabled:opacity-50"
+                    /></Refused>
                   </td>
                 )}
                 <td className="px-3 py-2">
@@ -195,7 +206,7 @@ export function DailyCalendarGrid({
                     name={item.routine.name}
                     routineId={item.routine.id}
                     workspaceSlug={workspaceSlug}
-                    onRename={onRename}
+                    onRename={refusalFor?.(item.routine.ownerId) === undefined ? onRename : undefined}
                     isArchived={isArchived}
                     hasProcessTemplate={!!item.routine.processTemplateId}
                   />
@@ -204,14 +215,16 @@ export function DailyCalendarGrid({
                   const state: DailyCellState =
                     item.completions[key] ?? "not_scheduled";
                   const isToday = key === todayKey;
-                  const canToggle =
+                  const isTickable =
                     isPastOrToday(key) &&
                     state !== "not_scheduled" &&
                     state !== "archived";
+                  const canToggle = isTickable && mayToggle?.(item.routine) !== false;
 
                   return (
                     <td
                       key={key}
+                      title={isTickable && !canToggle ? NOT_YOURS_TO_TICK : undefined}
                       className={`text-center px-1 py-2 ${
                         isToday ? "bg-accent/5" : ""
                       }`}

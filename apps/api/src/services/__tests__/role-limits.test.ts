@@ -1,6 +1,6 @@
 /** Spec 088, story 1: nobody gives, takes or keeps more rights than they have. */
 import { beforeEach, describe, expect, it } from "vitest";
-import { BUILT_IN_ROLE_DEFAULTS, type Capabilities, type CapabilityValue } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, UpdateRoleSchema, type Capabilities, type CapabilityValue } from "@axon/shared-types";
 import { prisma } from "../../__tests__/setup.js";
 import { getEffectiveCapabilities, hasCapability } from "../permission-resolver.service.js";
 import { rightBeyond, rightsOfPerson, rightsOfRole } from "../role-limits.js";
@@ -331,6 +331,8 @@ describe("invitations and people who come back", () => {
   it("a page template adds people with the role Member only for somebody who has its rights, and says nothing when nobody is new", async () => {
     const weak = await person("MEMBER", await customRole("Inviter", { invite_members: true }));
     const outside = await prisma.user.create({ data: { clerkId: `c_out_${(n += 1)}`, email: `out-${n}@example.test`, name: "Out" } });
+    const { companyId } = await prisma.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
+    await prisma.companyMember.create({ data: { companyId, userId: outside.id } });
     const add = (userId: string, actorId: string) =>
       executeTemplateActions(prisma, [{ type: "add_members", config: { userIds: [userId] }, order: 0 }], {}, actorId, workspaceId);
     expect(await add(weak.userId, weak.userId)).toMatchObject([{ status: "ok" }]);
@@ -350,7 +352,7 @@ describe("invitations and people who come back", () => {
   });
 
   it("an invitation goes to another address only through somebody with its rights, those of its teams included", async () => {
-    const limited = await person("ADMIN", roleIds.SUPERVISOR);
+    const limited = await person("ADMIN", await customRole("Office", { ...BUILT_IN_ROLE_DEFAULTS.SUPERVISOR.capabilities, manage_members: true }));
     for (const [role, teamRole, allowed] of [["ADMIN", null, false], ["MEMBER", roleIds.ADMIN, false], ["MEMBER", roleIds.MEMBER, true]] as const) {
       const invited = await invite(role, (await holder("OWNER")).userId);
       if (!("data" in invited)) throw new Error(JSON.stringify(invited));
@@ -365,14 +367,8 @@ describe("invitations and people who come back", () => {
 });
 
 describe("roles stored before a right existed", () => {
-  it("a right that no code asks is no reason to refuse", async () => {
-    const office = await person("ADMIN", await customRole("Office", { ...BUILT_IN_ROLE_DEFAULTS.ADMIN.capabilities, manage_billing: false }));
-    const target = await holder("MEMBER");
-    expect(await assignRoleToMember(prisma, target.memberId, roleIds.ADMIN, workspaceId, office.userId)).toHaveProperty("data");
-  });
-
   it("lack it for the giver and the receiver alike, so an old Admin still gives an old Supervisor", async () => {
-    const newer = ["manage_companies", "manage_assignments", "view_formulas", "create_formulas", "edit_formulas", "delete_formulas"];
+    const newer = ["view_formulas", "create_formulas", "edit_formulas", "delete_formulas"];
     for (const key of KEYS) {
       const old = Object.fromEntries(Object.entries(BUILT_IN_ROLE_DEFAULTS[key].capabilities).filter(([name]) => !newer.includes(name)));
       await prisma.workspaceRole.update({ where: { id: roleIds[key] }, data: { capabilities: old } });
@@ -380,6 +376,18 @@ describe("roles stored before a right existed", () => {
     const admin = await holder("ADMIN");
     const target = await holder("GUEST");
     expect(await assignRoleToMember(prisma, target.memberId, roleIds.SUPERVISOR, workspaceId, admin.userId, { confirmSeatCharge: true })).toHaveProperty("data");
+  });
+
+  it("a right that left the roles does no harm in a stored one, and goes with the next change of the role", async () => {
+    const admin = await holder("ADMIN");
+    const roleId = await customRole("Office", { view_members: true, manage_billing: true, manage_companies: true, manage_assignments: true } as never);
+    const target = await holder("MEMBER");
+    expect(await assignRoleToMember(prisma, target.memberId, roleId, workspaceId, admin.userId)).toHaveProperty("data");
+
+    // A page from before the release still sends every right it knew.
+    const sent = UpdateRoleSchema.parse({ capabilities: { view_members: true, manage_teams: true, manage_billing: true, manage_companies: false } });
+    expect(await updateRole(prisma, roleId, workspaceId, sent, admin.userId)).toHaveProperty("data");
+    expect((await prisma.workspaceRole.findUniqueOrThrow({ where: { id: roleId } })).capabilities).toEqual({ view_members: true, manage_teams: true, view_projects: "none" });
   });
 
   it("a right that is not in a role is not given by it", () => {

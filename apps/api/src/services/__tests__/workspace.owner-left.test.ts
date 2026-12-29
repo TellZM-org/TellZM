@@ -8,7 +8,6 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import type { MemberRole } from "@prisma/client";
 import { prisma } from "../../__tests__/setup.js";
 import { deactivateWorkspaceMember, leaveWorkspace, removeWorkspaceMember } from "../workspace.service.js";
-import { notifyOwnerLeft } from "../workflow/owner-left.service.js";
 
 const { dispatch } = vi.hoisted(() => ({
   dispatch: vi.fn(async (_prisma: unknown, _args: unknown): Promise<void> => undefined),
@@ -102,16 +101,15 @@ describe("T103: owner leaves a workspace", () => {
     const removedMemberId = await addMember(workspaceId, removed, "MEMBER");
     const wf = await makeWorkflowWithRules(workspaceId, removed);
 
-    const notices = await deactivateWorkspaceMember(prisma, { workspaceId, memberId: removedMemberId, userId: removed });
+    const result = await deactivateWorkspaceMember(prisma, { workspaceId, memberId: removedMemberId, userId: removed, actorId: admin });
+    expect(result).toEqual({ data: { ok: true } });
 
     const member = await prisma.workspaceMember.findUnique({ where: { id: removedMemberId } });
     expect(member?.isActive).toBe(false);
     expect((await prisma.workflow.findUnique({ where: { id: wf.id } }))?.ownerId).toBe(owner);
     expect((await prisma.workflowRule.findUnique({ where: { id: wf.running } }))?.pausedReason).toBe("owner_left");
     expect((await prisma.workflowRule.findUnique({ where: { id: wf.planned } }))?.pausedReason).toBe("plan");
-    expect(notices).toHaveLength(1);
-    expect(notices[0]?.reason).toBe("deactivated");
-    expect(notices[0]?.recipientIds.sort()).toEqual([admin, owner].sort());
+    expect(ownerLeftCalls().map((call) => call.userId).sort()).toEqual([admin, owner].sort());
   });
 
   it("removeWorkspaceMember (DELETE route) deletes the row, hands the workflow to the owner and notifies the admins once", async () => {
@@ -124,14 +122,40 @@ describe("T103: owner leaves a workspace", () => {
     const removedMemberId = await addMember(workspaceId, removed, "MEMBER");
     const wf = await makeWorkflowWithRules(workspaceId, removed);
 
-    const notices = await removeWorkspaceMember(prisma, { workspaceId, memberId: removedMemberId, userId: removed });
-    // The route sends the notices after the transaction, as it does here.
-    await notifyOwnerLeft(prisma, notices);
+    const result = await removeWorkspaceMember(prisma, { workspaceId, memberId: removedMemberId, userId: removed, actorId: admin });
+    expect(result).toEqual({ data: { ok: true } });
 
     expect(await prisma.workspaceMember.findUnique({ where: { id: removedMemberId } })).toBeNull();
     expect((await prisma.workflow.findUnique({ where: { id: wf.id } }))?.ownerId).toBe(owner);
     expect((await prisma.workflowRule.findUnique({ where: { id: wf.running } }))?.pausedReason).toBe("owner_left");
     expect((await prisma.workflowRule.findUnique({ where: { id: wf.planned } }))?.pausedReason).toBe("plan");
     expect(ownerLeftCalls().map((call) => call.userId).sort()).toEqual([admin, owner].sort());
+  });
+});
+
+describe("ending a membership", () => {
+  it.each([["switching off", deactivateWorkspaceMember], ["removing", removeWorkspaceMember]] as const)(
+    "%s two owners at the same time leaves one of them",
+    async (_what, end) => {
+      const workspaceId = await makeWorkspace();
+      const [one, two] = [await makeUser("One"), await makeUser("Two")];
+      const [oneId, twoId] = [await addMember(workspaceId, one, "OWNER"), await addMember(workspaceId, two, "OWNER")];
+      const results = await Promise.all([
+        end(prisma, { workspaceId, memberId: oneId, userId: one, actorId: two }),
+        end(prisma, { workspaceId, memberId: twoId, userId: two, actorId: one }),
+      ]);
+      expect(results.map((result) => ("error" in result ? result.error : "ended")).sort()).toEqual(["LAST_OWNER", "ended"]);
+      expect(await prisma.workspaceMember.count({ where: { workspaceId, role: "OWNER", isActive: true } })).toBe(1);
+    },
+  );
+
+  it("says that a member is gone when somebody else removed them first", async () => {
+    const workspaceId = await makeWorkspace();
+    const [owner, gone] = [await makeUser("Owner"), await makeUser("Gone")];
+    await addMember(workspaceId, owner, "OWNER");
+    const input = { workspaceId, memberId: await addMember(workspaceId, gone, "MEMBER"), userId: gone, actorId: owner };
+    const results = await Promise.all([removeWorkspaceMember(prisma, input), removeWorkspaceMember(prisma, input)]);
+    expect(results).toContainEqual({ data: { ok: true } });
+    expect(results).toContainEqual({ error: "NOT_FOUND", message: "Member not found" });
   });
 });

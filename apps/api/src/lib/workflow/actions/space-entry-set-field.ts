@@ -1,11 +1,13 @@
 import { z } from "zod";
 import type { FieldValue, workflowV2 } from "@axon/shared-types";
 import { patchRecord } from "../../../services/base/base-record.service.js";
+import { spaceWriteRefusal } from "../../../services/space/space-permissions.service.js";
 import { checkSpaceAccess } from "../../../services/space/space-role.service.js";
 import { publishWorkflowEvents, type WorkflowEvent } from "../../../services/workflow/events.js";
 import { reportError } from "../../instrument.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
+import { OWN_ENTRIES_ONLY } from "./record-common.js";
 import { dryRunOutcome, failed } from "./task-common.js";
 import { parseDueDate } from "./task-set-due-date.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
@@ -120,8 +122,11 @@ async function setField(ctx: ActionRunContext, dry: boolean): Promise<StepOutcom
   if (space === null) return failed(NOT_IN_SPACE);
   // Checked at run time: the owner's role in the space may have changed since the trigger. Not under approved
   // authority (T088): an admin approved this step. The entry's workspace and space lookups above are kept.
-  if (ctx.approvedAuthority === undefined && !(await checkSpaceAccess(ctx.prisma, space.id, ctx.ownerId, "contributor"))) {
-    return failed(CANNOT_CHANGE);
+  if (ctx.approvedAuthority === undefined) {
+    if (!(await checkSpaceAccess(ctx.prisma, space.id, ctx.ownerId, "contributor"))) return failed(CANNOT_CHANGE);
+    if ((await spaceWriteRefusal(ctx.prisma, entry.tableId, ctx.ownerId, { kind: "edit", entryIds: [entry.id] })) !== null) {
+      return failed(OWN_ENTRIES_ONLY, { entryId: entry.id });
+    }
   }
 
   const field = await ctx.prisma.baseField.findFirst({

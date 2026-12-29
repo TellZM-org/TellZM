@@ -353,6 +353,13 @@ export type ViewTypeConfig =
       publishAcknowledgedAt?: string;
 
       /**
+       * Who published it, or took it over since (spec 088). The form writes in this person's name and with their role
+       * in the space. `requiresAuth`, `token`, `publishAcknowledgedAt` and this are set by the server only, through the
+       * publish and unpublish routes.
+       */
+      publishedById?: string;
+
+      /**
        * FR-008 — which kind of entry this form files.
        *
        * Injected server-side at submit time; a submitter can never choose it.

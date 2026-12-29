@@ -20,7 +20,8 @@ import {
   X,
 } from "lucide-react";
 import { taskPath, type AllWorkPreference } from "@axon/shared-types";
-import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useMe, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useWorkRights } from "../../../../src/hooks/useWorkRights";
 import { useAllWork, useInvalidateAllWork } from "../../../../src/hooks/useAllWork";
 import { useAllWorkStore } from "../../../../src/stores/all-work.store";
 import { useUserPreference, useSetUserPreference } from "../../../../src/hooks/useUserPreference";
@@ -183,7 +184,9 @@ function ItemsTab({
   });
   const items = data?.items ?? [];
   const { hasOpenProjects } = useMyCapabilities(workspaceId);
-  const isGuest = useIsGuest(workspaceId);
+  // The tasks here are assigned to me.
+  const { data: me } = useMe();
+  const mayCompleteTasks = useWorkRights(workspaceId).mayEditTask({ assigneeId: me?.id }).allowed;
 
   const [filter, setFilter] = useState<"all" | WorkItem["type"]>("all");
   const filtered = useMemo(
@@ -324,7 +327,7 @@ function ItemsTab({
                             )}
                           </div>
                         </div>
-                        {item.completeAction && !(isGuest && item.type === "task") ? (
+                        {item.completeAction && (item.type !== "task" || mayCompleteTasks) ? (
                           <button
                             type="button"
                             onClick={() => completeMut.mutate(item)}

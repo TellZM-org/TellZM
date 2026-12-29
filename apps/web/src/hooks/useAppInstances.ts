@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
 import type {
   AppDeleteResult,
+  AppDeletionPreview,
   AppInstanceRecord,
   AppInstanceStatus,
   AttachAppInstancePointerInput,
@@ -104,6 +105,17 @@ export function useAttachInstancePointer(appId: string) {
     onSuccess: (_, vars) => {
       void qc.invalidateQueries({ queryKey: instanceKeys.one(appId, vars.id) });
     },
+  });
+}
+
+/** What deleting the record would delete with it, and what stays. Rights change, so it is asked anew each time. */
+export function useInstanceDeletionPreview(appId: string, instanceId: string, cascade: "none" | "all", enabled: boolean) {
+  return useQuery<AppDeletionPreview>({
+    queryKey: ["app-deletion-preview", appId, instanceId, cascade],
+    queryFn: () => api.get<AppDeletionPreview>(`/apps/${appId}/instances/${instanceId}/deletion-preview?cascadePrimitives=${cascade}`),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

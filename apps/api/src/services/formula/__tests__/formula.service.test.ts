@@ -4,6 +4,7 @@ import { prisma } from "../../../__tests__/setup.js";
 import {
   createFormula,
   updateFormula,
+  deleteFormula,
   deriveDataDependenciesFromTemplate,
   deriveReadsPlatformData,
 } from "../formula.service.js";
@@ -137,5 +138,30 @@ describe("createFormula + updateFormula versioning", () => {
       orderBy: { version: "asc" },
     });
     expect(versions.map((v: { version: number }) => v.version)).toEqual([1, 2]);
+  });
+});
+
+describe("the reach of editing and deleting (spec 088)", () => {
+  async function member(name: string): Promise<string> {
+    const user = await prisma.user.create({ data: { clerkId: `c_${name}`, email: `${name}@example.com`, name } });
+    await prisma.workspaceMember.create({ data: { workspaceId: wsId, userId: user.id, role: "MEMBER", isActive: true } });
+    return user.id;
+  }
+
+  it("\"team\" reaches the formula of a teammate, not that of somebody else", async () => {
+    const [leader, mate, outsider] = [await member("leader"), await member("mate"), await member("outsider")];
+    await assignRole(leader, { view_formulas: "workspace", edit_formulas: "team", delete_formulas: "team" });
+    const team = await prisma.team.create({ data: { workspaceId: wsId, name: "Team" } });
+    await prisma.teamMember.createMany({ data: [leader, mate].map((id) => ({ teamId: team.id, userId: id })) });
+    const formulaOf = async (ownerId: string) =>
+      (await prisma.formula.create({
+        data: { workspaceId: wsId, name: `Of ${ownerId}`, slug: `f-${ownerId}`, token: `t-${ownerId}`, template: "x", declaredInputs: [], ownerId, createdById: ownerId },
+      })).id;
+    const [near, far] = [await formulaOf(mate), await formulaOf(outsider)];
+
+    expect(await updateFormula(prisma, leader, near, { description: "Changed" })).toMatchObject({ data: { id: near } });
+    expect(await updateFormula(prisma, leader, far, { description: "Changed" })).toMatchObject({ error: "FORBIDDEN" });
+    expect(await deleteFormula(prisma, leader, far)).toMatchObject({ error: "FORBIDDEN" });
+    expect(await deleteFormula(prisma, leader, near)).not.toHaveProperty("error");
   });
 });

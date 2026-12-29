@@ -45,6 +45,7 @@ import type { ServiceResult } from "../../lib/service-result.js";
 import { csvCell, type FormProcessNodeDef, type NodeState, type CompletedNodeEntry, type TransitionLogEntry } from "@axon/shared-types";
 import { formatDistanceStrict } from "date-fns";
 import * as engineService from "./engine.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 // ─── Public types ───────────────────────────────────────────
 
@@ -289,7 +290,7 @@ export async function flattenInstancesForTable(
   const submissionRows = submissionIdSet.size
     ? await prisma.formSubmission.findMany({
         where: { id: { in: Array.from(submissionIdSet) }, form: { workspaceId } },
-        select: { id: true, values: true, status: true, submitter: { select: { name: true, email: true } } },
+        select: { id: true, values: true, status: true, submitter: { select: PERSON } },
       })
     : [];
   const submissionsById: Record<string, { values: Record<string, unknown>; status: string; submitterName: string }> = {};
@@ -297,7 +298,7 @@ export async function flattenInstancesForTable(
     submissionsById[r.id] = {
       values: (r.values as Record<string, unknown> | null) ?? {},
       status: r.status,
-      submitterName: r.submitter?.name ?? r.submitter?.email ?? "Unknown",
+      submitterName: r.submitter?.name ?? "Unknown",
     };
   }
 

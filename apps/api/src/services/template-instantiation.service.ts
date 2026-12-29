@@ -16,16 +16,18 @@ import type { DetailedResult, DetailedError } from "../lib/service-result.js";
 import { insertTaskRow } from "./task.service.js";
 import { publishTaskChanges, type TaskChange } from "./task-events.js";
 import { publishWorkflowEvents, type EventOrigin } from "./workflow/events.js";
+import type { ApprovedAuthority } from "./workflow/approved-authority.js";
 import { randomUUID } from "node:crypto";
-import { createProjectWithOwner } from "./project-create.js";
+import { createProjectWithOwner, refuseNewProject } from "./project-create.js";
 import { publishProjectsCreated } from "./project-events.js";
 import { factsOf, loadAccessSnapshot, mayHaveAssignedTasks } from "./project-access/index.js";
 
 /**
  * Where an instantiation came from (spec 080, T085). A workflow step passes the origin of its run, so the
  * tasks it creates publish with that origin and can chain. A person's instantiation passes nothing.
+ * `authority` is set for a step that an admin approved: its owner needs no right to create projects.
  */
-export type InstantiateOptions = { origin?: EventOrigin };
+export type InstantiateOptions = { origin?: EventOrigin; authority?: ApprovedAuthority };
 
 export class InstantiationPlanLimitError extends Error {
   constructor(public readonly detailedError: DetailedError) {
@@ -442,6 +444,10 @@ export async function instantiateTemplate(
     });
     if (!membership) {
       return { error: "NOT_FOUND", message: "Target workspace not found" };
+    }
+    if (opts.authority === undefined) {
+      const mayNot = await refuseNewProject(prisma, input.workspaceId, userId);
+      if (mayNot) return mayNot;
     }
 
     const hasComponentChoices =

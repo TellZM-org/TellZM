@@ -6,7 +6,7 @@
  *   - pending workspace + company memberships whose inviteExpiresAt is PAST
  *     are removed;
  *   - placeholder users left with no membership at all are removed (they are
- *     invite artifacts);
+ *     invite artifacts), also those that an earlier run left behind;
  *   - seats are re-synced for every affected company;
  *   - counts are returned for the job result.
  *
@@ -15,10 +15,15 @@
  * by this job: their age was never agreed, so a decision on them is a
  * separate one. The expiry filter is repeated in the deleteMany so a row
  * accepted between the read and the delete (expiry cleared) survives.
+ *
+ * Each invitation ends on its own: one that fails is reported and the others go
+ * on. The next run finds it again.
  */
 import { prisma } from "@axon/db";
+import { reportError } from "../lib/instrument.js";
 import { createWorker } from "../lib/worker-factory.js";
-import { removeOrphanedPlaceholderUser } from "../services/invite.service.js";
+import { endWorkspaceInvites, removeOrphanedPlaceholderUser } from "../services/invite.service.js";
+import { projectAccessChanged } from "../services/project-access/index.js";
 import { scheduleSeatSync } from "../edition/entitlements.js";
 
 export type InviteExpiryResult = {
@@ -38,6 +43,16 @@ function dueWhere(now: Date) {
   };
 }
 
+async function onItsOwn(what: string, id: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(`[invite-expiry] ${what} ${id} failed:`, err);
+    reportError(err, { tags: { kind: "invite_expiry", what } });
+  }
+}
+
 // Exported so a test or admin route can run a single pass on demand.
 export async function runInviteExpirySweep(): Promise<InviteExpiryResult> {
   const now = new Date();
@@ -45,43 +60,52 @@ export async function runInviteExpirySweep(): Promise<InviteExpiryResult> {
 
   const dueWorkspace = await prisma.workspaceMember.findMany({
     where,
-    select: { id: true, userId: true, workspace: { select: { companyId: true } } },
+    select: { id: true, workspaceId: true, workspace: { select: { companyId: true } } },
   });
   const dueCompany = await prisma.companyMember.findMany({
     where,
-    select: { id: true, userId: true, companyId: true },
+    select: { id: true, companyId: true },
   });
 
-  // The due filter is repeated: a row accepted between the findMany and this
-  // delete has its expiry cleared and must survive.
-  const [wsDeleted, coDeleted] = await Promise.all([
-    prisma.workspaceMember.deleteMany({ where: { AND: [{ id: { in: dueWorkspace.map((m) => m.id) } }, where] } }),
-    prisma.companyMember.deleteMany({ where: { AND: [{ id: { in: dueCompany.map((m) => m.id) } }, where] } }),
-  ]);
-
-  const userIds = [...new Set([...dueWorkspace.map((m) => m.userId), ...dueCompany.map((m) => m.userId)])];
-  let placeholderUsers = 0;
-  for (const userId of userIds) {
-    if (await removeOrphanedPlaceholderUser(prisma, userId)) placeholderUsers++;
-  }
-
+  const result: InviteExpiryResult = { workspaceInvites: 0, companyInvites: 0, placeholderUsers: 0, companiesSynced: 0 };
   const companyIds = new Set<string>();
-  for (const m of dueWorkspace) {
-    if (m.workspace.companyId) companyIds.add(m.workspace.companyId);
-  }
-  for (const m of dueCompany) {
-    companyIds.add(m.companyId);
-  }
-  for (const companyId of companyIds) {
-    await scheduleSeatSync(companyId);
+  const workspaceIds = new Set<string>();
+  try {
+    for (const { id, workspaceId, workspace } of dueWorkspace) {
+      await onItsOwn("workspace invite", id, async () => {
+        const ended = await prisma.$transaction((tx) => endWorkspaceInvites(tx, { AND: [{ id }, where] }));
+        if (ended === 0) return;
+        result.workspaceInvites += ended;
+        workspaceIds.add(workspaceId);
+        companyIds.add(workspace.companyId);
+      });
+    }
+    for (const { id, companyId } of dueCompany) {
+      await onItsOwn("company invite", id, async () => {
+        const { count } = await prisma.companyMember.deleteMany({ where: { AND: [{ id }, where] } });
+        if (count === 0) return;
+        result.companyInvites += count;
+        companyIds.add(companyId);
+      });
+    }
+    const leftBehind = await prisma.user.findMany({
+      where: { clerkId: { startsWith: "placeholder_" }, memberships: { none: {} }, companyMemberships: { none: {} } },
+      select: { id: true },
+    });
+    for (const { id } of leftBehind) {
+      await onItsOwn("invited person", id, async () => {
+        if (await removeOrphanedPlaceholderUser(prisma, id)) result.placeholderUsers++;
+      });
+    }
+  } finally {
+    // Whatever happened above, the seats of those who are gone are free.
+    for (const workspaceId of workspaceIds) await projectAccessChanged({ workspaceId });
+    for (const companyId of companyIds) {
+      await scheduleSeatSync(companyId);
+      result.companiesSynced++;
+    }
   }
 
-  const result: InviteExpiryResult = {
-    workspaceInvites: wsDeleted.count,
-    companyInvites: coDeleted.count,
-    placeholderUsers,
-    companiesSynced: companyIds.size,
-  };
   if (
     result.workspaceInvites + result.companyInvites + result.placeholderUsers > 0
   ) {

@@ -28,6 +28,8 @@ export type TaskLeftEvent = {
 /** `access:changed` (spec 086): what the person may see changed. Sent to the person only; the client loads again. */
 export type AccessChangedEvent = {
   workspaceId: string;
+  /** No project opened or closed: only what the person may do can have changed (spec 088), so the data is not loaded again. */
+  only?: "rights";
 };
 
 export type SectionReorderedEvent = {

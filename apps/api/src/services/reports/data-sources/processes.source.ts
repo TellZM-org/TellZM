@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { WidgetConfig } from "@axon/shared-types";
+import { hasCapability } from "../../permission-resolver.service.js";
 import { getProjectAccess, projectWhere, taskWhere } from "../../project-access/index.js";
 import type { MetricOptions } from "./projects.source.js";
 
@@ -28,6 +29,7 @@ export async function queryProcessMetric(
   config: WidgetConfig,
   options: MetricOptions = {},
 ): Promise<unknown> {
+  if (!(await hasCapability(prisma, userId, workspaceId, "view_processes"))) throw new Error("Your role does not include viewing processes");
   const access = await getProjectAccess(prisma, userId, workspaceId);
   const isDaily = DAILY_METRICS.has(config.metric);
   if (isDaily && !access.all) throw new Error(DAILY_FIGURES_REFUSED);

@@ -22,7 +22,7 @@ async function addComment(ctx: ActionRunContext, dry: boolean): Promise<StepOutc
 
   const task = ctx.context.task;
   if (task === undefined) return failed(NO_TASK);
-  const opened = await openTask(ctx.prisma, task.id, ctx.ownerId, "change");
+  const opened = await openTask(ctx.prisma, task.id, ctx.ownerId, "take_part");
   if ("error" in opened) return failed(CANNOT_COMMENT);
   const body = richTextOf(config.text);
   if (body === undefined) return failed(EMPTY_COMMENT);

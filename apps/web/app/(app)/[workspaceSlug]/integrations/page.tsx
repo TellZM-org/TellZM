@@ -4,11 +4,15 @@ import { useState, useEffect, useCallback } from "react";
 import { useParams } from "next/navigation";
 import { IntegrationList } from "../../../../src/components/integrations/IntegrationList";
 import { IntegrationMappingsDialog } from "../../../../src/components/integrations/IntegrationMappingsDialog";
+import { ViewOnlyNotice } from "../../../../src/components/ui/ViewOnlyNotice";
 import { WebhookEndpointPanel } from "../../../../src/components/integrations/WebhookEndpointPanel";
 import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
-import { api, ApiError } from "../../../../src/lib/api-client";
+import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
+import { NO_INTEGRATIONS } from "../../../../src/lib/right-reasons";
+import { api, ApiError, errorText } from "../../../../src/lib/api-client";
 import { useAccessMayHaveChanged } from "../../../../src/lib/useAccessMayHaveChanged";
 import { absoluteApiUrl } from "../../../../src/lib/api-url";
+import { withAccess } from "../../../../src/components/access/withAccess";
 
 type Integration = {
   id: string;
@@ -50,10 +54,14 @@ type WebhookDelivery = {
   createdAt: string;
 };
 
-export default function IntegrationsPage() {
+function IntegrationsPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
   const workspaceId = workspace?.id;
+
+  const { isSuccess, hasCapability } = useMyCapabilities(workspaceId);
+  const refusal = isSuccess && !hasCapability("manage_integrations") ? NO_INTEGRATIONS : undefined;
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [webhookEndpoints, setWebhookEndpoints] = useState<WebhookEndpoint[]>([]);
@@ -97,30 +105,33 @@ export default function IntegrationsPage() {
   // ─── Integration handlers ─────────────────────────────────────
 
   const handleSync = useCallback(async (id: string) => {
+    setActionError(null);
     try {
       await api.post(`/integrations/${id}/sync`);
       await fetchIntegrations();
-    } catch {
-      // TODO: toast error
+    } catch (err) {
+      setActionError(errorText(err, "That did not work. Try again."));
     }
   }, [fetchIntegrations]);
 
   const handleDisconnect = useCallback(async (id: string) => {
+    setActionError(null);
     try {
       await api.delete(`/integrations/${id}`);
       await fetchIntegrations();
-    } catch {
-      // TODO: toast error
+    } catch (err) {
+      setActionError(errorText(err, "That did not work. Try again."));
     }
   }, [fetchIntegrations]);
 
   const handleTogglePause = useCallback(
     async (id: string, nextActive: boolean) => {
+      setActionError(null);
       try {
         await api.patch(`/integrations/${id}`, { isActive: nextActive });
         await fetchIntegrations();
-      } catch {
-        // TODO: toast error
+      } catch (err) {
+        setActionError(errorText(err, "That did not work. Try again."));
       }
     },
     [fetchIntegrations],
@@ -128,13 +139,14 @@ export default function IntegrationsPage() {
 
   const handleToggleArchive = useCallback(
     async (id: string, nextArchived: boolean) => {
+      setActionError(null);
       try {
         await api.patch(`/integrations/${id}`, {
           archivedAt: nextArchived ? new Date().toISOString() : null,
         });
         await fetchIntegrations();
-      } catch {
-        // TODO: toast error
+      } catch (err) {
+        setActionError(errorText(err, "That did not work. Try again."));
       }
     },
     [fetchIntegrations],
@@ -165,11 +177,12 @@ export default function IntegrationsPage() {
 
   const handleToggleWebhookActive = useCallback(
     async (id: string, active: boolean) => {
+      setActionError(null);
       try {
         await api.patch(`/webhook-endpoints/${id}`, { isActive: active });
         await fetchWebhookEndpoints();
-      } catch {
-        // TODO: toast error
+      } catch (err) {
+        setActionError(errorText(err, "That did not work. Try again."));
       }
     },
     [fetchWebhookEndpoints]
@@ -177,11 +190,12 @@ export default function IntegrationsPage() {
 
   const handleDeleteEndpoint = useCallback(
     async (id: string) => {
+      setActionError(null);
       try {
         await api.delete(`/webhook-endpoints/${id}`);
         await fetchWebhookEndpoints();
-      } catch {
-        // TODO: toast error
+      } catch (err) {
+        setActionError(errorText(err, "That did not work. Try again."));
       }
     },
     [fetchWebhookEndpoints]
@@ -212,12 +226,16 @@ export default function IntegrationsPage() {
         <h1 className="text-lg font-semibold text-text">Integrations</h1>
       </div>
       <div className="flex-1 overflow-y-auto p-6 space-y-8">
+        {refusal !== undefined && <ViewOnlyNotice what="page" reason={refusal} />}
+        {actionError !== null && <p role="alert" className="text-sm text-danger">{actionError}</p>}
+
         {/* Connected integrations */}
         <section>
           <IntegrationList
             integrations={integrations}
             workspaceId={workspaceId}
             showArchived={showArchived}
+            refusal={refusal}
             onToggleShowArchived={() => setShowArchived((s) => !s)}
             onSync={handleSync}
             onConfigure={setConfiguringId}
@@ -248,6 +266,7 @@ export default function IntegrationsPage() {
           }
           open={!!configuringId}
           onClose={() => setConfiguringId(null)}
+          refusal={refusal}
           onChanged={fetchIntegrations}
         />
 
@@ -260,6 +279,7 @@ export default function IntegrationsPage() {
             signatureCutoverDate={signatureCutoverDate}
             onCreateEndpoint={handleCreateEndpoint}
             createError={webhookCreateError}
+            refusal={refusal}
             onToggleActive={handleToggleWebhookActive}
             onDelete={handleDeleteEndpoint}
             onLoadDeliveries={handleLoadDeliveries}
@@ -269,3 +289,5 @@ export default function IntegrationsPage() {
     </div>
   );
 }
+
+export default withAccess({ notForGuests: true }, IntegrationsPage);

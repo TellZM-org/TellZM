@@ -938,7 +938,9 @@ export default async function spacesRoute(fastify: FastifyInstance) {
         sectionId: data.sectionId,
         userId: request.user.id,
       });
-      if ("error" in result) return reply.status(404).send(error(result.error, result.message));
+      if ("error" in result) {
+        return reply.status(result.error === "FORBIDDEN" ? 403 : 404).send(error(result.error, result.message));
+      }
 
       return reply.status(201).send(success(result.data));
     },

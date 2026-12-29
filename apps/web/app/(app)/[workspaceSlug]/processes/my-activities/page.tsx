@@ -8,8 +8,9 @@
 import { useParams } from "next/navigation";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { MyActivitiesView } from "../../../../../src/components/my-activities/MyActivitiesView";
+import { withAccess } from "../../../../../src/components/access/withAccess";
 
-export default function MyActivitiesPage() {
+function MyActivitiesPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
   return (
@@ -20,3 +21,5 @@ export default function MyActivitiesPage() {
     />
   );
 }
+
+export default withAccess({ capability: "view_processes" }, MyActivitiesPage);

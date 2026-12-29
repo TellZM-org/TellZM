@@ -13,6 +13,12 @@ import { cloneTemplate } from "../process/template.service.js";
 import { executeTemplateActions } from "../page/page-template-action.service.js";
 import { publishTaskChange, publishTaskChanges, type TaskChange } from "../task-events.js";
 
+const { createRecord } = vi.hoisted(() => ({ createRecord: vi.fn(async () => ({ data: { id: "rec1" } })) }));
+vi.mock("../base/base-record.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../base/base-record.service.js")>()),
+  createRecord,
+}));
+
 vi.mock("../task-events.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../task-events.js")>();
   const none = async () => ({ enqueued: 0, chainStopped: [] });
@@ -32,6 +38,16 @@ vi.mock("../project-access/index.js", async (importOriginal) => {
     ),
   };
 });
+
+vi.mock("../administrators.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../administrators.js")>()),
+  refuseWithoutRight: vi.fn(async () => null),
+}));
+
+vi.mock("../permission-resolver.service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../permission-resolver.service.js")>()),
+  hasCapability: vi.fn(async () => true),
+}));
 
 vi.mock("../../edition/entitlements.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../edition/entitlements.js")>();
@@ -255,7 +271,9 @@ describe("executeTemplateActions publishes the tasks of its create_tasks action 
         findFirst: vi.fn(async ({ where }: { where: Row }) =>
           where["id"] === "tbl1" && where["workspaceId"] === "ws1" ? { id: "tbl1" } : null,
         ),
+        findMany: vi.fn(async () => [{ id: "tbl1" }]),
       },
+      space: { findFirst: vi.fn(async () => null) },
       baseRecord: { create: vi.fn(async () => ({ id: "rec1" })) },
       task: { create: vi.fn(async ({ data }: { data: Row }) => taskRow(data)) },
     };
@@ -332,8 +350,8 @@ describe("executeTemplateActions publishes the tasks of its create_tasks action 
       "ws1",
     );
 
-    expect(out[0]).toMatchObject({ status: "ok" });
-    expect(db.baseRecord.create).toHaveBeenCalledTimes(1);
+    expect(out[0]).toMatchObject({ status: "ok", output: { recordIds: ["rec1"] } });
+    expect(createRecord).toHaveBeenCalledWith(db, { tableId: "tbl1", values: { a: 1 }, createdById: "u1" });
   });
 });
 

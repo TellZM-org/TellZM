@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { assigneeRefusal, updateTask } from "../../../services/task.service.js";
 import { IdSchema, SETTINGS_INVALID, readConfig } from "./config-schemas.js";
-import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, ownerHolds, serviceFailure } from "./task-common.js";
+import { CANNOT_EDIT, dryRunOutcome, failed, itemTaskFor, writeOptions, ownerHolds, serviceFailure } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // task.assign_round_robin (catalogue "Task actions", R17): edit_tasks covering the task. The assignee is the next
@@ -152,7 +152,7 @@ async function assignInTurn(ctx: ActionRunContext, dry: boolean): Promise<StepOu
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
 
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const taskId = found.value.id;
   const key: Key = { ruleId: ctx.source.ruleId, stepId: ctx.stepId };
@@ -169,7 +169,7 @@ async function assignInTurn(ctx: ActionRunContext, dry: boolean): Promise<StepOu
 
   let result: Awaited<ReturnType<typeof updateTask>>;
   try {
-    result = await updateTask(ctx.prisma, taskId, ctx.ownerId, { assigneeId: claim.picked }, { source: ctx.source });
+    result = await updateTask(ctx.prisma, taskId, ctx.ownerId, { assigneeId: claim.picked }, writeOptions(ctx));
   } catch (err) {
     await giveBack(ctx, key, claim);
     throw err;

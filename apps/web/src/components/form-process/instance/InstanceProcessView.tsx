@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { personName } from "../../../lib/person-name";
 import { useRecordAttachmentEvent } from "../../../hooks/useAttachmentEvents";
 import type { AttachmentEventPayload } from "../../forms/AttachmentInput";
 import {
@@ -30,10 +31,11 @@ import {
 import { useParams } from "next/navigation";
 import type { FormFieldDef, FormLayoutBlock, StageActionDef } from "@axon/shared-types";
 import { useForm } from "../../../hooks/useForms";
-import { useIsGuest } from "../../../hooks/useWorkspace";
+import { useWorkRights } from "../../../hooks/useWorkRights";
+import { useToast } from "../../ui/Toast";
 import { useMyCapabilities } from "../../../hooks/useCapabilities";
 import { useAcceptPrefills } from "../../../hooks/useAcceptPrefills";
-import { api } from "../../../lib/api-client";
+import { api, errorText } from "../../../lib/api-client";
 import { RejectedBanner, type TransitionEntry } from "./RejectedBanner";
 import { StageActionGroup } from "./StageActionGroup";
 import { PrefillAcceptBanner } from "../draft/PrefillAcceptBanner";
@@ -251,7 +253,7 @@ export function InstanceProcessView({ instance, currentUserId }: Props) {
             </h1>
             {(instance.triggeredBy || triggeredAtLabel) && (
               <div className="text-[11px] text-text-muted truncate mt-0.5">
-                {instance.triggeredBy && <>triggered by <span className="text-text">{instance.triggeredBy.name || instance.triggeredBy.email}</span></>}
+                {instance.triggeredBy && <>triggered by <span className="text-text">{personName(instance.triggeredBy)}</span></>}
                 {instance.triggeredBy && triggeredAtLabel && " · "}
                 {triggeredAtLabel}
                 {instanceName && <span className="ml-2 opacity-70">({instance.templateName})</span>}
@@ -766,7 +768,7 @@ function PreviewProjectStep({
           >
             owner team: {pt.ownerTeam.name}
           </span>
-          <span>responsible: {pt.responsibleUser.name ?? pt.responsibleUser.email}</span>
+          <span>responsible: {personName(pt.responsibleUser)}</span>
           <span>SLA {pt.slaHours}h</span>
         </div>
       </div>
@@ -823,7 +825,7 @@ function PreviewChecklistTree({
               <div className="text-sm text-text">{it.title}</div>
               <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[10px] text-text-muted">
                 {it.assignee && (
-                  <span>assignee: <strong className="text-text">{it.assignee.name ?? it.assignee.email}</strong></span>
+                  <span>assignee: <strong className="text-text">{personName(it.assignee)}</strong></span>
                 )}
                 {it.durationHours !== null && <span>duration: {it.durationHours}h</span>}
                 {it.outgoingDeps.length > 0 && (
@@ -856,7 +858,7 @@ function SpawnedProjectPanel({
   const params = useParams<{ workspaceSlug: string }>();
   const slug = params?.workspaceSlug;
   const qc = useQueryClient();
-  const isGuest = useIsGuest(workspaceId);
+  const rights = useWorkRights(workspaceId);
 
   const { data: project } = useQuery({
     queryKey: ["spawned-project-detail", spawnedProjectId ?? ""],
@@ -882,15 +884,19 @@ function SpawnedProjectPanel({
         status: string;
         priority: string;
         assigneeId: string | null;
+        creatorId: string;
+        parentTaskId: string | null;
         dueDate: string | null;
       }>>(`/projects/${spawnedProjectId}/tasks`),
     enabled: !!spawnedProjectId,
     refetchInterval: 15000,
   });
 
+  const { toast } = useToast();
   const completeTaskMut = useMutation({
     mutationFn: (taskId: string) =>
       api.patch(`/tasks/${taskId}`, { status: "done" }),
+    onError: (err) => toast("error", errorText(err, "The task could not be completed.")),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["spawned-project-tasks", spawnedProjectId ?? ""] });
       void qc.invalidateQueries({ queryKey: ["spawned-project-detail", spawnedProjectId ?? ""] });
@@ -970,7 +976,7 @@ function SpawnedProjectPanel({
               const isDone = TERMINAL.has((t.status ?? "").toLowerCase());
               // The assigned user can complete their own task here. Unassigned
               // tasks are open to anyone working on the stage.
-              const canComplete = !isGuest && !isDone && (t.assigneeId === currentUserId || t.assigneeId === null);
+              const canComplete = rights.mayEditTask(t).allowed && !isDone && (t.assigneeId === currentUserId || t.assigneeId === null);
               const completing = completeTaskMut.isPending && completeTaskMut.variables === t.id;
               return (
                 <div key={t.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
@@ -1123,7 +1129,7 @@ function SpawnedChecklistPanel({
                   </span>
                   {ri.assignee && (
                     <span className="text-[10px] text-text-muted">
-                      {ri.assignee.name ?? ri.assignee.email}
+                      {personName(ri.assignee)}
                     </span>
                   )}
                   <span className="text-[10px] text-text-muted">{ri.status}</span>

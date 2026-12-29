@@ -1402,8 +1402,11 @@ describe("controls — A's owner and member keep access", () => {
     expectOk(res);
   });
 
-  it("[portal.route] GET /portals/:id/guests — owner and member controls", async () => {
-    await runControls("list guests", s.world, () => fire("GET", `/portals/${s.portalA.id}/guests`));
+  it("[portal.route] GET /portals/:id/guests — owner control; a member without the right to the settings is refused", async () => {
+    setActingUser(s.world.a.owner);
+    expectOk(await fire("GET", `/portals/${s.portalA.id}/guests`));
+    setActingUser(s.world.a.member);
+    expect((await fire("GET", `/portals/${s.portalA.id}/guests`)).statusCode).toBe(403);
   });
 
   it("[library-folders.route] GET /workspaces/:id/library/:kind/folders — owner and member controls", async () => {

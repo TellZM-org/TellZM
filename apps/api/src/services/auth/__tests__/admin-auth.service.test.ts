@@ -223,6 +223,25 @@ describe("admin-auth.service", () => {
     });
   });
 
+  it("the owner of a shared workspace answers only to the owner of the company", async () => {
+    const { companyId, owner, admin, member } = await seedCompany();
+    const link = (actorId: string) => adminCreatePasswordResetLink(prisma, { companyId, targetUserId: member.id, actorId, ipAddress: null });
+    const reset = (actorId: string) => adminResetMemberTwoStep(prisma, { companyId, targetUserId: member.id, actorId, ipAddress: null });
+    const workspace = await prisma.workspace.create({ data: { name: "Design", slug: `design-${companyId}`, companyId, isPersonal: true } });
+    const { id } = await prisma.workspaceMember.create({ data: { workspaceId: workspace.id, userId: member.id, role: "OWNER", isActive: true } });
+    // Everybody owns their personal workspace.
+    expect(await link(admin.id)).toMatchObject({ ok: true });
+
+    await prisma.workspace.update({ where: { id: workspace.id }, data: { isPersonal: false } });
+    for (const ask of [link, reset]) {
+      expect(await ask(admin.id)).toMatchObject({ error: AUTH_ADMIN_CANNOT_ACT_ON_OWNER, message: expect.stringContaining("shared workspace") });
+      expect(await ask(owner.id)).toMatchObject({ ok: true });
+    }
+
+    await prisma.workspaceMember.update({ where: { id }, data: { isActive: false } });
+    expect(await link(admin.id)).toMatchObject({ ok: true });
+  });
+
   it("returns sign-in settings without secrets", async () => {
     const { companyId, admin, member } = await seedCompany();
     await prisma.companyAuthPolicy.create({

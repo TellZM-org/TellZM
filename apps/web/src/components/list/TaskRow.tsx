@@ -15,7 +15,8 @@ import { PersonSees } from '../access/PersonSees';
 import { FieldRenderer } from '../tasks/fields/FieldRenderer';
 import { ChecklistQuickAction } from '../tasks/ChecklistQuickAction';
 import { STATUS_COLUMNS, PRIORITY_COLUMNS } from '../../lib/group-by';
-import { useViewOnly } from "../access/ViewOnly";
+import { personName } from "../../lib/person-name";
+import { useRights, useViewOnlyReason } from "../access/ViewOnly";
 
 export type CustomFieldDef = {
   id: string;
@@ -172,7 +173,7 @@ export function TaskRow({
   const status = (task['status'] as string) ?? 'todo';
   const priority = (task['priority'] as string) ?? 'NONE';
   const assignee = task['assignee'] as { id: string; name: string | null; email: string } | null;
-  const assigneeName = assignee?.name ?? assignee?.email ?? null;
+  const assigneeName = assignee && personName(assignee.name ? assignee : members?.find((m) => m.userId === assignee.id)?.user);
   const dueDate = (task['dueDate'] as string | null) ?? null;
   const tags = normalizeTaskTags(task['tags']);
   const taskId = task['id'] as string;
@@ -193,7 +194,10 @@ export function TaskRow({
   const isDone = status === 'done';
   const StatusIcon = isDone ? CheckCircle2 : Circle;
 
-  const isViewOnly = useViewOnly();
+  // Choosing is no change: it follows the role, not the task.
+  const mayChoose = useRights().mayChooseTasks;
+  const refusal = useViewOnlyReason();
+  const isViewOnly = refusal !== undefined;
   const [titleEditing, setTitleEditing] = useState(false);
   const [titleValue, setTitleValue] = useState(title);
   const [popover, setPopover] = useState<Popover>(null);
@@ -228,6 +232,7 @@ export function TaskRow({
         isSelected ? 'bg-surface-2' : ''
       }`}
       style={dragListeners ? undefined : { paddingLeft: `${depth * 24 + 8}px` }}
+      title={refusal}
     >
       {/* Drag handle (hierarchy mode only) */}
       {dragListeners ? (
@@ -244,7 +249,7 @@ export function TaskRow({
 
       {/* Checkbox */}
       <div className="flex w-8 shrink-0 items-center justify-center">
-        {!isViewOnly && (
+        {mayChoose && (
           <input
             type="checkbox"
             checked={isSelected}
@@ -344,7 +349,7 @@ export function TaskRow({
             className={`text-sm cursor-pointer truncate ${
               isDone ? 'line-through text-text-muted' : 'text-text hover:underline'
             }`}
-            title={isViewOnly ? "Click to open" : "Click to open, double-click to rename"}
+            title={refusal !== undefined ? `Click to open. ${refusal}` : "Click to open, double-click to rename"}
           >
             {title || <span className="text-text-muted italic">Untitled</span>}
           </div>
@@ -432,7 +437,7 @@ export function TaskRow({
               <PersonSees
                 projectId={task['projectId'] as string | undefined}
                 workspaceId={task['workspaceId'] as string | undefined}
-                people={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email }))}
+                people={members.map((m) => ({ userId: m.userId, name: personName(m.user) }))}
                 purpose="task"
                 onChoose={(userId) => {
                   onUpdate({ assigneeId: userId });

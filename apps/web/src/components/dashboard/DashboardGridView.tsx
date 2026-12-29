@@ -17,14 +17,17 @@ import {
   X,
   ListChecks,
 } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useAllWork } from "../../hooks/useAllWork";
 import { useBuckets } from "../../hooks/useBuckets";
 import { useGtd } from "../../hooks/useGtd";
-import { useIsGuest, useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
-import { api } from "../../lib/api-client";
+import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { api, errorText } from "../../lib/api-client";
 import type { TaskNode, ProjectNode } from "@axon/shared-types";
 import { taskPath } from "@axon/shared-types";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
+import { useToast } from "../ui/Toast";
+import { useWorkRights, type TaskOwners } from "../../hooks/useWorkRights";
 import { useNoProjectsText } from "../access/NoProjects";
 
 // ─── Types ──────────────────────────────────────────────────
@@ -52,6 +55,8 @@ type FlatItem = {
   projectSlug: string;
   source: "task" | "project" | "gtd" | "section";
   bucketId?: string | null;
+  /** Of a task: whose it is. */
+  owners?: TaskOwners;
 };
 
 type Props = {
@@ -245,7 +250,7 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
   const memberOptions = useMemo(() =>
     wsMembers.map((m: { userId: string; user: { name: string | null; email: string } }) => ({
       id: m.userId,
-      name: m.user?.name || m.user?.email || "Unknown",
+      name: personName(m.user),
     })),
     [wsMembers],
   );
@@ -315,7 +320,7 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
         if (teamFilter && allWorkTree.projects.find((p) => p.id === t.projectId)?.teamId !== teamFilter) continue;
         if (projectFilter && t.projectId !== projectFilter) continue;
         if (!dateInRange(t.dueDate, dateRange)) continue;
-        items.push({ ...t, projectSlug: t.projectSlug, source: "task", bucketId: assignmentMap.get(t.id) ?? null });
+        items.push({ ...t, projectSlug: t.projectSlug, source: "task", owners: t, bucketId: assignmentMap.get(t.id) ?? null });
       }
     }
 
@@ -481,7 +486,8 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
 
   // Mark item as done
   const qc = useQueryClient();
-  const isGuest = useIsGuest(workspaceId);
+  const rights = useWorkRights(workspaceId);
+  const { toast } = useToast();
   const noProjects = useNoProjectsText(workspaceId);
   const handleMarkDone = useCallback(async (item: FlatItem) => {
     try {
@@ -498,10 +504,10 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
           void qc.invalidateQueries({ queryKey: ["gtdRecords"] });
         }
       }
-    } catch {
-      // silently fail — user can retry
+    } catch (err) {
+      toast("error", errorText(err, "This could not be marked as done."));
     }
-  }, [gtd, qc]);
+  }, [gtd, qc, toast]);
 
   const toggleCollapse = (id: string) => {
     setCollapsedIds((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -614,6 +620,7 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
                         const isOverdue = item.dueDate && new Date(item.dueDate) < new Date();
                         const SrcIcon = SOURCE_ICON[item.source] ?? CheckSquare;
                         const isDone = DONE.has(item.status);
+                        const refusal = item.owners && rights.mayEditTask(item.owners).reason;
                         const prefix = `${companySlug ? `/${companySlug}` : ""}/${workspaceSlug}`;
                         const href =
                           item.source === "gtd"
@@ -635,8 +642,9 @@ export function DashboardGridView({ workspaceId, workspaceSlug }: Props) {
                                   ? "bg-success border-success text-bg"
                                   : "border-border hover:border-accent"
                               } flex items-center justify-center`}
-                              title={isDone ? "Completed" : isGuest ? "Not done" : "Mark as done"}
-                              disabled={isGuest && item.source === "task"}
+                              title={isDone ? "Completed" : (refusal ?? "Mark as done")}
+                              aria-label={isDone ? "Completed" : refusal ? `Not done. ${refusal}` : "Mark as done"}
+                              disabled={refusal !== undefined}
                             >
                               {isDone && (
                                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none">

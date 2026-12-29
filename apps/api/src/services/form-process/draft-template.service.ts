@@ -9,6 +9,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { DraftValues, DraftTemplateSummary } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { PERSON } from "../../lib/person-select.js";
 
 const NAME_MAX = 200;
 const DESC_MAX = 1000;
@@ -47,7 +48,7 @@ export async function saveAsDraftTemplate(
       values: (draft.values ?? {}) as Prisma.InputJsonValue,
       createdById: callerUserId,
     },
-    include: { createdBy: { select: { id: true, name: true, email: true } } },
+    include: { createdBy: { select: PERSON } },
   });
 
   return {
@@ -56,7 +57,7 @@ export async function saveAsDraftTemplate(
       name: created.name,
       description: created.description,
       createdAt: created.createdAt.toISOString(),
-      createdBy: { id: created.createdBy.id, name: created.createdBy.name ?? created.createdBy.email },
+      createdBy: { id: created.createdBy.id, name: created.createdBy.name },
     },
   };
 }
@@ -69,7 +70,7 @@ export async function listDraftTemplates(
   const rows = await prisma.processInstanceDraftTemplate.findMany({
     where: { workspaceId, sourceTemplateId: templateId, deletedAt: null },
     orderBy: { createdAt: "desc" },
-    include: { createdBy: { select: { id: true, name: true, email: true } } },
+    include: { createdBy: { select: PERSON } },
   });
 
   return {
@@ -78,7 +79,7 @@ export async function listDraftTemplates(
       name: r.name,
       description: r.description,
       createdAt: r.createdAt.toISOString(),
-      createdBy: { id: r.createdBy.id, name: r.createdBy.name ?? r.createdBy.email },
+      createdBy: { id: r.createdBy.id, name: r.createdBy.name },
     })),
   };
 }

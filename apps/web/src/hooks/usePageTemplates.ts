@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ActionResultDTO } from "@axon/shared-types";
 import { api } from "../lib/api-client";
 
 const templateKeys = {
@@ -39,7 +40,7 @@ export function usePageTemplate(templateId: string | undefined) {
 export function useCreateTemplate(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { sourcePageId?: string; name: string; description?: string; categoryId?: string }) =>
+    mutationFn: (data: { sourcePageId: string; name: string; description?: string; categoryId?: string }) =>
       api.post(`/workspaces/${workspaceId}/page-templates`, data),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: templateKeys.list(workspaceId) });
@@ -100,8 +101,8 @@ export function useVersionDiff(templateId: string | undefined, v1: string | unde
 export function useInstantiateTemplate(templateId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data?: Record<string, unknown>) =>
-      api.post(`/page-templates/${templateId}/instantiate`, data),
+    mutationFn: (data: { variableValues: Record<string, unknown>; workspaceId?: string }) =>
+      api.post<{ page: { id: string; title: string }; actions: ActionResultDTO[] }>(`/page-templates/${templateId}/instantiate`, data),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: templateKeys.all });
     },

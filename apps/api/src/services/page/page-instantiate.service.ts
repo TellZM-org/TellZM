@@ -7,11 +7,13 @@ import { filterBlockTree } from "./page-condition.service.js";
 import { executeTemplateActions } from "./page-template-action.service.js";
 import { publishProjectsCreated } from "../project-events.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
+import { publishWorkflowEvents, type WorkflowEvent } from "../workflow/events.js";
+import { fireAndForget } from "../../lib/fire-and-forget.js";
 import { createBlocksRaw } from "./page-block.service.js";
 import { readTemplateBlocks } from "./template-blocks.js";
 import { rowsOfDocument } from "./document-rows.js";
 import { checkPageAccess } from "./page-permission.service.js";
-import { openPlace, scheduledPlace } from "./page-place.js";
+import { openPlace } from "./page-place.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -51,7 +53,7 @@ function blocksForPage(
 
 type InstantiateResult = {
   page: { id: string; title: string };
-  actions: { type: string; status: string; output?: unknown; error?: string }[];
+  actions: { type: string; status: string; output?: unknown; error?: string; code?: "FORBIDDEN" }[];
   warnings: string[];
 };
 
@@ -65,14 +67,15 @@ export async function instantiateTemplate(
     projectId?: string;
     idempotencyKey?: string;
     workspaceId?: string;
+    /** A version of this template in place of the newest one, for a schedule. */
+    versionId?: string;
   },
-  opts: { system?: boolean } = {},
 ): Promise<DetailedResult<InstantiateResult>> {
   const template = await prisma.pageTemplate.findFirst({
     where: { id: templateId, deletedAt: null },
     include: {
       versions: {
-        where: { version: undefined },
+        ...(input.versionId !== undefined && { where: { id: input.versionId } }),
         orderBy: { version: "desc" },
         take: 1,
       },
@@ -118,15 +121,9 @@ export async function instantiateTemplate(
   // answers the same NOT_FOUND as a missing template, and a guest is refused
   // the write (§2a "member other than guest") with 403. The destination, a
   // page above or a project, must be of that workspace and open to the caller.
-  //
-  // `opts.system` marks a system-triggered run (the schedule worker): the
-  // schedule belongs to the workspace, so the run keeps going when its creator
-  // has been deactivated, removed or demoted to guest. Only the caller-standing
-  // checks are skipped — the target workspace must still be GIVEN (no
-  // first-membership fallback), the destination must be of that workspace, and
-  // the template, idempotency and billing checks all still apply.
+  // The run of a schedule asks the same of the person who made it (spec 088).
   let resolvedWorkspaceId: string | null | undefined = template.workspaceId ?? input.workspaceId;
-  if (!resolvedWorkspaceId && !opts.system) {
+  if (!resolvedWorkspaceId) {
     const fallback = await prisma.workspaceMember.findFirst({
       where: { userId, isActive: true, workspace: { deletedAt: null } },
       select: { workspaceId: true },
@@ -136,31 +133,28 @@ export async function instantiateTemplate(
   if (!resolvedWorkspaceId) return { error: "VALIDATION", message: "Workspace ID is required for global templates" };
   const workspaceId: string = resolvedWorkspaceId;
 
-  if (!opts.system) {
-    const membership = await prisma.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
-      select: {
-        isActive: true,
-        role: true,
-        workspace: { select: { deletedAt: true } },
-        user: { select: { deletedAt: true } },
-      },
-    });
-    if (
-      membership === null ||
-      !membership.isActive ||
-      membership.workspace.deletedAt !== null ||
-      membership.user.deletedAt !== null
-    ) {
-      return { error: "NOT_FOUND", message: "Template not found" };
-    }
-    if (membership.role === "GUEST") {
-      return { error: "FORBIDDEN", message: "You do not have permission to do this" };
-    }
+  const membership = await prisma.workspaceMember.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    select: {
+      isActive: true,
+      role: true,
+      workspace: { select: { deletedAt: true } },
+      user: { select: { deletedAt: true } },
+    },
+  });
+  if (
+    membership === null ||
+    !membership.isActive ||
+    membership.workspace.deletedAt !== null ||
+    membership.user.deletedAt !== null
+  ) {
+    return { error: "NOT_FOUND", message: "Template not found" };
+  }
+  if (membership.role === "GUEST") {
+    return { error: "FORBIDDEN", message: "You do not have permission to do this" };
   }
 
-  const destination = { workspaceId, parentPageId: input.parentPageId, projectId: input.projectId };
-  const place = await (opts.system ? scheduledPlace(prisma, destination) : openPlace(prisma, { ...destination, userId }));
+  const place = await openPlace(prisma, { workspaceId, userId, parentPageId: input.parentPageId, projectId: input.projectId });
   if ("error" in place) return place;
 
   // Idempotent replay, AFTER the caller's standing is verified and bound to
@@ -190,6 +184,8 @@ export async function instantiateTemplate(
 
   // Tasks the template's actions create are published after the transaction commits.
   const taskChanges: TaskChange[] = [];
+  // So are the workflow events of the records they create.
+  const recordEvents: WorkflowEvent[] = [];
   const result = await prisma.$transaction(async (tx) => {
     const page = await tx.page.create({
       data: {
@@ -223,9 +219,7 @@ export async function instantiateTemplate(
       { onUnrecognised: "keep" },
     );
 
-    const actionResults = await executeTemplateActions(tx, actions, input.variableValues, userId, workspaceId, page.id, taskChanges, {
-      scheduled: opts.system === true,
-    });
+    const actionResults = await executeTemplateActions(tx, actions, input.variableValues, userId, workspaceId, page.id, taskChanges, recordEvents);
 
     await tx.templateInstance.create({
       data: {
@@ -252,6 +246,7 @@ export async function instantiateTemplate(
   });
   await publishProjectsCreated(prisma, workspaceId, projectIds);
   await publishTaskChanges(prisma, taskChanges);
+  fireAndForget(publishWorkflowEvents(prisma, recordEvents), "template:record-events");
   return { data: result };
 }
 

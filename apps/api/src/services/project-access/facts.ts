@@ -5,7 +5,13 @@ import {
   capabilityToScope,
   type CapabilityValue,
   type ProjectScope,
+  type WorkPerson,
+  type WorkRight,
+  type WorkScopes,
+  widestScopes,
+  workScopesOf,
 } from "@axon/shared-types";
+import { administers } from "../administrators.js";
 import type { ProjectFacts } from "./decide.js";
 
 // Where the facts of the rule come from (spec 086, research R1 and R2). Loading and calculating are apart: one loading
@@ -16,12 +22,15 @@ type MemberType = "OWNER" | "ADMIN" | "MEMBER" | "GUEST";
 
 export type AccessSnapshot = {
   workspaceId: string;
-  /** Active members of a live workspace only. */
-  people: Map<string, { type: MemberType; roleId: string | null }>;
+  /** Active members of a live workspace only. `administrator`: the owner and whoever holds the built-in role Admin. */
+  people: Map<string, { type: MemberType; roleId: string | null; administrator: boolean }>;
   /** "View Projects" of each role that somebody here holds; null = the role has no value. */
   roles: Map<string, ProjectScope | null>;
+  /** The rights for tasks, projects and sections of the same roles (spec 088). */
+  work: Map<string, WorkScopes>;
   /** For a membership without a role record: the built-in role of its type. */
   scopeOfType: Record<MemberType, ProjectScope>;
+  workOfType: Record<MemberType, WorkScopes>;
   teams: Map<string, { roleId: string | null; userIds: Set<string> }>;
   /** The projects in which each person is a member: only of people in `people` and `teams`. */
   projectsOf: Map<string, ReadonlySet<string>>;
@@ -54,7 +63,14 @@ export function emptySnapshot(workspaceId: string): AccessSnapshot {
     workspaceId,
     people: new Map(),
     roles: new Map(),
+    work: new Map(),
     scopeOfType: { OWNER: "workspace", ADMIN: "workspace", MEMBER: "none", GUEST: "none" },
+    workOfType: {
+      OWNER: workScopesOf(BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities),
+      ADMIN: workScopesOf(BUILT_IN_ROLE_DEFAULTS.ADMIN.capabilities),
+      MEMBER: workScopesOf(null),
+      GUEST: workScopesOf(null),
+    },
     teams: new Map(),
     projectsOf: new Map(),
     grants: [],
@@ -107,11 +123,44 @@ export function factsOf(snapshot: AccessSnapshot, userId: string): ProjectFacts 
   };
 }
 
+/**
+ * The rights of one person for tasks, projects and sections, from the same roles as `factsOf` (spec 088). The snapshot has
+ * to be loaded with `right`, otherwise what a team adds is missing. Null for somebody who is no active member.
+ */
+export function workPersonOf(snapshot: AccessSnapshot, userId: string): WorkPerson | null {
+  const person = snapshot.people.get(userId);
+  if (person === undefined) return null;
+  const none = workScopesOf(null);
+  let scopes = person.roleId === null ? snapshot.workOfType[person.type] : (snapshot.work.get(person.roleId) ?? none);
+  const teammates = new Set<string>();
+  for (const team of snapshot.teams.values()) {
+    if (!team.userIds.has(userId)) continue;
+    if (team.roleId !== null) scopes = widestScopes(scopes, snapshot.work.get(team.roleId) ?? none);
+    for (const mate of team.userIds) if (mate !== userId && snapshot.people.has(mate)) teammates.add(mate);
+  }
+  for (const held of snapshot.agency.values()) {
+    for (const entry of held) {
+      if (entry.userId === userId) scopes = widestScopes(scopes, snapshot.work.get(entry.roleId) ?? none);
+    }
+  }
+  return { userId, isWorkspaceOwner: person.type === "OWNER", scopes, teammates };
+}
+
+function keepRole(snapshot: AccessSnapshot, roleId: string, capabilities: unknown): void {
+  snapshot.roles.set(roleId, projectScopeOf(capabilities));
+  snapshot.work.set(roleId, workScopesOf(capabilities));
+}
+
 type LoadOptions = {
   /** Only these people (and, where their setting is "team", what teammates open to them). Everybody when left out. */
   userIds?: readonly string[];
   /** Also members of deleted projects, for the bin. */
   withDeletedProjects?: boolean;
+  /**
+   * Also what decides about this right (spec 088): teams and their roles, unless the person's own role already reaches
+   * everything. Without it `workPersonOf` knows the own role only.
+   */
+  right?: WorkRight;
   /**
    * Load everything, also for people whose own role already opens all projects. The daily use leaves it out and is done
    * after one query for them.
@@ -130,12 +179,20 @@ export async function loadAccessSnapshot(
   // ─── The people and their own roles ───────────────────────────────────────
   const members = await loadMembers(db, workspaceId, only);
   for (const member of members) {
-    snapshot.people.set(member.userId, { type: member.role, roleId: member.roleId });
-    if (member.roleId !== null) snapshot.roles.set(member.roleId, projectScopeOf(member.capabilities));
+    snapshot.people.set(member.userId, personOf(member));
+    if (member.roleId !== null) keepRole(snapshot, member.roleId, member.capabilities);
   }
   if (members.length === 0) return snapshot;
+  const { right } = options;
   const undecided = members.filter(
-    (member) => member.role !== "OWNER" && !(member.roleId !== null && snapshot.roles.get(member.roleId) === "workspace"),
+    ({ role, roleId }) =>
+      role !== "OWNER" &&
+      !(
+        roleId !== null &&
+        snapshot.roles.get(roleId) === "workspace" &&
+        // A guest changes nothing, whatever a role says.
+        (right === undefined || role === "GUEST" || snapshot.work.get(roleId)?.[right] === "workspace")
+      ),
   );
   if (options.complete !== true && undecided.length === 0) return snapshot;
 
@@ -166,33 +223,43 @@ export async function loadAccessSnapshot(
     snapshot.scopeOfType[type] =
       (stored === undefined ? null : projectScopeOf(stored.capabilities)) ??
       capabilityToScope(BUILT_IN_ROLE_DEFAULTS[type].capabilities.view_projects);
+    snapshot.workOfType[type] = workScopesOf(stored?.capabilities ?? BUILT_IN_ROLE_DEFAULTS[type].capabilities);
   }
   for (const team of teams) {
     snapshot.teams.set(team.id, { roleId: team.roleId, userIds: new Set(team.userIds) });
-    if (team.roleId !== null) snapshot.roles.set(team.roleId, projectScopeOf(team.capabilities));
+    if (team.roleId !== null) keepRole(snapshot, team.roleId, team.capabilities);
   }
   snapshot.grants = grants;
   for (const row of memberships) snapshot.projectsOf.set(row.userId, new Set(row.projectIds));
 
-  // ─── Teammates, only for somebody who sees their projects ─────────────────
+  // ─── Teammates, only for somebody whose setting or right is "team" ────────
   if (only === undefined) return snapshot;
-  if (options.complete !== true && !members.some(({ userId }) => factsOf(snapshot, userId)?.scope === "team")) return snapshot;
+  const seesTheirs = options.complete === true || members.some(({ userId }) => factsOf(snapshot, userId)?.scope === "team");
+  const changesTheirs = right !== undefined && members.some(({ userId }) => workPersonOf(snapshot, userId)?.scopes[right] === "team");
+  if (!seesTheirs && !changesTheirs) return snapshot;
   const mates = [...new Set(teams.flatMap((team) => team.userIds))].filter((userId) => !snapshot.people.has(userId));
   if (mates.length === 0) return snapshot;
   const [activeMates, matesProjects] = await Promise.all([
     // They count only while they are active members themselves.
     loadMembers(db, workspaceId, mates),
-    loadProjectsOf(db, wanted, mates),
+    seesTheirs ? loadProjectsOf(db, wanted, mates) : [],
   ]);
-  for (const mate of activeMates) snapshot.people.set(mate.userId, { type: mate.role, roleId: mate.roleId });
+  for (const mate of activeMates) snapshot.people.set(mate.userId, personOf(mate));
   for (const row of matesProjects) snapshot.projectsOf.set(row.userId, new Set(row.projectIds));
   return snapshot;
 }
 
+type LoadedMember = { userId: string; role: MemberType; roleId: string | null; roleName: string | null; roleBuiltIn: boolean | null; capabilities: unknown };
+
+function personOf({ role, roleId, roleName, roleBuiltIn }: LoadedMember) {
+  const workspaceRole = roleName === null ? null : { name: roleName, isBuiltIn: roleBuiltIn === true };
+  return { type: role, roleId, administrator: administers({ role, workspaceRole }) };
+}
+
 /** Active members of a live workspace, with the content of their role. */
 function loadMembers(db: Db, workspaceId: string, userIds: string[] | undefined) {
-  return db.$queryRaw<{ userId: string; role: MemberType; roleId: string | null; capabilities: unknown }[]>(Prisma.sql`
-    SELECT m."userId", m."role"::text AS "role", m."roleId", r."capabilities"
+  return db.$queryRaw<LoadedMember[]>(Prisma.sql`
+    SELECT m."userId", m."role"::text AS "role", m."roleId", r."name" AS "roleName", r."isBuiltIn" AS "roleBuiltIn", r."capabilities"
     FROM "WorkspaceMember" m
     JOIN "Workspace" w ON w."id" = m."workspaceId" AND w."deletedAt" IS NULL
     JOIN "User" u ON u."id" = m."userId" AND u."deletedAt" IS NULL
@@ -262,6 +329,7 @@ async function loadAgencyRoles(db: Db, snapshot: AccessSnapshot, userIds: string
   const grants = await db.$queryRaw<{ id: string; agencyCompanyId: string; roleMappings: unknown }[]>(Prisma.sql`
     SELECT g."id", g."agencyCompanyId", g."roleMappings"
     FROM "CompanyAccessGrant" g JOIN "Workspace" w ON w."id" = g."workspaceId"
+    JOIN "Company" c ON c."id" = g."agencyCompanyId" AND c."deletedAt" IS NULL
     WHERE g."workspaceId" = ${snapshot.workspaceId} AND g."revokedAt" IS NULL AND w."companyId" <> g."agencyCompanyId"`);
   if (grants.length === 0) return;
   const [employees, held] = await Promise.all([
@@ -285,5 +353,5 @@ async function loadAgencyRoles(db: Db, snapshot: AccessSnapshot, userIds: string
   const missing = [...targets].filter((roleId) => !snapshot.roles.has(roleId));
   if (missing.length === 0) return;
   const roles = await db.workspaceRole.findMany({ where: { id: { in: missing } }, select: { id: true, capabilities: true } });
-  for (const role of roles) snapshot.roles.set(role.id, projectScopeOf(role.capabilities));
+  for (const role of roles) keepRole(snapshot, role.id, role.capabilities);
 }

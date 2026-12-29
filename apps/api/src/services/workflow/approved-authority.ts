@@ -6,3 +6,8 @@
 // This file has no imports, so services can take the type without depending on the action registry.
 
 export type ApprovedAuthority = { kind: "approved-workflow"; approvalId: string };
+
+/** What to ask for a write: the right, or only that the thing is open to the owner when an admin approved the step. */
+export function unlessApproved<Right extends string>(right: Right, authority: ApprovedAuthority | undefined): Right | "take_part" {
+  return authority === undefined ? right : "take_part";
+}

@@ -11,7 +11,8 @@ import { recordsToCsv, downloadCsv, buildRelationLabelLookup } from "../../../..
 import { columnsOfView, rowsOfView } from "@axon/shared-types";
 import { ImportCsvDialog } from "../../../../../../src/components/base/ImportCsvDialog";
 import { ShareViewDialog } from "../../../../../../src/components/base/ShareViewDialog";
-import { useMe, useMemberNames, useWorkspaces, useWorkspaceMembers } from "../../../../../../src/hooks/useWorkspace";
+import { useMe, useMemberNames, useWorkspaces } from "../../../../../../src/hooks/useWorkspace";
+import { useMyCapabilities } from "../../../../../../src/hooks/useCapabilities";
 import { DeleteTableSection } from "../../../../../../src/components/base/DeleteTableSection";
 import {
   useBaseTable,
@@ -38,6 +39,8 @@ import {
 } from "../../../../../../src/hooks/useBaseViews";
 import { ViewSwitcher } from "../../../../../../src/components/base/ViewSwitcher";
 import { ViewRenderer } from "../../../../../../src/components/base/ViewRenderer";
+import { useFormPublishing } from "../../../../../../src/hooks/usePublishedForms";
+import { Refused } from "../../../../../../src/components/access/ViewOnly";
 import { ViewSettingsPanel } from "../../../../../../src/components/base/ViewSettingsPanel";
 import { RecordDetailDrawer } from "../../../../../../src/components/base/RecordDetailDrawer";
 import { EntitySettingsDialog } from "../../../../../../src/components/ui/EntitySettingsDialog";
@@ -56,10 +59,7 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
   const memberNames = useMemberNames(workspaceId);
   // Our own user id (useUser gives the sign-in provider's id on the cloud).
   const { data: me } = useMe();
-  const { data: workspaceMembers = [] } = useWorkspaceMembers(workspaceId);
-  const myMember = workspaceMembers.find((m) => m.userId === me?.id);
-  const canDeleteTable =
-    myMember?.role === "OWNER" || myMember?.role === "ADMIN";
+  const { administrator } = useMyCapabilities(workspaceId);
 
   const { data: table, isLoading: tableLoading, error: tableError } = useBaseTable(params.tableId);
   const { data: recordsPage } = useBaseRecords(params.tableId);
@@ -87,6 +87,7 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
   const updateView = useUpdateBaseView(workspaceId ?? "");
   const deleteView = useDeleteBaseView(workspaceId ?? "");
   const duplicateView = useDuplicateBaseView(workspaceId ?? "");
+  const publishing = useFormPublishing(workspaceId, params.viewId);
 
   const [openRecord, setOpenRecord] = useState<ProjectedRecord | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -239,6 +240,8 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
             router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/data/${params.tableId}`);
           }
         }}
+        mayDelete={(v) => administrator || v.createdById === me?.id}
+        maySetPrivacy={(v) => v.createdById === me?.id}
         onDuplicate={(viewId) => duplicateView.mutate(viewId)}
         onTogglePrivacy={(v) =>
           updateView.mutate({
@@ -277,15 +280,16 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
         >
           Import CSV
         </button>
-        <button
+        <Refused reason={administrator ? undefined : "Only an owner or an admin can share a view."}><button
           ref={shareButtonRef}
           type="button"
+          disabled={!administrator}
           onClick={() => setShareOpen(true)}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2 text-xs font-medium"
-          title="Share this view via a public read-only link"
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-border text-text-muted hover:text-text hover:bg-surface-2 text-xs font-medium disabled:opacity-50"
+          title={administrator ? "Share this view via a public read-only link" : undefined}
         >
           Share
-        </button>
+        </button></Refused>
         <button
           ref={viewSettingsButtonRef}
           type="button"
@@ -472,6 +476,7 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
         onSave={async ({ config }) => {
           await updateView.mutateAsync({ viewId: view.id, patch: { config } });
         }}
+        publishing={publishing}
       />
 
       <EntitySettingsDialog
@@ -494,7 +499,7 @@ export default function TableViewPage(props: { params: Promise<{ workspaceSlug: 
             tableId={params.tableId}
             tableName={table.name}
             recordCount={recordsPage && !recordsPage.nextCursor ? recordsPage.items.length : undefined}
-            canDelete={canDeleteTable}
+            canDelete={administrator}
             onClose={() => setTableSettingsOpen(false)}
           />
       </EntitySettingsDialog>

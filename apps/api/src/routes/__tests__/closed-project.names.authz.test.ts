@@ -22,7 +22,7 @@ proveNaming({
     [/^POST \/workspaces\/:workspaceId\/(whiteboards-library|diagrams-library|reports)$/, "makes a new thing outside every project"],
     [/^POST \/(reports\/:reportId\/(data|export\/csv)|workspaces\/:workspaceId\/pages\/search\/advanced)$/, "only reads: closed-project.leak.test.ts"],
     [/^\w+ \/reports\//, "stores what to count; each figure asks the rule when it is made and when it is read"],
-    [/^\w+ \/workflows\/:workflowId\/(rules|approvals|runs)\//, "a switch of the workflow, which stays in its list"],
+    [/^\w+ \/workflows\/:workflowId\/(rules|approvals|runs|addresses)\//, "a switch or an address of the workflow, which stays in its list"],
     [/^\w+ \/integrations\/google\//, "Google Sheets is not set up in a test; it writes into tables"],
     [/^\w+ \/integrations\//, "names what another program sends, no project"],
     [/^\w+ \/webhook-(endpoints|subscriptions)/, "each delivery is asked when it is made: closed-project.live.leak.test.ts"],

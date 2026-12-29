@@ -54,6 +54,18 @@ export async function resolveDataDependencies(
   return result.data;
 }
 
+/** The tables among the declared ones that this person may not open. */
+export async function closedTables(
+  prisma: PrismaClient,
+  callerUserId: string,
+  dataDependencies: FormulaDataDependency[] | null | undefined,
+): Promise<ReadonlySet<string>> {
+  const lookups = (dataDependencies ?? []).slice(0, FORMULA_DATA_ACCESS_CONFIG.maxLookups);
+  const tableIds = [...new Set(lookups.map((dep) => dep.tableId))];
+  const opens = await Promise.all(tableIds.map((tableId) => canAccessTable(prisma, callerUserId, tableId)));
+  return new Set(tableIds.filter((_, index) => !opens[index]));
+}
+
 /**
  * Caller-scoped data resolution with optional fail-closed semantics (API path).
  * When `failClosed` is true, the first inaccessible lookup returns FORBIDDEN.
@@ -62,7 +74,7 @@ export async function resolveDataDependenciesResult(
   prisma: PrismaClient,
   callerUserId: string,
   dataDependencies: FormulaDataDependency[] | null | undefined,
-  options?: { failClosed?: boolean },
+  options?: { failClosed?: boolean; /** Asked already with `closedTables`. */ closed?: ReadonlySet<string> },
 ): Promise<ResolveDataResult> {
   const resolved: Record<string, unknown> = Object.create(null);
   if (!dataDependencies || dataDependencies.length === 0) {
@@ -71,11 +83,11 @@ export async function resolveDataDependenciesResult(
 
   const failClosed = options?.failClosed === true;
   const lookups = dataDependencies.slice(0, FORMULA_DATA_ACCESS_CONFIG.maxLookups);
+  const closed = options?.closed ?? (await closedTables(prisma, callerUserId, lookups));
   let totalRows = 0;
 
   for (const dep of lookups) {
-    const hasAccess = await canAccessTable(prisma, callerUserId, dep.tableId);
-    if (!hasAccess) {
+    if (closed.has(dep.tableId)) {
       if (failClosed) {
         return {
           ok: false,

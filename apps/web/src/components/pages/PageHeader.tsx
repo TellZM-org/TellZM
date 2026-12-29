@@ -6,6 +6,7 @@ import {
   Share2, History, MoreHorizontal, Copy, FolderInput, Trash2,
   Download, ChevronRight, Globe, Lock, Archive, Users, Shield, X, Settings,
 } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useUpdatePage, useDeletePage, useDuplicatePage, useMovePage, usePages, usePagePermissions, useGrantPermission, useRevokePermission } from "../../hooks/usePages";
 import { useIsGuest, useMe, useWorkspaceBySlug, useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { EntitySettingsDialog } from "../ui/EntitySettingsDialog";
@@ -46,6 +47,11 @@ const PERMISSION_LEVELS = [
   { value: "edit", label: "Can edit" },
   { value: "full", label: "Full access" },
 ];
+
+/** The address stands there only for people who may see it. */
+function withAddress(user: { name: string | null; email: string }): string {
+  return user.name?.trim() && user.email ? `${user.name.trim()} (${user.email})` : personName(user);
+}
 
 export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, saveState, peers }: Props) {
   const router = useRouter();
@@ -206,8 +212,7 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
     (userId: string) => {
       const m = workspaceMembers.find((row) => row.userId === userId);
       if (!m) return userId;
-      const name = m.user.name?.trim();
-      return name ? `${name} (${m.user.email})` : m.user.email;
+      return withAddress(m.user);
     },
     [workspaceMembers],
   );
@@ -477,14 +482,14 @@ export function PageHeader({ page, workspaceSlug, breadcrumbs = [], readOnly, sa
                         type="button"
                         onClick={() => {
                           setShareUserId(m.userId);
-                          setShareQuery(m.user.name?.trim() ? `${m.user.name} (${m.user.email})` : m.user.email);
+                          setShareQuery(withAddress(m.user));
                         }}
                         className={`w-full text-left px-3 py-2 text-sm hover:bg-surface-2 ${
                           shareUserId === m.userId ? "bg-surface-2 text-accent" : "text-text"
                         }`}
                       >
-                        <span className="block truncate">{m.user.name ?? m.user.email}</span>
-                        {m.user.name && (
+                        <span className="block truncate">{personName(m.user)}</span>
+                        {m.user.name && m.user.email && (
                           <span className="block text-xs text-text-muted truncate">{m.user.email}</span>
                         )}
                       </button>

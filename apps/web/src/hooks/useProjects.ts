@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api-client";
+import { capabilityKeys } from "./useCapabilities";
 import { useSpaceMutation } from "./useSpaces";
 
 type Project = {
@@ -78,6 +79,8 @@ export function useCreateProject(workspaceId: string) {
       color?: string;
     }) => api.post<Project>(`/workspaces/${workspaceId}/projects`, data),
     onSuccess: () => {
+      // The new project is mine: "own" and "team" are asked with the list of my projects (spec 088).
+      void qc.invalidateQueries({ queryKey: capabilityKeys.mine(workspaceId) });
       void qc.invalidateQueries({ queryKey: ["projects", workspaceId] });
     },
   });
@@ -98,6 +101,7 @@ export function useCreateSpaceProject(spaceId: string, workspaceId: string | und
     mutationFn: (data: { name: string }) =>
       api.post<Project>(`/workspaces/${workspaceId}/projects`, { name: data.name, spaceId }),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: capabilityKeys.mine(workspaceId ?? "") });
       void qc.invalidateQueries({ queryKey: ["space-projects", spaceId] });
       void qc.invalidateQueries({ queryKey: ["projects", workspaceId] });
     },

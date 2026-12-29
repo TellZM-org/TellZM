@@ -26,10 +26,12 @@ function buildApp(stub: Stub) {
   const prismaStub = {
     workspace: {
       findUnique: async () => ({ id: "ws1", timezone: stub.workspaceTimezone ?? "UTC" }),
+      findFirst: async () => null,
     },
     workspaceMember: {
-      findUnique: async () => stub.member,
+      findUnique: async () => stub.member && { ...stub.member, workspaceRole: { id: "r1", name: "Member", capabilities: {} }, workspace: { deletedAt: null }, user: { deletedAt: null } },
     },
+    teamMember: { findMany: async () => [] },
     // The people of the workspace, for the access rule: an owner sees every project.
     $queryRaw: async () => (stub.member?.isActive ? [{ userId: "u1", role: "OWNER", roleId: null, capabilities: null }] : []),
     task: { findMany: async () => [], groupBy: async () => [] },

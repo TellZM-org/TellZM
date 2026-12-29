@@ -3,8 +3,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import Fastify from "fastify";
 import workspaceCaptchaSettingsRoute from "../workspace-captcha-settings.route.js";
 
-vi.mock("../../services/process/permissions.js", () => ({
-  isWorkspaceAdmin: vi.fn(),
+vi.mock("../../services/administrators.js", () => ({
+  refuseWithoutRight: vi.fn(),
 }));
 
 vi.mock("../../services/base/workspace-captcha.service.js", () => ({
@@ -12,7 +12,7 @@ vi.mock("../../services/base/workspace-captcha.service.js", () => ({
   updateWorkspaceCaptchaSettings: vi.fn(),
 }));
 
-import { isWorkspaceAdmin } from "../../services/process/permissions.js";
+import { refuseWithoutRight } from "../../services/administrators.js";
 import {
   getWorkspaceCaptchaSettings,
   updateWorkspaceCaptchaSettings,
@@ -42,7 +42,7 @@ function buildApp() {
 
 describe("GET /workspaces/:workspaceId/captcha-settings", () => {
   beforeEach(() => {
-    vi.mocked(isWorkspaceAdmin).mockReset();
+    vi.mocked(refuseWithoutRight).mockReset();
     vi.mocked(getWorkspaceCaptchaSettings).mockReset();
     vi.mocked(updateWorkspaceCaptchaSettings).mockReset();
   });
@@ -54,8 +54,8 @@ describe("GET /workspaces/:workspaceId/captcha-settings", () => {
     await app.close();
   });
 
-  it("returns 403 for non-admin", async () => {
-    vi.mocked(isWorkspaceAdmin).mockResolvedValue(false);
+  it("returns 403 without the right to change settings", async () => {
+    vi.mocked(refuseWithoutRight).mockResolvedValue({ error: "FORBIDDEN", message: "No" });
     const app = buildApp();
     const r = await app.inject({
       method: "GET",
@@ -67,7 +67,7 @@ describe("GET /workspaces/:workspaceId/captcha-settings", () => {
   });
 
   it("returns DTO for admin", async () => {
-    vi.mocked(isWorkspaceAdmin).mockResolvedValue(true);
+    vi.mocked(refuseWithoutRight).mockResolvedValue(null);
     vi.mocked(getWorkspaceCaptchaSettings).mockResolvedValue({
       ...defaultDto,
       provider: "turnstile",
@@ -93,13 +93,13 @@ describe("GET /workspaces/:workspaceId/captcha-settings", () => {
 
 describe("PUT /workspaces/:workspaceId/captcha-settings", () => {
   beforeEach(() => {
-    vi.mocked(isWorkspaceAdmin).mockReset();
+    vi.mocked(refuseWithoutRight).mockReset();
     vi.mocked(getWorkspaceCaptchaSettings).mockReset();
     vi.mocked(updateWorkspaceCaptchaSettings).mockReset();
   });
 
   it("returns 400 when enable-without-keys validation fails", async () => {
-    vi.mocked(isWorkspaceAdmin).mockResolvedValue(true);
+    vi.mocked(refuseWithoutRight).mockResolvedValue(null);
     vi.mocked(updateWorkspaceCaptchaSettings).mockResolvedValue({
       error: "VALIDATION_ERROR",
       message: "provider keys required to enable",
@@ -118,7 +118,7 @@ describe("PUT /workspaces/:workspaceId/captcha-settings", () => {
   });
 
   it("returns updated DTO for admin", async () => {
-    vi.mocked(isWorkspaceAdmin).mockResolvedValue(true);
+    vi.mocked(refuseWithoutRight).mockResolvedValue(null);
     vi.mocked(updateWorkspaceCaptchaSettings).mockResolvedValue({
       data: {
         provider: "turnstile",

@@ -9,6 +9,7 @@ import { generateToken } from "../../services/data-table-api/keygen.js";
 import { createFormulaApiKeyForTests } from "../../services/formula/formula-api-key.service.js";
 import { createRecord } from "../../services/base/base-record.service.js";
 import { touchTableVersion } from "../../services/base/table-version.js";
+import { loadFormulaForRun, runPublishedFormula } from "../../services/formula/formula-run.service.js";
 import { purgeFormulaCache } from "../../services/formula/formula.service.js";
 import type { FastifyRequest } from "fastify";
 
@@ -477,6 +478,37 @@ describe("POST /formula-apis/:token/run", () => {
     });
     expect(res.statusCode).toBe(403);
     expect(res.json().error.code).toBe("FORBIDDEN");
+    await app.close();
+  });
+
+  it("a stored result goes only to people who open the same tables (spec 088)", async () => {
+    const redis = fakeRedis();
+    const dataDependencies = [{ alias: "items", tableId }];
+    const { id, token } = await createPublishedFormula({
+      template: `{# axon:data ${JSON.stringify(dataDependencies)} #}{{ items | length }}`,
+      readsPlatformData: true,
+      dataDependencies,
+      accessMode: "authenticated",
+      declaredInputs: [],
+    });
+    const { secret } = await createFormulaApiKeyForTests(prisma, id, outsiderId);
+    const app = await buildPublicApp(redis);
+    const run = () =>
+      app.inject({ method: "POST", url: `/formula-apis/${token}/run`, headers: { authorization: `Bearer ${secret}` }, payload: { variables: {} } });
+    const shown = async (callerUserId: string) => {
+      const endpoint = await loadFormulaForRun(prisma, id);
+      const result = await runPublishedFormula(prisma, endpoint!, {}, { source: "page", callerUserId, redis });
+      return "data" in result && result.data && "cacheStatus" in result.data ? [result.data.output, result.data.cacheStatus] : result;
+    };
+
+    expect((await run()).statusCode).toBe(200);
+    expect(await shown(editorId)).toEqual(["1", "HIT"]);
+
+    // The maker of the key is a guest now, and guests see no tables.
+    await prisma.workspaceMember.updateMany({ where: { userId: outsiderId }, data: { role: "GUEST" } });
+    expect((await run()).statusCode).toBe(403);
+    expect(await shown(outsiderId)).toEqual(["0", "MISS"]);
+    expect(await shown(editorId)).toEqual(["1", "HIT"]);
     await app.close();
   });
 

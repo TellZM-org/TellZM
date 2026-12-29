@@ -152,6 +152,8 @@ export function GtdTableView({ workspaceSlug }: Props) {
           availableDateFields={dateFields}
           onCreate={handleCreateView}
           onDelete={(viewId) => deleteView.mutate(viewId)}
+          mayDelete={() => true}
+          maySetPrivacy={() => true}
           onDuplicate={(viewId) => duplicateView.mutate(viewId)}
           onTogglePrivacy={(view) =>
             updateView.mutate({

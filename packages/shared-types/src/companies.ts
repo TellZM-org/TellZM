@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ConfirmAccessLossSchema } from "./project-access.js";
 import { storedFileAddressSchema } from "./file-url.js";
 
 // Company parent entity. A Company owns one or more Workspaces and groups
@@ -73,10 +74,24 @@ export const AddCompanyMemberSchema = z.object({
 });
 export type AddCompanyMemberInput = z.output<typeof AddCompanyMemberSchema>;
 
+/** `error.details` of a 409 `LEAVES_WORKSPACES`, and of `LAST_OWNER`: the workspaces that somebody leaves with the company. */
+export type LeavesWorkspaces = {
+  /** `becomesYours`: the person is its only owner, and the owner of the company who removes them becomes the owner. */
+  workspaces: { id: string; name: string; becomesYours?: true }[];
+  /** Repeated as `confirmWorkspaces`, so that exactly the list that was shown is what happens. */
+  fingerprint: string;
+};
+
+/** Confirms that somebody leaves a company: in the body, for DELETE in the query. */
+export const ConfirmLeavingSchema = ConfirmAccessLossSchema.extend({
+  confirmWorkspaces: z.string().min(1).max(128).optional(),
+});
+export type ConfirmLeavingInput = z.output<typeof ConfirmLeavingSchema>;
+
 export const UpdateCompanyMemberSchema = z.object({
   role: CompanyMemberRoleSchema.optional(),
   isActive: z.boolean().optional(),
-});
+}).merge(ConfirmLeavingSchema);
 export type UpdateCompanyMemberInput = z.output<typeof UpdateCompanyMemberSchema>;
 
 /**

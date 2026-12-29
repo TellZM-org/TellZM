@@ -7,6 +7,7 @@ import { DndContext, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { personName } from "../../../../../../src/lib/person-name";
 import { useTaskHierarchy } from "../../../../../../src/components/tasks/useTaskHierarchy";
 import { flattenProjectTree, type ProjectTreeNode } from "../../../../../../src/lib/project-tree";
 import { useProjectTasks, useUpdateTask, useCreateTask } from "../../../../../../src/hooks/useTasks";
@@ -14,14 +15,15 @@ import { useSections } from "../../../../../../src/hooks/useProjects";
 import { useSectionReorder, useSectionReparent, computeSectionReorder } from "../../../../../../src/hooks/useSectionReorder";
 import { useCustomFields } from "../../../../../../src/hooks/useCustomFields";
 import { useWorkspaceBySlug, useWorkspaceMembers } from "../../../../../../src/hooks/useWorkspace";
-import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
+import { ViewOnly, useRights } from "../../../../../../src/components/access/ViewOnly";
+import { useToast } from "../../../../../../src/components/ui/Toast";
 import { TaskDetailPanel } from "../../../../../../src/components/tasks/TaskDetailPanel";
 import { SectionDetailPanel } from "../../../../../../src/components/sections/SectionDetailPanel";
 import FieldValueEditor from "../../../../../../src/components/custom-fields/FieldValueEditor";
 import ColumnSettings from "../../../../../../src/components/views/ColumnSettings";
 import { ChecklistQuickAction } from "../../../../../../src/components/tasks/ChecklistQuickAction";
 import { ExportOptionsDialog, type ExportOptions } from "../../../../../../src/components/tasks/ExportOptionsDialog";
-import { api } from "../../../../../../src/lib/api-client";
+import { api, errorText } from "../../../../../../src/lib/api-client";
 import { MemberPicker } from "../../../../../../src/components/ui/MemberPicker";
 import {
   exportTasksToXlsx,
@@ -42,6 +44,8 @@ type Task = {
   title: string;
   status: string;
   priority: string;
+  /** Undefined when the answer does not say it: then nobody knows whose the task is. */
+  creatorId: string | undefined;
   assigneeId: string | null;
   dueDate: string | null;
   startDate: string | null;
@@ -162,12 +166,14 @@ function SortableSectionRow({
   kind,
   parentSectionId,
   bg,
+  mayMove,
   children,
 }: {
   sectionId: string;
   kind: "section" | "milestone";
   parentSectionId: string | null;
   bg: string;
+  mayMove: boolean;
   children: (args: {
     dragHandleProps: React.HTMLAttributes<HTMLButtonElement>;
   }) => React.ReactNode;
@@ -175,7 +181,7 @@ function SortableSectionRow({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({
       id: sectionId,
-      disabled: useViewOnly(),
+      disabled: { draggable: !mayMove, droppable: false },
       // Tag the draggable so the parent DndContext can dispatch correctly
       // when this row is *active* (being dragged) OR *over* (a task is being
       // dropped onto this section row).
@@ -202,19 +208,19 @@ function SortableSectionRow({
 
 function SortableRow({
   taskId,
-  showHandle,
+  mayMove,
   depth,
   children,
 }: {
   taskId: string;
-  showHandle: boolean;
+  mayMove: boolean;
   depth: number;
   children: (args: {
     dragHandleProps: React.HTMLAttributes<HTMLButtonElement>;
   }) => React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: taskId, disabled: useViewOnly() || !showHandle, data: { type: "task" } });
+    useSortable({ id: taskId, disabled: { draggable: !mayMove, droppable: false }, data: { type: "task" } });
   const bg = DEPTH_ROW_COLORS[Math.min(depth, DEPTH_ROW_COLORS.length - 1)];
   return (
     <tr
@@ -237,7 +243,9 @@ function SortableRow({
 
 export default function TableView(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
   const params = use(props.params);
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
+  const mayManageSections = rights.mayManageSections(params.projectId).allowed;
+  const { toast } = useToast();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const openTask = useCallback((id: string) => setSelectedTaskId(id), []);
   const [editingSection, setEditingSection] = useState<{
@@ -304,6 +312,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
           title: (t["title"] as string) ?? "",
           status: (t["status"] as string) ?? "todo",
           priority: (t["priority"] as string) ?? "NONE",
+          creatorId: t["creatorId"] as string | undefined,
           assigneeId: (t["assigneeId"] as string | null) ?? null,
           dueDate: (t["dueDate"] as string | null) ?? null,
           startDate: (t["startDate"] as string | null) ?? null,
@@ -314,7 +323,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
           sortOrder: (t["sortOrder"] as number | null) ?? 0,
           createdAt: (t["createdAt"] as string | null) ?? null,
           updatedAt: (t["updatedAt"] as string | null) ?? null,
-          assigneeName: assignee?.name ?? assignee?.email ?? null,
+          assigneeName: assignee ? personName(assignee) : null,
           tagLabels: tagsField
             .map((tt) => tt?.tag?.name ?? "")
             .filter((x): x is string => x.length > 0),
@@ -467,11 +476,11 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
           isMilestone: created.isMilestone,
           parentSectionId: created.parentSectionId,
         });
-      } catch {
-        // ignore — toast handled by api client
+      } catch (err) {
+        toast("error", errorText(err, "The section could not be added."));
       }
     },
-    [params.projectId, queryClient],
+    [params.projectId, queryClient, toast],
   );
 
   const addSection = useCallback(
@@ -494,12 +503,14 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
           isMilestone: created.isMilestone,
           parentSectionId: created.parentSectionId,
         });
-      } catch {
-        // ignore — toast handled by api client
+      } catch (err) {
+        toast("error", errorText(err, "The section could not be added."));
       }
     },
-    [params.projectId, queryClient],
+    [params.projectId, queryClient, toast],
   );
+
+  const tellNotAdded = (err: unknown) => toast("error", errorText(err, "The task could not be added."));
 
   // Positional inserter (used by hover affordances between rows).
   // Computes a fractional sortOrder so the new task lands between `prev` and
@@ -526,10 +537,11 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
         sortOrder = prevSort + 1000;
       }
     } else {
-      // Section/milestone header — insert at top of its section.
-      sectionId = prev.id === "__no_section__" ? undefined : prev.id;
+      // Section/milestone header — insert at top of its section. The id of the row has a prefix, its data has not.
+      const header = prev.data as { id: string };
+      sectionId = header.id === "__no_section__" ? undefined : header.id;
       const sectionTasks = tasks.filter(
-        (t) => (t.subSectionId ?? t.sectionId ?? "__no_section__") === prev.id,
+        (t) => (t.subSectionId ?? t.sectionId ?? "__no_section__") === header.id,
       );
       const minSort =
         sectionTasks.length > 0
@@ -540,7 +552,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
 
     createTask.mutate(
       { title: "New task", sectionId, sortOrder },
-      { onSuccess: (task) => setSelectedTaskId(task.id) },
+      { onSuccess: (task) => setSelectedTaskId(task.id), onError: tellNotAdded },
     );
   };
 
@@ -586,7 +598,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
     (id: string | null): string => {
       if (!id) return "";
       const m = members.find((mm) => mm.userId === id || mm.user.id === id);
-      return m ? m.user.name ?? m.user.email : "Somebody";
+      return m ? personName(m.user) : "Somebody";
     },
     [members],
   );
@@ -817,8 +829,9 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
     }
   }, [customValueMap]);
 
-  const isEditable = (col: ColumnState): boolean => {
-    if (isViewOnly) return false;
+  const mayEditTask = (task: Task) => rights.mayEditTask(task, taskById);
+  const isEditable = (task: Task, col: ColumnState): boolean => {
+    if (!mayEditTask(task).allowed) return false;
     if (col.type === "custom") return true;
     return ["title", "status", "priority", "assigneeId", "sectionId", "subSectionId", "dueDate", "startDate"].includes(
       col.key,
@@ -826,7 +839,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
   };
 
   const startEdit = (task: Task, col: ColumnState) => {
-    if (!isEditable(col)) return;
+    if (!isEditable(task, col)) return;
     setEditingCell({ taskId: task.id, field: col.key });
     setEditValue(getRawValue(task, col));
   };
@@ -850,13 +863,16 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
   };
 
   const commitCustomEdit = async (taskId: string, fieldId: string, value: unknown) => {
-    setCustomValueMap((prev) => ({ ...prev, [`${taskId}:${fieldId}`]: value }));
+    const key = `${taskId}:${fieldId}`;
+    const before = customValueMap[key];
+    setCustomValueMap((prev) => ({ ...prev, [key]: value }));
     try {
       await api.patch(`/custom-fields/${fieldId}/values`, {
         values: [{ taskId, value }],
       });
-    } catch {
-      /* silent */
+    } catch (err) {
+      setCustomValueMap((prev) => (Object.is(prev[key], value) ? { ...prev, [key]: before } : prev));
+      toast("error", errorText(err, "The value could not be saved."));
     }
     setEditingCell(null);
   };
@@ -1061,7 +1077,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
       case "assigneeId":
         return (
           <MemberPicker
-            members={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email, avatarUrl: null }))}
+            members={members.map((m) => ({ userId: m.userId, name: personName(m.user), avatarUrl: null }))}
             value={task.assigneeId}
             onChange={(userId) => commitBuiltinEdit(task.id, "assigneeId", userId ?? "")}
             projectId={params.projectId}
@@ -1237,7 +1253,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                 );
               })}
               <th className="px-3 py-2">
-                {!isViewOnly && (
+                {!rights.isGuest && (
                   <button
                     type="button"
                     onClick={() => setShowColumnsPanel(true)}
@@ -1355,7 +1371,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                 {renderNodes.map((node, nodeIdx) => {
                   const nextNode = renderNodes[nodeIdx + 1];
                   const totalColsForInserter = visibleColumns.length + 3 + (hierarchyActive ? 1 : 0);
-                  const inserter = isViewOnly ? null : (
+                  const inserter = !rights.mayCreateTask.allowed ? null : (
                     <tr key={`${node.id}-inserter`} className="group/inserter">
                       <td colSpan={totalColsForInserter} className="p-0 h-1.5 relative">
                         <button
@@ -1390,14 +1406,15 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                       : "rgba(124, 111, 247, 0.14)";
                     // __no_section__ is a synthetic pseudo-section without a
                     // real DB row — it can't be reordered or dropped onto.
-                    const canDrag = node.id !== "__no_section__";
+                    const isRealSection = s.id !== "__no_section__";
+                    const canDrag = isRealSection;
                     const sectionRowContent = ({ dragHandleProps }: { dragHandleProps: React.HTMLAttributes<HTMLButtonElement> }) => (
                         <td colSpan={totalCols} className="px-3 py-2">
                           <div
                             className="flex items-center gap-2"
                             style={{ paddingLeft: node.depth * 24 }}
                           >
-                            {canDrag && !isViewOnly && (
+                            {canDrag && mayManageSections && (
                               <button
                                 type="button"
                                 {...dragHandleProps}
@@ -1431,7 +1448,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             />
                             <button
                               type="button"
-                              disabled={isViewOnly}
+                              disabled={rights.isGuest || !isRealSection}
                               onClick={() => setEditingSection({
                                 id: s.id,
                                 name: s.name,
@@ -1452,10 +1469,10 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)] bg-[var(--color-surface-2)] px-2 py-0.5 rounded-full">
                               {node.kind === "milestone" ? "Milestone" : "Section"}
                             </span>
-                            {node.id !== "__no_section__" && !isViewOnly && (
+                            {isRealSection && mayManageSections && (
                               <button
                                 type="button"
-                                onClick={() => void addMilestone(node.id)}
+                                onClick={() => void addMilestone(s.id)}
                                 className="ml-auto text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)] flex items-center gap-1"
                                 title="Add milestone"
                               >
@@ -1472,6 +1489,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             sectionId={node.id}
                             kind={node.kind === "milestone" ? "milestone" : "section"}
                             parentSectionId={s.parentSectionId ?? null}
+                            mayMove={mayManageSections}
                             bg={bg}
                           >
                             {sectionRowContent}
@@ -1490,6 +1508,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                   const code = node.code;
                   const hasChildren = node.hasChildren;
                   const isCollapsed = collapsedIds.has(task.id);
+                  const mayEdit = mayEditTask(task);
                   const rowContent = ({
                     dragHandleProps,
                   }: {
@@ -1498,7 +1517,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                     <>
                       {hierarchyActive && (
                         <td className="w-8 px-2 align-middle">
-                          <div className={isViewOnly ? "hidden" : "flex items-center gap-0.5 text-[var(--color-text-muted)]"}>
+                          <div className={!mayEdit.allowed ? "hidden" : "flex items-center gap-0.5 text-[var(--color-text-muted)]"}>
                             <button
                               type="button"
                               {...dragHandleProps}
@@ -1537,10 +1556,10 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             setSelectedTaskId(task.id);
                           }}
                           className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--color-surface-2)] text-[var(--color-text-muted)] hover:text-[var(--color-accent)] transition-all"
-                          title={isViewOnly ? "Open task" : "Edit task"}
-                          aria-label={isViewOnly ? "Open task" : "Edit task"}
+                          title={mayEdit.allowed ? "Edit task" : `Open task. ${mayEdit.reason}`}
+                          aria-label={mayEdit.allowed ? "Edit task" : "Open task"}
                         >
-                          {isViewOnly ? <Eye size={12} /> : <Pencil size={12} />}
+                          {mayEdit.allowed ? <Pencil size={12} /> : <Eye size={12} />}
                         </button>
                       </td>
                       <td
@@ -1587,8 +1606,9 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                         return (
                           <td
                             key={col.key}
+                            title={mayEdit.reason}
                             className={`px-3 py-2 text-sm text-[var(--color-text)] ${
-                              !isChecklist && isEditable(col) ? "cursor-pointer" : ""
+                              !isChecklist && isEditable(task, col) ? "cursor-pointer" : ""
                             } ${
                               i === 0
                                 ? "sticky left-0 bg-[var(--color-surface)] font-medium z-10"
@@ -1609,6 +1629,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                             }}
                           >
                             {isChecklist ? (
+                              <ViewOnly reason={mayEdit.reason}>
                               <ChecklistQuickAction
                                 taskId={task.id}
                                 totalHint={task.checklistTotal}
@@ -1616,6 +1637,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                                 inlineItems={task.checklistItems}
                                 compact={false}
                               />
+                              </ViewOnly>
                             ) : isEditing ? (
                               renderEditor(task, col)
                             ) : isTitleCol ? (
@@ -1638,7 +1660,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                                           <input
                                             type="checkbox"
                                             checked={item.isCompleted}
-                                            disabled={isViewOnly}
+                                            disabled={!mayEdit.allowed}
                                             aria-label={item.title}
                                             onChange={(e) => {
                                               e.stopPropagation();
@@ -1654,7 +1676,8 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                                                   void queryClient.invalidateQueries({
                                                     queryKey: ["task", task.id],
                                                   });
-                                                });
+                                                })
+                                                .catch((err: unknown) => toast("error", errorText(err, "The item could not be saved.")));
                                             }}
                                             className="mt-0.5 rounded border-[var(--color-border)] accent-[var(--color-accent)]"
                                           />
@@ -1690,7 +1713,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                     <Fragment key={task.id}>
                       <SortableRow
                         taskId={task.id}
-                        showHandle={hierarchyActive}
+                        mayMove={hierarchyActive && mayEdit.allowed}
                         depth={depth}
                       >
                         {rowContent}
@@ -1704,19 +1727,22 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                     colSpan={visibleColumns.length + 3 + (hierarchyActive ? 1 : 0)}
                     className="px-3 py-1"
                   >
-                    <div className={isViewOnly ? "hidden" : "flex items-center gap-4"}>
+                    <div className="flex items-center gap-4">
+                      {rights.mayCreateTask.allowed && (
                       <button
                         type="button"
                         onClick={() =>
                           createTask.mutate(
                             { title: "New task", sectionId: sections[0]?.id },
-                            { onSuccess: (task) => setSelectedTaskId(task.id) },
+                            { onSuccess: (task) => setSelectedTaskId(task.id), onError: tellNotAdded },
                           )
                         }
                         className="flex items-center gap-1 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"
                       >
                         <Plus size={12} /> Add task
                       </button>
+                      )}
+                      {mayManageSections && (
                       <button
                         type="button"
                         onClick={() => void addSection()}
@@ -1724,6 +1750,7 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
                       >
                         <Plus size={12} /> Add section
                       </button>
+                      )}
                     </div>
                   </td>
                 </tr>

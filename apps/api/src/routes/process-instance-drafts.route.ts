@@ -12,12 +12,14 @@
  */
 import type { FastifyInstance } from "fastify";
 import * as draftService from "../services/form-process/draft.service.js";
+import { openDraft } from "../services/form-process/draft-access.js";
 import * as draftTemplateService from "../services/form-process/draft-template.service.js";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
 import { workspaceGuard, type WorkspaceResolver } from "../lib/workspace-guard.js";
 
-const resolveDraft: WorkspaceResolver = async (prisma, id) => {
+/** :draftId → ProcessInstanceDraft. Also for the routes of its earlier versions. */
+export const resolveDraft: WorkspaceResolver = async (prisma, id) => {
   const d = await prisma.processInstanceDraft.findUnique({
     where: { id },
     select: { workspaceId: true },
@@ -36,35 +38,6 @@ function statusFor(code: string): number {
     case "DRAFT_EXISTS": return 409;
     default: return 500;
   }
-}
-
-// Workspace ACL: caller must be a member. Exported for socket.plugin.ts, whose
-// draft:join / draft:typing handlers must apply the SAME rule as these REST
-// routes (review R3, spec 078 T076 F3) — the rule lives here so it is not
-// duplicated.
-export async function assertCallerIsDraftMember(
-  fastify: FastifyInstance,
-  draftId: string,
-  userId: string,
-): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: "NOT_FOUND" | "FORBIDDEN" }> {
-  const draft = await fastify.prisma.processInstanceDraft.findUnique({
-    where: { id: draftId },
-    select: { workspaceId: true },
-  });
-  if (!draft) return { ok: false, reason: "NOT_FOUND" };
-  const m = await fastify.prisma.workspaceMember.findFirst({
-    where: {
-      workspaceId: draft.workspaceId,
-      userId,
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-    select: { id: true },
-  });
-  // Spec 078 T216: non-member answers NOT_FOUND, identical to a missing draft.
-  if (!m) return { ok: false, reason: "NOT_FOUND" };
-  return { ok: true, workspaceId: draft.workspaceId };
 }
 
 async function assertMember(fastify: FastifyInstance, workspaceId: string, userId: string): Promise<boolean> {
@@ -88,15 +61,19 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "preHandler",
     workspaceGuard({
       resolvers: { draftId: resolveDraft },
+      // Drafts belong to everybody who may start processes, whoever made them.
       rights: {
+        "GET /workspaces/:workspaceId/drafts": { capability: "trigger_processes" },
+        "GET /drafts/:draftId": { capability: "trigger_processes" },
+        "GET /workspaces/:workspaceId/templates/:templateId/draft-templates": { capability: "trigger_processes" },
         "POST /workspaces/:workspaceId/templates/:templateId/draft/new": { capability: "trigger_processes" },
         "PATCH /drafts/:draftId/fields": { capability: "trigger_processes" },
         "POST /drafts/:draftId/submit": { capability: "trigger_processes" },
-        "DELETE /drafts/:draftId": { minRole: "MEMBER" },
-        "POST /drafts/:draftId/transfer-to/:targetTemplateId": { minRole: "MEMBER" },
-        "POST /workspaces/:workspaceId/templates/:templateId/draft/save-as-template": { minRole: "MEMBER" },
-        "POST /workspaces/:workspaceId/templates/:templateId/draft-templates/:dtId/instantiate": { minRole: "MEMBER" },
-        "DELETE /workspaces/:workspaceId/draft-templates/:dtId": { minRole: "MEMBER" },
+        "DELETE /drafts/:draftId": { capability: "trigger_processes" },
+        "POST /drafts/:draftId/transfer-to/:targetTemplateId": { capability: "trigger_processes" },
+        "POST /workspaces/:workspaceId/templates/:templateId/draft/save-as-template": { capability: "trigger_processes" },
+        "POST /workspaces/:workspaceId/templates/:templateId/draft-templates/:dtId/instantiate": { capability: "trigger_processes" },
+        "DELETE /workspaces/:workspaceId/draft-templates/:dtId": { capability: "trigger_processes" },
       },
     }),
   );
@@ -152,10 +129,6 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "/drafts/:draftId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const acl = await assertCallerIsDraftMember(fastify, request.params.draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const result = await draftService.getDraftById(fastify.prisma, request.params.draftId);
       if (isServiceError(result)) {
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
@@ -173,10 +146,6 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "/drafts/:draftId/fields",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const acl = await assertCallerIsDraftMember(fastify, request.params.draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const fields = Array.isArray(request.body?.fields) ? request.body.fields : [];
       const result = await draftService.patchDraftFields(
         fastify.prisma,
@@ -198,10 +167,6 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "/drafts/:draftId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const acl = await assertCallerIsDraftMember(fastify, request.params.draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const result = await draftService.discardDraft(
         fastify.prisma,
         request.params.draftId,
@@ -221,10 +186,6 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "/drafts/:draftId/submit",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const acl = await assertCallerIsDraftMember(fastify, request.params.draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const result = await draftService.submitDraft(
         fastify.prisma,
         request.params.draftId,
@@ -338,7 +299,7 @@ export default async function processInstanceDraftsRoute(fastify: FastifyInstanc
     "/drafts/:draftId/transfer-to/:targetTemplateId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const acl = await assertCallerIsDraftMember(fastify, request.params.draftId, request.user.id);
+      const acl = await openDraft(fastify.prisma, request.params.draftId, request.user.id);
       if (!acl.ok) {
         return reply.status(404).send(error("NOT_FOUND", "Not found"));
       }

@@ -1,6 +1,7 @@
 import type { MemberRole, Prisma, PrismaClient, WorkspaceRole } from "@prisma/client";
 import { scheduleSeatSync } from "../edition/entitlements.js";
-import { BUILT_IN_ROLE_DEFAULTS, normalizeCapabilities, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, normalizeCapabilities, type CapabilityValue, type CreateRoleInput, type UpdateRoleInput } from "@axon/shared-types";
+import { hasFullRights, isAdministrator } from "./administrators.js";
 import { getEffectiveCapabilities } from "./permission-resolver.service.js";
 import { isOwnerRole, refuseRoleChange, refuseStrongerPerson, refuseStrongerRole, isWorkspaceOwner, reachOfRoles } from "./role-limits.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
@@ -14,12 +15,14 @@ import {
   projectWhere,
   workspacesReachedByRole,
   type ClosedByChange,
+  type ProjectAccess,
 } from "./project-access/index.js";
+import { getVisiblePeople, withoutAddress } from "./visible-people.service.js";
 
 const MAX_ROLES_PER_WORKSPACE = 50;
 
 export async function logRoleAudit(
-  prisma: PrismaClient,
+  prisma: Pick<PrismaClient, "permissionAuditLog">,
   workspaceId: string,
   actorId: string,
   action: string,
@@ -273,7 +276,8 @@ export async function deleteRole(
   const alsoIn = await workspacesReachedByRole(prisma, roleId);
   const saved = await changeAccess(prisma, { workspaceId, actorId, confirmed, alsoIn }, async (tx) => {
     if (guestRole) await tx.workspaceMember.updateMany({ where: { roleId, role: "GUEST" }, data: { roleId: guestRole.id } });
-    await tx.workspaceMember.updateMany({ where: { roleId }, data: { roleId: memberRole.id } });
+    await tx.workspaceMember.updateMany({ where: { roleId, role: "OWNER" }, data: { roleId: memberRole.id } });
+    await tx.workspaceMember.updateMany({ where: { roleId }, data: { roleId: memberRole.id, role: "MEMBER" } });
     await tx.team.updateMany({ where: { roleId }, data: { roleId: memberRole.id } });
     await tx.workspaceRole.delete({ where: { id: roleId } });
   });
@@ -297,13 +301,13 @@ export async function deleteRole(
 }
 
 /**
- * The built-in role Guest and the type GUEST go together (spec 086 R12). An owner stays the owner with every role, and an
- * admin stays one with every role but Guest.
+ * The type follows the role: the built-in role Guest makes a guest (spec 086 R12), the built-in role Admin an admin, and
+ * every other role a member (spec 088). An owner stays the owner with every role.
  */
 function typeWithRole(current: MemberRole, role: WorkspaceRole): MemberRole {
   if (current === "OWNER") return current;
   if (role.isBuiltIn && role.name === BUILT_IN_ROLE_DEFAULTS.GUEST.name) return "GUEST";
-  return current === "ADMIN" ? "ADMIN" : "MEMBER";
+  return role.isBuiltIn && role.name === BUILT_IN_ROLE_DEFAULTS.ADMIN.name ? "ADMIN" : "MEMBER";
 }
 
 type AssignRoleToMember = [
@@ -345,8 +349,8 @@ async function assignRoleOnce(...[prisma, memberId, roleId, workspaceId, actorId
   if (tooWide) return tooWide;
 
   const type = typeWithRole(member.role, role);
-  // A guest who becomes a member takes a seat. Somebody deactivated is asked about when they come back.
-  if (member.role === "GUEST" && type === "MEMBER" && (member.isActive || member.inviteTokenHash !== null)) {
+  // A guest who becomes a member or an admin takes a seat. Somebody deactivated is asked about when they come back.
+  if (member.role === "GUEST" && type !== "GUEST" && (member.isActive || member.inviteTokenHash !== null)) {
     const seat = await assertSeats(prisma, workspaceId, { addUserIds: [member.userId] }, actorId, confirmed.confirmSeatCharge);
     if (!seat.ok) return seat.error;
   }
@@ -376,8 +380,8 @@ async function assignRoleOnce(...[prisma, memberId, roleId, workspaceId, actorId
     roleId,
     targetType: "member",
     targetId: memberId,
-    before: { roleId: member.roleId },
-    after: { roleId },
+    before: { roleId: member.roleId, type: member.role },
+    after: { roleId, type },
     closed: saved.closed,
   });
 
@@ -457,7 +461,7 @@ export async function addPersonToRole(
     targetType: "user",
     targetId: userId,
   });
-  for (const id of reached) await projectAccessChanged({ workspaceId: id });
+  for (const id of reached) await projectAccessChanged({ workspaceId: id, rights: true });
   notifyUserAccessChanged(userId);
   return { data: { roleName: role.name } };
 }
@@ -489,18 +493,53 @@ export async function removePersonFromRole(
   return { data: { roleName: role.name } };
 }
 
+/**
+ * Whom and which projects "own" and "team" mean, so that a screen gives the answer of the server (spec 088): teammates, and
+ * the open projects that the person or a teammate owns. Nothing is read for a role whose rights reach everything.
+ */
+async function reachOf(prisma: PrismaClient, userId: string, workspaceId: string, access: ProjectAccess, rights: Record<string, CapabilityValue>) {
+  const reaches = Object.values(rights);
+  const teammateIds = !reaches.includes("team")
+    ? []
+    : (
+        await prisma.workspaceMember.findMany({
+          where: {
+            workspaceId,
+            isActive: true,
+            userId: { not: userId },
+            user: { deletedAt: null, teamMemberships: { some: { team: { workspaceId, members: { some: { userId } } } } } },
+          },
+          select: { userId: true },
+        })
+      ).map((member) => member.userId);
+  const limited = (["edit_projects", "delete_projects", "manage_sections"] as const).some((right) => rights[right] === "own" || rights[right] === "team");
+  if (!limited) return { teammateIds, myProjectIds: [], teamProjectIds: [] };
+  const owned = await prisma.projectMember.findMany({
+    where: { role: "OWNER", userId: { in: [userId, ...teammateIds] }, project: projectWhere(access) },
+    select: { userId: true, projectId: true },
+  });
+  const mine = new Set(owned.filter((row) => row.userId === userId).map((row) => row.projectId));
+  return {
+    teammateIds,
+    myProjectIds: [...mine],
+    teamProjectIds: [...new Set(owned.map((row) => row.projectId))].filter((id) => !mine.has(id)),
+  };
+}
+
 export async function getMyCapabilities(
   prisma: PrismaClient,
   userId: string,
   workspaceId: string,
 ) {
-  const [result, access] = await Promise.all([
+  const [result, access, administrator, fullRights] = await Promise.all([
     getEffectiveCapabilities(prisma, userId, workspaceId),
     getProjectAccess(prisma, userId, workspaceId),
+    isAdministrator(prisma, { workspaceId, userId }),
+    hasFullRights(prisma, { workspaceId, userId }),
   ]);
   // For the texts on empty screens (spec 086): is there a project this person can open?
   const open = await prisma.project.findFirst({ where: projectWhere(access), select: { id: true } });
-  return { data: { ...result, hasOpenProjects: open !== null } };
+  return { data: { ...result, hasOpenProjects: open !== null, administrator, fullRights, ...(await reachOf(prisma, userId, workspaceId, access, result.capabilities)) } };
 }
 
 /** An entry about a project that the reader cannot open stays, without its id and values (spec 086). */
@@ -553,7 +592,8 @@ export async function getPermissionAuditLog(
         select: { id: true, name: true, email: true, avatarUrl: true },
       })
     : [];
-  const actorMap = new Map(actors.map((a) => [a.id, a]));
+  const visible = await getVisiblePeople(prisma, readerId, workspaceId);
+  const actorMap = new Map(actors.map((a) => [a.id, withoutAddress(visible, a)]));
 
   // An entry can outlive its project, so deleted projects count as well.
   const access = await getProjectAccess(prisma, readerId, workspaceId, { withDeleted: true });

@@ -5,6 +5,8 @@ import * as notificationService from "../../notification.service.js";
 import * as roleService from "../../role.service.js";
 import * as sectionService from "../../section.service.js";
 import * as tagService from "../../tag.service.js";
+import { isPendingInvite } from "../../invite.service.js";
+import { shownRole } from "../../workspace.service.js";
 import { getVisiblePeople, seesPerson, withoutAddress } from "../../visible-people.service.js";
 import {
   assertBaseRecordInWorkspace,
@@ -17,30 +19,31 @@ import {
   assertTaskInWorkspace,
   assertWorkspaceMemberUser,
 } from "./tenancy.js";
+import { toolError } from "../errors.js";
 
 export function getWorkspaceTools(): ToolDefinition[] {
   return [
     {
       name: "list_workspace_members",
-      description: "List all members of the connected workspace with their names, emails, and roles.",
+      description: "List all members of the connected workspace with their names, emails, and roles. Without the right to view members only names are given, and who the owners and admins are.",
       requiredScope: null,
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: async (_args, ctx) => {
         const members = await ctx.prisma.workspaceMember.findMany({
           where: { workspaceId: ctx.connection.workspaceId, isActive: true },
-          include: { user: { select: { id: true, name: true, email: true } } },
+          include: { user: { select: { id: true, name: true, email: true, clerkId: true } } },
         });
         const visible = await getVisiblePeople(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
         const shown = members
-          .filter(m => seesPerson(visible, m.userId))
-          .map(m => ({ ...m, user: withoutAddress(visible, m.user) }));
+          .filter(m => seesPerson(visible, m.userId) && (visible.all || !isPendingInvite(m)))
+          .map(m => ({ ...m, user: withoutAddress(visible, m.user), complete: visible.all || m.userId === visible.viewerId || shownRole(m.role) !== null }));
         return {
           members: shown.map(m => ({
             userId: m.userId,
             name: m.user.name,
             email: m.user.email,
-            role: m.role,
-            joinedAt: m.joinedAt.toISOString(),
+            role: m.complete ? m.role : null,
+            joinedAt: m.complete ? m.joinedAt.toISOString() : null,
           })),
           total: shown.length,
         };
@@ -62,7 +65,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
         if (!projectId) throw new Error("projectId is required");
         await assertProjectInWorkspace(ctx, projectId);
         const sections = await sectionService.listSections(ctx.prisma, projectId, ctx.connection.userId);
-        if ("error" in sections) throw new Error(sections.message);
+        if ("error" in sections) throw toolError(sections);
         return {
           sections: sections.data.map(s => ({
             id: s.id,
@@ -111,7 +114,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
         if (existing) return { ok: true, message: "Tag already assigned" };
         // Through the service, so the activity row is written (T033).
         const result = await tagService.addTagToTask(ctx.prisma, taskId, tagId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -134,7 +137,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
         await assertTagInWorkspace(ctx, tagId);
         // Through the service, so the activity row is written (T033).
         const result = await tagService.removeTagFromTask(ctx.prisma, taskId, tagId, ctx.connection.userId);
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return { ok: true };
       },
     },
@@ -184,11 +187,11 @@ export function getWorkspaceTools(): ToolDefinition[] {
 
     {
       name: "list_notifications",
-      description: "List the current user's recent notifications (last 50).",
+      description: "List the current user's recent notifications of the connected workspace (last 50).",
       requiredScope: null,
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       handler: async (_args, ctx) => {
-        const list = await notificationService.getNotifications(ctx.prisma, ctx.connection.userId, { limit: 50 });
+        const list = await notificationService.getNotifications(ctx.prisma, ctx.connection.userId, { limit: 50, workspaceId: ctx.connection.workspaceId });
         const notifications = list.data.map(({ id, type, title, body, isRead, data, createdAt, closed }) => ({
           id, type, title, body, isRead, data, createdAt: createdAt.toISOString(), ...(closed ? { closed } : {}),
         }));
@@ -198,7 +201,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
 
     {
       name: "mark_notification_read",
-      description: "Mark a notification as read, or pass 'all' to mark all as read.",
+      description: "Mark a notification of the connected workspace as read, or pass 'all' to mark all of them as read.",
       requiredScope: "tasks.write",
       inputSchema: {
         type: "object",
@@ -210,10 +213,10 @@ export function getWorkspaceTools(): ToolDefinition[] {
         const id = stringArg(args, "notificationId");
         if (!id) throw new Error("notificationId is required");
         if (id === "all") {
-          await ctx.prisma.notification.updateMany({ where: { userId: ctx.connection.userId, isRead: false }, data: { isRead: true } });
+          await notificationService.markAllRead(ctx.prisma, ctx.connection.userId, ctx.connection.workspaceId);
         } else {
           await assertNotificationOwned(ctx, id);
-          await ctx.prisma.notification.update({ where: { id }, data: { isRead: true } });
+          await notificationService.markRead(ctx.prisma, id, ctx.connection.userId);
         }
         return { ok: true };
       },
@@ -249,7 +252,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
           entityType,
           entityId,
         });
-        if ("error" in result) throw new Error(result.message);
+        if ("error" in result) throw toolError(result);
         return result.data;
       },
     },
@@ -275,14 +278,14 @@ export function getWorkspaceTools(): ToolDefinition[] {
         if (recordId && fieldId) {
           await assertBaseRecordInWorkspace(ctx, recordId);
           const result = await listLinksByRecord(ctx.prisma, ctx.connection.userId, recordId, fieldId);
-          if ("error" in result) throw new Error(result.message);
+          if ("error" in result) throw toolError(result);
           return result.data;
         }
         const entityType = args["entityType"] as string | undefined;
         const entityId = args["entityId"] as string | undefined;
         if (entityType && entityId) {
           const result = await listLinksByEntity(ctx.prisma, ctx.connection.userId, entityType, entityId, ctx.connection.workspaceId);
-          if ("error" in result) throw new Error(result.message);
+          if ("error" in result) throw toolError(result);
           return result.data;
         }
         throw new Error("Pass recordId+fieldId or entityType+entityId");
@@ -343,7 +346,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
           { name: args.name as string, description: (args.description as string | undefined) ?? "", capabilities: {} },
           userId,
         );
-        if ("error" in role) throw new Error(role.message);
+        if ("error" in role) throw toolError(role);
         return { id: role.data.id, name: role.data.name };
       },
     },
@@ -365,7 +368,7 @@ export function getWorkspaceTools(): ToolDefinition[] {
         await assertWorkspaceMemberUser(ctx, args.user_id as string);
         const { workspaceId, userId } = ctx.connection;
         const added = await roleService.addPersonToRole(ctx.prisma, workspaceId, args.role_name as string, args.user_id as string, userId);
-        if ("error" in added) throw new Error(added.message);
+        if ("error" in added) throw toolError(added);
         return { added: true, roleName: added.data.roleName, userId: args.user_id };
       },
     },

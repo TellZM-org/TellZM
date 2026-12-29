@@ -6,13 +6,14 @@ import {
   appendSortOrder,
   applyTaskMove,
   failed,
+  ownerCanCreateInProject,
   ownerHolds,
   ownerSeesProject,
 } from "./task-common.js";
 import type { ActionModule, ActionRunContext, Authority, StepOutcome } from "./registry.js";
 
-// task.move_project (catalogue "Task actions"): edit_tasks covering the task, and VIEW on the target
-// project; runs through moveTask. Without a section the task goes to no section of that project.
+// task.move_project (catalogue "Task actions"): edit_tasks covering the task, and create_tasks in the
+// target project; runs through moveTask. Without a section the task goes to no section of that project.
 
 const Config = z.object({ projectId: IdSchema, sectionId: IdSchema.optional() });
 
@@ -20,7 +21,7 @@ async function moveProject(ctx: ActionRunContext, dry: boolean): Promise<StepOut
   const config = readConfig(Config, ctx.config);
   if (config === null) return failed(SETTINGS_INVALID);
   return applyTaskMove(ctx, dry, async () => {
-    if (!(await ownerSeesProject(ctx, config.projectId))) return { ok: false, outcome: failed(CANNOT_MOVE_TO_PROJECT) };
+    if (!(await ownerCanCreateInProject(ctx, config.projectId, ctx.approvedAuthority))) return { ok: false, outcome: failed(CANNOT_MOVE_TO_PROJECT) };
     if (config.sectionId !== undefined) {
       const section = await ctx.prisma.section.findFirst({
         where: { id: config.sectionId, projectId: config.projectId, deletedAt: null },
@@ -50,7 +51,8 @@ export const taskMoveProject: ActionModule = {
     if (!(await ownerSeesProject(owner, target.projectId))) {
       return { allowed: false, reason: CANNOT_MOVE_TO_PROJECT, requirement: "VIEW on the target project", kind: "boundary" };
     }
-    return { allowed: true };
+    // To the target project the task is a new one (spec 088).
+    return ownerHolds(owner, "create_tasks", CANNOT_MOVE_TO_PROJECT);
   },
   plan: (ctx) => moveProject(ctx, true),
   run: (ctx) => moveProject(ctx, false),

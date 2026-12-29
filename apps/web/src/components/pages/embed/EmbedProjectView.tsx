@@ -2,8 +2,11 @@
 
 import { useState, useMemo, useRef, useEffect } from "react";
 import { Circle, Clock, ChevronLeft, ChevronRight, X, Plus, Check, ChevronDown } from "lucide-react";
-import { api } from "../../../lib/api-client";
+import { api, errorText } from "../../../lib/api-client";
 import { apiPath } from "../../../lib/api-path";
+import type { TaskOwners } from "../../../hooks/useWorkRights";
+import { Refused, useRights } from "../../access/ViewOnly";
+import { useToast } from "../../ui/Toast";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -47,6 +50,12 @@ function toISODate(date: string): string {
   } catch { return ""; }
 }
 
+/** Whose a task is. What the record leaves out stays unknown. */
+function ownersOf(task: TaskRecord): TaskOwners {
+  const id = (value: unknown) => (typeof value === "string" || value === null ? value : undefined);
+  return { creatorId: id(task.creatorId), assigneeId: id(task.assigneeId), parentTaskId: id(task.parentTaskId) };
+}
+
 export function EmbedProjectView({ records: initialRecords, editMode, sourceId }: Props) {
   const [currentPage, setCurrentPage] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
@@ -57,7 +66,11 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
   // Sync when parent records change
   useEffect(() => { setLocalRecords(initialRecords); }, [initialRecords]);
 
-  const editable = editMode !== "readonly" && editMode !== undefined;
+  const canEdit = editMode !== "readonly" && editMode !== undefined;
+  const rights = useRights();
+  const mayAdd = canEdit && rights.mayCreateTask.allowed;
+  const { toast } = useToast();
+  const showError = (err: unknown) => toast("error", errorText(err, "The task could not be saved."));
 
   // Inline editing state
   const [editingTask, setEditingTask] = useState<{ id: string; field: string } | null>(null);
@@ -120,8 +133,8 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
 
     try {
       await api.patch(apiPath`/tasks/${taskId}`, { status: nextStatus });
-    } catch {
-      // Rollback on error
+    } catch (err) {
+      showError(err);
       setLocalRecords(prev => prev.map(t => t.id === taskId ? { ...t, status: currentStatus } : t));
     }
   };
@@ -154,13 +167,10 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
       };
       if (sectionId) body.sectionId = sectionId;
 
-      const res = await api.post("/tasks", body) as { data?: { id?: string } };
-      const realId = res?.data?.id;
-      if (realId) {
-        setLocalRecords(prev => prev.map(t => t.id === tempId ? { ...t, id: realId } : t));
-      }
-    } catch {
-      // Remove temp task on failure
+      const { id } = await api.post<{ id: string }>("/tasks", body);
+      setLocalRecords(prev => prev.map(t => t.id === tempId ? { ...t, id } : t));
+    } catch (err) {
+      showError(err);
       setLocalRecords(prev => prev.filter(t => t.id !== tempId));
     }
   };
@@ -194,8 +204,8 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
 
     try {
       await api.patch(apiPath`/tasks/${id}`, patchBody);
-    } catch {
-      // Rollback
+    } catch (err) {
+      showError(err);
       if (oldTask) setLocalRecords(prev => prev.map(t => t.id === id ? oldTask : t));
     }
   };
@@ -209,12 +219,13 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
 
     try {
       await api.patch(apiPath`/tasks/${taskId}`, { priority: newPriority });
-    } catch {
+    } catch (err) {
+      showError(err);
       setLocalRecords(prev => prev.map(t => t.id === taskId ? { ...t, priority: oldPriority } : t));
     }
   };
 
-  if (localRecords.length === 0 && !editable) {
+  if (localRecords.length === 0 && !mayAdd) {
     return <p className="text-sm text-text-muted text-center py-6">No tasks to display</p>;
   }
 
@@ -274,6 +285,10 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
                 const dueDate = formatDueDate(task.dueDate);
                 const rawDueDate = task.dueDate ? String(task.dueDate).slice(0, 10) : "";
 
+                // The same question as the server's, for each task (spec 088).
+                const { allowed: mayEdit, reason } = rights.mayEditTask(ownersOf(task));
+                const editable = canEdit && mayEdit;
+
                 const isEditingTitle = editingTask?.id === id && editingTask.field === "title";
                 const isEditingDueDate = editingTask?.id === id && editingTask.field === "dueDate";
                 const isPriorityOpen = priorityDropdownId === id;
@@ -289,7 +304,9 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
                         title={`Status: ${status} (click to cycle)`}
                       />
                     ) : (
-                      <span className={`w-2 h-2 rounded-full flex-shrink-0 ${STATUS_COLORS[status] ?? STATUS_COLORS.todo}`} />
+                      <Refused reason={canEdit ? reason : undefined} className="flex-shrink-0">
+                        <span className={`block w-2 h-2 rounded-full flex-shrink-0 ${STATUS_COLORS[status] ?? STATUS_COLORS.todo}`} />
+                      </Refused>
                     )}
 
                     {/* Title - inline editable */}
@@ -383,7 +400,7 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
             </div>
 
             {/* Add task input per section */}
-            {editable && (
+            {mayAdd && (
               <div className="mt-1.5">
                 {addingSection === section ? (
                   <div className="flex items-center gap-2 px-3 py-1.5">
@@ -432,7 +449,7 @@ export function EmbedProjectView({ records: initialRecords, editMode, sourceId }
         ))}
 
         {/* Show add task even when no tasks exist yet */}
-        {editable && Object.keys(grouped).length === 0 && (
+        {mayAdd && Object.keys(grouped).length === 0 && (
           <div className="mb-4">
             <h4 className="text-xs font-medium text-text-muted mb-2 uppercase tracking-wide">Tasks</h4>
             {addingSection === "__empty__" ? (

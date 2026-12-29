@@ -182,7 +182,7 @@ export function exportErrorMessage(err: unknown): string {
       return err.message || "The confirmation you typed does not match.";
     case "FORBIDDEN":
       return /workspace/i.test(err.message)
-        ? "Only the workspace's owner or admin can export it."
+        ? "Only the workspace's owner, or an admin with all rights, can export it."
         : err.message || "You are not allowed to do this.";
     default:
       return err.message || "Something went wrong. Please try again.";

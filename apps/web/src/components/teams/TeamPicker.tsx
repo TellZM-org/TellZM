@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
 import { api } from "../../lib/api-client";
+import { Refused } from "../access/ViewOnly";
 
 type Team = { id: string; name: string; color: string | null };
 
@@ -12,6 +13,8 @@ type Props = {
   entityId: string;
   currentTeamId: string | null;
   compact?: boolean;
+  /** Set when the person may not change it: the name of the team stands there, with this reason. */
+  viewOnlyReason?: string;
 };
 
 const ENDPOINTS: Record<string, string> = {
@@ -21,7 +24,7 @@ const ENDPOINTS: Record<string, string> = {
   routine: "/routines",
 };
 
-export function TeamPicker({ workspaceId, entityType, entityId, currentTeamId, compact }: Props) {
+export function TeamPicker({ workspaceId, entityType, entityId, currentTeamId, compact, viewOnlyReason }: Props) {
   const qc = useQueryClient();
 
   const { data: teams = [] } = useQuery({
@@ -35,11 +38,21 @@ export function TeamPicker({ workspaceId, entityType, entityId, currentTeamId, c
       api.patch(`${ENDPOINTS[entityType]}/${entityId}`, { teamId }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: [entityType, entityId] });
+      if (entityType === "section") void qc.invalidateQueries({ queryKey: ["sections"] });
       void qc.invalidateQueries({ queryKey: ["all-work"] });
     },
   });
 
   const currentTeam = teams.find((t) => t.id === currentTeamId);
+
+  if (viewOnlyReason !== undefined) {
+    return (
+      <Refused reason={viewOnlyReason} className="flex items-center gap-2 text-xs text-text">
+        {!compact && <Users size={13} className="text-text-muted flex-shrink-0" aria-hidden />}
+        {currentTeam?.name ?? "No team"}
+      </Refused>
+    );
+  }
 
   if (compact) {
     return (

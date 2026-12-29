@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { BaseField, FieldValue, PublicFormField } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { RelationPicker } from "./RelationPicker";
 import { MediaCell } from "./MediaCell";
 import { HighlightedText } from "./SearchHighlightContext";
@@ -274,7 +275,7 @@ function UserCell({
       <option value="">{isLoading ? "Loading…" : "Unassigned"}</option>
       {list.map((m) => (
         <option key={m.userId} value={m.userId}>
-          {m.user.name ?? m.user.email}
+          {personName(m.user)}
         </option>
       ))}
     </select>
@@ -378,7 +379,7 @@ function ReadCell({
         userId: string;
         user: { name: string | null; email: string };
       }>).find((m) => m.userId === uid);
-      const label = match ? match.user.name ?? match.user.email : "Somebody";
+      const label = match ? personName(match.user) : "Somebody";
       return (
         <span className="text-sm text-text px-2 py-1" title={label}>
           {label}

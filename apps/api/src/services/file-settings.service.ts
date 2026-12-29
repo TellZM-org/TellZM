@@ -2,14 +2,16 @@
  * Per-workspace file-upload policy + S3 credential storage.
  * Credentials are encrypted at rest via lib/crypto's encryptString.
  *
- * Only workspace OWNER / ADMIN can read or write — secrets never leave
- * the API. The returned DTO masks the secret.
+ * Needs the right "Manage Integrations": whoever changes this can send all new
+ * files of the workspace to a bucket of their own. Secrets never leave the API;
+ * the returned DTO masks the secret.
  */
 
 import type { PrismaClient } from "@prisma/client";
 import type { WorkspaceFileSettingsPutBody } from "@axon/shared-types";
 import { encryptString } from "../lib/crypto.js";
 import { checkOutboundUrl } from "../lib/safe-fetch.js";
+import { refuseWithoutRight } from "./administrators.js";
 
 function refuseOutbound(field: "scannerUrl" | "s3Endpoint", value: string | null | undefined): { error: string; message: string } | null {
   if (!value || checkOutboundUrl(value).ok) return null;
@@ -37,24 +39,13 @@ export type FileSettingsDTO = {
   updatedAt: string;
 };
 
-async function requireAdmin(prisma: PrismaClient, workspaceId: string, userId: string): Promise<true | { error: string; message: string }> {
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-  });
-  if (!member) return { error: "FORBIDDEN", message: "Not a workspace member" };
-  if (member.role !== "OWNER" && member.role !== "ADMIN") {
-    return { error: "FORBIDDEN", message: "Only workspace owners and admins can manage file settings" };
-  }
-  return true;
-}
-
 export async function getSettings(
   prisma: PrismaClient,
   workspaceId: string,
   userId: string,
 ): Promise<{ data: FileSettingsDTO | null } | { error: string; message: string }> {
-  const check = await requireAdmin(prisma, workspaceId, userId);
-  if (check !== true) return check;
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_integrations");
+  if (refused) return refused;
   const row = await prisma.workspaceFileSettings.findUnique({ where: { workspaceId } });
   if (!row) return { data: null };
   return { data: rowToDTO(row) };
@@ -66,8 +57,8 @@ export async function upsertSettings(
   userId: string,
   input: WorkspaceFileSettingsPutBody,
 ): Promise<{ data: FileSettingsDTO } | { error: string; message: string }> {
-  const check = await requireAdmin(prisma, workspaceId, userId);
-  if (check !== true) return check;
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_integrations");
+  if (refused) return refused;
 
   const scannerRefusal = refuseOutbound("scannerUrl", input.scannerUrl);
   if (scannerRefusal) return scannerRefusal;
@@ -119,8 +110,8 @@ export async function deleteSettings(
   workspaceId: string,
   userId: string,
 ): Promise<{ data: { deleted: true } } | { error: string; message: string }> {
-  const check = await requireAdmin(prisma, workspaceId, userId);
-  if (check !== true) return check;
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_integrations");
+  if (refused) return refused;
   await prisma.workspaceFileSettings.delete({ where: { workspaceId } }).catch(() => null);
   return { data: { deleted: true } };
 }

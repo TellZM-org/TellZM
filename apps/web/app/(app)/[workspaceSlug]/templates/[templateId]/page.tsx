@@ -2,15 +2,16 @@
 
 import { useState, useCallback, useMemo, use } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
-  Loader2, ArrowLeft, Save, Upload, FileText, Variable, Zap, GitBranch, Settings, Wand2,
+  Loader2, ArrowLeft, Save, Upload, FileText, Variable, Zap, GitBranch, Pencil, Settings, Wand2,
 } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import {
-  usePageTemplate, useUpdateTemplate, usePublishVersion, useInstantiateTemplate,
+  usePageTemplate, useUpdateTemplate, usePublishVersion,
 } from "../../../../../src/hooks/usePageTemplates";
-import TemplateWizard from "../../../../../src/components/pages/templates/TemplateWizard";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { UseTemplateDialog } from "../../../../../src/components/pages/templates/UseTemplateDialog";
+import { errorText } from "../../../../../src/lib/api-client";
 import TemplateVariableEditor from "../../../../../src/components/pages/templates/TemplateVariableEditor";
 import TemplateActionEditor from "../../../../../src/components/pages/templates/TemplateActionEditor";
 import TemplateConditionEditor from "../../../../../src/components/pages/templates/TemplateConditionEditor";
@@ -35,8 +36,7 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
   const { data: template, isLoading } = usePageTemplate(params.templateId);
   const updateTemplate = useUpdateTemplate(params.templateId);
   const publishVersion = usePublishVersion(params.templateId);
-  const instantiate = useInstantiateTemplate(params.templateId);
-  const router = useRouter();
+  const isGuest = useIsGuest(workspace?.id);
   const [activeTab, setActiveTab] = useState<Tab>("content");
   const [editName, setEditName] = useState<string | null>(null);
   const [showWizard, setShowWizard] = useState(false);
@@ -46,6 +46,13 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
 
   const tpl = template as Record<string, unknown> | undefined;
   const versionData = tpl?.currentVersionData as Record<string, unknown> | undefined;
+
+  // The server says what this person may do: change it as its author, an owner or an admin; make it public as one of the last two.
+  const mayChange = tpl?.mayChange !== false;
+  const mayMakePublic = tpl?.mayMakePublic !== false;
+  const isPublic = tpl?.visibility === "public";
+  const publishReason = isPublic && !mayMakePublic ? "This template is public. Only an owner or an admin can publish a new version of it." : undefined;
+  const refusal = updateTemplate.error ?? publishVersion.error;
 
   const blocks = useMemo(() => (versionData?.blocks as Record<string, unknown>[] ?? []), [versionData]);
   const variables = useMemo(() => (versionData?.variables as TemplateVariableDef[] ?? []), [versionData]);
@@ -112,23 +119,32 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
           <span className="text-xl flex-shrink-0">{(tpl.icon as string) ?? "📄"}</span>
           {editName !== null ? (
             <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} onBlur={handleNameBlur}
-              onKeyDown={(e) => e.key === "Enter" && handleNameBlur()}
+              onKeyDown={(e) => e.key === "Enter" && handleNameBlur()} aria-label="Template name"
               className="text-lg font-semibold text-text bg-transparent border-b border-accent focus:outline-none min-w-0" autoFocus />
           ) : (
-            <h1 className="text-lg font-semibold text-text truncate cursor-pointer hover:text-accent" onClick={() => setEditName(tpl.name as string)}>{tpl.name as string}</h1>
+            <>
+              <h1 className="text-lg font-semibold text-text truncate">{tpl.name as string}</h1>
+              {mayChange && (
+                <button type="button" onClick={() => setEditName(tpl.name as string)} aria-label="Rename the template" className="p-1 rounded text-text-muted hover:text-text flex-shrink-0">
+                  <Pencil size={14} />
+                </button>
+              )}
+            </>
           )}
         </div>
-        <button type="button" onClick={handlePublish} disabled={publishVersion.isPending}
+        {mayChange && <Refused reason={publishReason}><button type="button" onClick={handlePublish} disabled={publishVersion.isPending || publishReason !== undefined}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 transition-colors">
           {publishVersion.isPending ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
           Publish Version
-        </button>
-        <button type="button" onClick={() => setShowWizard(true)}
+        </button></Refused>}
+        {!isGuest && <button type="button" onClick={() => setShowWizard(true)}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-accent text-accent rounded-lg hover:bg-accent/10 transition-colors">
           <Wand2 size={14} />
           Use Template
-        </button>
+        </button>}
       </div>
+      {!mayChange && <p className="px-6 pt-3 text-sm text-text-muted">Only the person who made this template, an owner or an admin can change it.</p>}
+      {refusal && <p role="alert" className="px-6 pt-3 text-sm text-danger">{errorText(refusal, "That was not saved. Try again.")}</p>}
       <div className="flex items-center gap-1 px-6 py-2 border-b border-border">
         {TABS.map(({ key, label, icon: Icon }) => (
           <button key={key} type="button" onClick={() => handleTabChange(key)}
@@ -146,27 +162,27 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
         )}
 
         {activeTab === "variables" && (
-          <div className="max-w-2xl">
+          <fieldset disabled={!mayChange} className="max-w-2xl min-w-0">
             <h2 className="text-sm font-medium text-text mb-3">Variables ({(localVariables ?? variables).length})</h2>
             <TemplateVariableEditor
               variables={localVariables ?? variables}
               onChange={setLocalVariables}
             />
-          </div>
+          </fieldset>
         )}
 
         {activeTab === "actions" && (
-          <div className="max-w-2xl">
+          <fieldset disabled={!mayChange} className="max-w-2xl min-w-0">
             <h2 className="text-sm font-medium text-text mb-3">Instantiation Actions ({(localActions ?? actions).length})</h2>
             <TemplateActionEditor
               actions={localActions ?? actions}
               onChange={setLocalActions}
             />
-          </div>
+          </fieldset>
         )}
 
         {activeTab === "conditions" && (
-          <div className="max-w-2xl">
+          <fieldset disabled={!mayChange} className="max-w-2xl min-w-0">
             <h2 className="text-sm font-medium text-text mb-3">Conditional Sections ({(localConditions ?? conditions).length})</h2>
             <TemplateConditionEditor
               conditions={localConditions ?? conditions}
@@ -174,17 +190,17 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
               blockCount={blocks.length}
               onChange={setLocalConditions}
             />
-          </div>
+          </fieldset>
         )}
 
         {activeTab === "settings" && settingsForm && (() => {
           const cls = "w-full px-3 py-2 bg-bg border border-border rounded-md text-sm text-text focus:outline-none focus:border-accent";
           const upd = (k: string, v: string) => setSettingsForm({ ...settingsForm, [k]: v });
           return (
-            <div className="max-w-lg space-y-4">
+            <fieldset disabled={!mayChange} className="max-w-lg min-w-0 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-text-muted mb-1">Name</label>
-                <input type="text" value={settingsForm.name} onChange={(e) => upd("name", e.target.value)} className={cls} />
+                <label htmlFor="template-name" className="block text-xs font-medium text-text-muted mb-1">Name</label>
+                <input id="template-name" type="text" value={settingsForm.name} onChange={(e) => upd("name", e.target.value)} className={cls} />
               </div>
               <div>
                 <label className="block text-xs font-medium text-text-muted mb-1">Description</label>
@@ -199,45 +215,36 @@ export default function TemplateEditorPage(props: { params: Promise<{ workspaceS
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-text-muted mb-1">Visibility</label>
-                  <select value={settingsForm.visibility} onChange={(e) => upd("visibility", e.target.value)} className={cls}>
+                  <label htmlFor="template-visibility" className="block text-xs font-medium text-text-muted mb-1">Visibility</label>
+                  <select id="template-visibility" aria-describedby={mayMakePublic ? undefined : "template-visibility-hint"} value={settingsForm.visibility} onChange={(e) => upd("visibility", e.target.value)} className={cls}>
                     <option value="workspace">Workspace</option>
-                    <option value="public">Public</option>
+                    <option value="public" disabled={!mayMakePublic && !isPublic}>Public</option>
                   </select>
+                  {!mayMakePublic && <p id="template-visibility-hint" className="mt-1 text-xs text-text-muted">Only an owner or an admin can make a template public.</p>}
                 </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-text-muted mb-1">Tags (comma-separated)</label>
                 <input type="text" value={settingsForm.tags} onChange={(e) => upd("tags", e.target.value)} placeholder="onboarding, marketing" className={cls} />
               </div>
-              <button type="button" onClick={handleSaveSettings} disabled={updateTemplate.isPending}
+              {mayChange && <button type="button" onClick={handleSaveSettings} disabled={updateTemplate.isPending}
                 className="flex items-center gap-1.5 px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 transition-colors">
                 {updateTemplate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                 Save Settings
-              </button>
-            </div>
+              </button>}
+            </fieldset>
           );
         })()}
       </div>
 
       {showWizard && (
-        <TemplateWizard
+        <UseTemplateDialog
+          templateId={params.templateId}
           templateName={(tpl?.name as string) ?? "Template"}
           variables={variables}
-          onSubmit={(values) => {
-            instantiate.mutate(
-              { variableValues: values },
-              {
-                onSuccess: (result: unknown) => {
-                  setShowWizard(false);
-                  const res = result as { page?: { id?: string } };
-                  if (res?.page?.id) router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/pages/${res.page.id}`);
-                },
-              },
-            );
-          }}
+          workspaceId={workspace?.id}
+          pagesHref={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/pages`}
           onClose={() => setShowWizard(false)}
-          isLoading={instantiate.isPending}
         />
       )}
     </div>

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Database, Plus, Loader2, CheckSquare, FolderKanban, RefreshCw, Share2 } from "lucide-react";
 import { useIsGuest, useWorkspaces } from "../../../../src/hooks/useWorkspace";
+import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import { useBaseTables, useCreateBaseTable } from "../../../../src/hooks/useBaseTables";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
@@ -16,6 +17,7 @@ export default function DataHomePage(props: { params: Promise<{ workspaceSlug: s
   const workspace = workspaces?.find((w: { slug: string }) => w.slug === params.workspaceSlug);
   const workspaceId = workspace?.id as string | undefined;
   const isGuest = useIsGuest(workspaceId);
+  const { isSuccess: isRightsKnown, hasCapability } = useMyCapabilities(workspaceId);
 
   const { data: tables, isLoading } = useBaseTables(workspaceId);
   const createTable = useCreateBaseTable(workspaceId ?? "");
@@ -133,7 +135,7 @@ export default function DataHomePage(props: { params: Promise<{ workspaceSlug: s
               title: "Routine runs",
               blurb: "Completion history for every routine in the workspace.",
             },
-          ].map((source) => (
+          ].filter((source) => source.key !== "routine_runs" || !isRightsKnown || hasCapability("view_routines")).map((source) => (
             <Link
               key={source.key}
               href={

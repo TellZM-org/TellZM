@@ -1,8 +1,11 @@
 'use client';
 
+import { personName } from "../../lib/person-name";
 import { useState, useRef, useEffect } from 'react';
 import { UserPlus, CircleDot, AlertTriangle, Trash2, X, User } from 'lucide-react';
 import { PersonSees } from '../access/PersonSees';
+import { Refused } from '../access/ViewOnly';
+import type { Verdict } from '../../hooks/useWorkRights';
 import { STATUS_COLUMNS, PRIORITY_COLUMNS } from '../../lib/group-by';
 
 type Member = {
@@ -15,6 +18,10 @@ type BulkActionBarProps = {
   members: Member[];
   projectId: string;
   workspaceId: string | undefined;
+  /** Off when none of the chosen tasks may be changed, or deleted. */
+  mayEdit: Verdict;
+  mayDelete: Verdict;
+  isRunning: boolean;
   onSetStatus: (status: string) => void;
   onSetPriority: (priority: string) => void;
   onAssign: (assigneeId: string | null) => void;
@@ -29,6 +36,9 @@ export function BulkActionBar({
   members,
   projectId,
   workspaceId,
+  mayEdit,
+  mayDelete,
+  isRunning,
   onSetStatus,
   onSetPriority,
   onAssign,
@@ -49,7 +59,8 @@ export function BulkActionBar({
   }, []);
 
   const btn =
-    'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-text-muted hover:bg-surface-2 hover:text-text transition-colors';
+    'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-text-muted hover:bg-surface-2 hover:text-text transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
+  const editOff = isRunning || !mayEdit.allowed;
 
   return (
     <div
@@ -61,14 +72,17 @@ export function BulkActionBar({
 
       {/* Assign */}
       <div className="relative">
+        <Refused reason={mayEdit.reason}>
         <button
           type="button"
+          disabled={editOff}
           onClick={() => setMenu(menu === 'assign' ? null : 'assign')}
           className={btn}
         >
           <UserPlus className="h-4 w-4" />
           Assign
         </button>
+        </Refused>
         {menu === 'assign' && (
           <div className="absolute bottom-full left-0 mb-2 min-w-[200px] max-h-64 overflow-y-auto bg-surface border border-border rounded-lg shadow-xl py-1">
             <button
@@ -86,7 +100,7 @@ export function BulkActionBar({
             <PersonSees
               projectId={projectId}
               workspaceId={workspaceId}
-              people={members.map((m) => ({ userId: m.userId, name: m.user.name ?? m.user.email }))}
+              people={members.map((m) => ({ userId: m.userId, name: personName(m.user) }))}
               purpose={selectedCount === 1 ? 'task' : 'tasks'}
               onChoose={(userId) => {
                 onAssign(userId);
@@ -99,14 +113,17 @@ export function BulkActionBar({
 
       {/* Status */}
       <div className="relative">
+        <Refused reason={mayEdit.reason}>
         <button
           type="button"
+          disabled={editOff}
           onClick={() => setMenu(menu === 'status' ? null : 'status')}
           className={btn}
         >
           <CircleDot className="h-4 w-4" />
           Set Status
         </button>
+        </Refused>
         {menu === 'status' && (
           <div className="absolute bottom-full left-0 mb-2 min-w-[160px] bg-surface border border-border rounded-lg shadow-xl py-1">
             {STATUS_COLUMNS.map((s) => (
@@ -129,14 +146,17 @@ export function BulkActionBar({
 
       {/* Priority */}
       <div className="relative">
+        <Refused reason={mayEdit.reason}>
         <button
           type="button"
+          disabled={editOff}
           onClick={() => setMenu(menu === 'priority' ? null : 'priority')}
           className={btn}
         >
           <AlertTriangle className="h-4 w-4" />
           Set Priority
         </button>
+        </Refused>
         {menu === 'priority' && (
           <div className="absolute bottom-full left-0 mb-2 min-w-[160px] bg-surface border border-border rounded-lg shadow-xl py-1">
             {PRIORITY_COLUMNS.map((p) => (
@@ -159,14 +179,17 @@ export function BulkActionBar({
 
       <div className="h-4 w-px bg-border" />
 
+      <Refused reason={mayDelete.reason}>
       <button
         type="button"
+        disabled={isRunning || !mayDelete.allowed}
         onClick={onDelete}
-        className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-danger hover:bg-danger/10 transition-colors"
+        className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-danger hover:bg-danger/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <Trash2 className="h-4 w-4" />
         Delete
       </button>
+      </Refused>
 
       <button
         type="button"

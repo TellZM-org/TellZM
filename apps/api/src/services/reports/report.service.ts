@@ -1,5 +1,6 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import { decideScopedAccess } from "../permission-resolver.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -23,7 +24,7 @@ async function verifyCanEdit(prisma: PrismaClient, reportId: string, userId: str
 
 const REPORT_INCLUDE = {
   widgets: { orderBy: { sortOrder: "asc" as const } },
-  createdBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  createdBy: { select: PERSON },
   _count: { select: { widgets: true } },
 };
 
@@ -95,7 +96,7 @@ export async function listReports(prisma: PrismaClient, workspaceId: string, use
   const reports = await prisma.report.findMany({
     where: { workspaceId, deletedAt: null },
     include: {
-      createdBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+      createdBy: { select: PERSON },
       _count: { select: { widgets: true } },
     },
     orderBy: { updatedAt: "desc" },

@@ -10,6 +10,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { ServiceResult } from "../lib/service-result.js";
 import { checkStorageLimitBeforeUpload } from "./storage-usage.service.js";
+import { PERSON } from "../lib/person-select.js";
 
 export type AttachmentAction = "added" | "removed" | "replaced";
 
@@ -112,7 +113,7 @@ export async function listAttachmentEvents(
   const events = await prisma.processAttachmentEvent.findMany({
     where: { instanceId },
     orderBy: { createdAt: "asc" },
-    include: { byUser: { select: { id: true, name: true, email: true } } },
+    include: { byUser: { select: PERSON } },
   });
 
   return {
@@ -129,7 +130,7 @@ export async function listAttachmentEvents(
       dataUrl: e.dataUrl,
       storageUrl: e.storageUrl,
       byUserId: e.byUserId,
-      byUserName: e.byUser?.name ?? e.byUser?.email ?? null,
+      byUserName: e.byUser?.name ?? null,
       createdAt: e.createdAt.toISOString(),
     })),
   };

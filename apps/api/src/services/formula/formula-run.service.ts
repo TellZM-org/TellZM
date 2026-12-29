@@ -14,7 +14,7 @@ import {
 } from "@axon/shared-types";
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
 import { renderInSandbox } from "./formula-engine.service.js";
-import { resolveDataDependenciesResult } from "./formula-data-access.js";
+import { closedTables, resolveDataDependenciesResult } from "./formula-data-access.js";
 import { assertCapability } from "../../edition/entitlements.js";
 import {
   buildCacheKey,
@@ -252,6 +252,39 @@ export async function runPublishedFormula(
     return err;
   }
 
+  const failClosed = ctx.failClosedOnDataAccess === true;
+  const callerId = ctx.callerUserId;
+  if (endpoint.readsPlatformData && failClosed && !callerId) {
+    scheduleFormulaExecutionLog(prisma, {
+      formulaId: endpoint.id,
+      version: endpoint.currentVersion,
+      source: ctx.source,
+      outcome: "blocked",
+      cache: "n/a",
+      durationMs: Date.now() - started,
+      errorCode: "FORBIDDEN",
+      ip: ctx.ip,
+    });
+    return { error: "FORBIDDEN", message: "Authentication required for data-reading formulas" };
+  }
+
+  // Before the stored result: it may come from somebody who opens more tables than this person.
+  const closed = await closedTables(prisma, callerId ?? "", endpoint.dataDependencies);
+  if (failClosed && closed.size > 0) {
+    scheduleFormulaExecutionLog(prisma, {
+      formulaId: endpoint.id,
+      version: endpoint.currentVersion,
+      source: ctx.source,
+      outcome: "blocked",
+      cache: "n/a",
+      durationMs: Date.now() - started,
+      callerId,
+      errorCode: "FORBIDDEN",
+      ip: ctx.ip,
+    });
+    return { error: "FORBIDDEN", message: "Caller does not have access to required platform data" };
+  }
+
   const canonicalVars = canonicalizeVariables(variables);
   const ttl = effectiveCacheTtl(endpoint.cacheTtlSeconds);
   const cacheKey =
@@ -262,6 +295,7 @@ export async function runPublishedFormula(
             currentVersion: endpoint.currentVersion,
             cachePurgedAt: endpoint.cachePurgedAt,
             tableVersions: endpoint.tableVersions,
+            closedTables: closed,
           },
           canonicalVars,
         )
@@ -291,29 +325,13 @@ export async function runPublishedFormula(
     }
   }
 
-  const failClosed = ctx.failClosedOnDataAccess === true;
-  const callerId = ctx.callerUserId;
-  if (endpoint.readsPlatformData && failClosed && !callerId) {
-    scheduleFormulaExecutionLog(prisma, {
-      formulaId: endpoint.id,
-      version: endpoint.currentVersion,
-      source: ctx.source,
-      outcome: "blocked",
-      cache: "n/a",
-      durationMs: Date.now() - started,
-      errorCode: "FORBIDDEN",
-      ip: ctx.ip,
-    });
-    return { error: "FORBIDDEN", message: "Authentication required for data-reading formulas" };
-  }
-
   let merged = { ...variables };
   if (endpoint.dataDependencies && endpoint.dataDependencies.length > 0) {
     const dataResult = await resolveDataDependenciesResult(
       prisma,
       callerId ?? "",
       endpoint.dataDependencies,
-      { failClosed },
+      { failClosed, closed },
     );
     if (!dataResult.ok) {
       scheduleFormulaExecutionLog(prisma, {

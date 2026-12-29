@@ -158,13 +158,14 @@ export function getAppsTools(): ToolDefinition[] {
     {
       name: "delete_app",
       description:
-        "Soft-delete an app. cascadePrimitives controls what happens to the app's underlying primitives: 'none' keeps everything, 'created-by-app' soft-deletes only primitives created via this app, 'all' soft-deletes every component's primitive.",
+        "Soft-delete an app. cascadePrimitives controls what happens to the app's underlying primitives: 'none' keeps everything, 'created-by-app' deletes only primitives created via this app, 'all' deletes every component's primitive. Only what the user may delete directly is deleted; the rest stays and is named in `keptPrimitives`. Use dryRun: true first: it deletes nothing and returns what would be deleted and what would be kept.",
       requiredScope: "apps.write",
       inputSchema: {
         type: "object",
         properties: {
           appId: { type: "string" },
           cascadePrimitives: { type: "string", enum: ["none", "created-by-app", "all"] },
+          dryRun: { type: "boolean", description: "Delete nothing; return { deleted, kept }." },
         },
         required: ["appId"],
         additionalProperties: false,
@@ -175,6 +176,11 @@ export function getAppsTools(): ToolDefinition[] {
         await assertAppInWorkspace(ctx, appId);
         const caller = await resolveCallerRole(ctx);
         const cascade = (stringArg(args, "cascadePrimitives") as "none" | "created-by-app" | "all" | undefined) ?? "none";
+        if (boolArg(args, "dryRun")) {
+          const preview = await appService.appDeletionPreview(ctx.prisma, appId, { cascadePrimitives: cascade }, caller);
+          if (!preview.ok) throw new Error(`${preview.error.code}: ${preview.error.message}`);
+          return preview.data;
+        }
         const result = await appService.deleteApp(ctx.prisma, null, appId, { cascadePrimitives: cascade }, caller);
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
         return result.data;
@@ -183,7 +189,7 @@ export function getAppsTools(): ToolDefinition[] {
 
     {
       name: "duplicate_app",
-      description: "Clone an app's design (components + wires) into a new app. Underlying primitives are NOT cloned — the new app references the same primitive ids.",
+      description: "Clone an app's design (components + wires) into a new app. Underlying primitives are NOT cloned — the new app references the same primitive ids. What is closed to the user is left out and listed in `leftOut`.",
       requiredScope: "apps.write",
       inputSchema: {
         type: "object",
@@ -617,7 +623,7 @@ export function getAppsTools(): ToolDefinition[] {
     {
       name: "delete_app_instance",
       description:
-        "Soft-delete an instance. cascadePrimitives='all' also soft-deletes the linked primitives; 'none' keeps them.",
+        "Soft-delete an instance. cascadePrimitives='all' also deletes the linked project, page and form answer (an answer for good) when the user may delete them directly; the rest stays and is named in `keptPrimitives`. 'none' keeps them all. Use dryRun: true first: it deletes nothing and returns what would be deleted and what would be kept.",
       requiredScope: "apps.write",
       inputSchema: {
         type: "object",
@@ -625,6 +631,7 @@ export function getAppsTools(): ToolDefinition[] {
           appId: { type: "string" },
           instanceId: { type: "string" },
           cascadePrimitives: { type: "string", enum: ["none", "all"] },
+          dryRun: { type: "boolean", description: "Delete nothing; return { deleted, kept }." },
         },
         required: ["appId", "instanceId"],
         additionalProperties: false,
@@ -636,6 +643,11 @@ export function getAppsTools(): ToolDefinition[] {
         await assertAppInWorkspace(ctx, appId);
         const caller = await resolveCallerRole(ctx);
         const cascade = (stringArg(args, "cascadePrimitives") as "none" | "all" | undefined) ?? "none";
+        if (boolArg(args, "dryRun")) {
+          const preview = await instanceService.instanceDeletionPreview(ctx.prisma, appId, instanceId, cascade, caller);
+          if (!preview.ok) throw new Error(`${preview.error.code}: ${preview.error.message}`);
+          return preview.data;
+        }
         const result = await instanceService.deleteInstance(ctx.prisma, null, appId, instanceId, cascade, caller);
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
         return result.data;

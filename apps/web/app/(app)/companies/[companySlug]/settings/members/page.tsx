@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Loader2, Lock, Mail, Trash2, UserPlus } from "lucide-react";
 import type { CompanyMemberDTO, CompanyMemberRole } from "@axon/shared-types";
+import { personName } from "../../../../../../src/lib/person-name";
 import { useCompanyBySlug } from "../../../../../../src/hooks/useCompanyBySlug";
 import {
   memberKeys,
@@ -28,6 +29,8 @@ import {
   CompanyMemberSignInActions,
   InviteLinkShownOnce,
 } from "@edition/company-auth";
+import { useLeavingCompany } from "../../../../../../src/components/access/useLeavingCompany";
+import { changeErrorText } from "../../../../../../src/lib/access-loss";
 import { ServiceMissing } from "../../../../../../src/components/optional-services/ServiceMissing";
 import { useOptionalServices } from "../../../../../../src/hooks/useOptionalServices";
 import { noEmailMessage, type InviteDelivery } from "../../../../../../src/lib/invite-delivery-message";
@@ -66,6 +69,23 @@ export default function CompanyMembersPage() {
   const { data: company } = useCompanyBySlug(params?.companySlug);
   const { data: members, isLoading } = useCompanyMembers(company?.id);
   const remove = useRemoveCompanyMember(company?.id ?? "");
+  const { leave, dialog } = useLeavingCompany({
+    title: "They lose these workspaces too",
+    // Where the company is the whole installation, the person is archived, and restoring them brings everything back.
+    note: product.severalCompanies
+      ? "If they come back to the company, an administrator of each workspace has to let them in again."
+      : "An administrator can restore them later, with these workspaces.",
+    confirm: "Remove",
+  });
+  const removeMember = async (m: CompanyMemberDTO) => {
+    if (!window.confirm(companyMemberRemoveConfirmMessage(personName(m.user), product))) return;
+    try {
+      await leave((confirmation) => remove.mutateAsync({ userId: m.userId, ...confirmation }));
+    } catch (err) {
+      const text = changeErrorText(err, "Failed to remove member.");
+      if (text !== null) toast("error", text);
+    }
+  };
 
   if (isLoading || !company) {
     return (
@@ -124,23 +144,13 @@ export default function CompanyMembersPage() {
                 canManage={canManage}
                 canGrantOwner={canGrantOwner}
                 actorRole={company.callerRole ?? "GUEST"}
-                onRemove={() => {
-                  const displayName = m.user.name ?? m.user.email;
-                  if (window.confirm(companyMemberRemoveConfirmMessage(displayName, product))) {
-                    remove.mutate(m.userId, {
-                      onError: (err) =>
-                        toast(
-                          "error",
-                          err instanceof ApiError ? err.message : "Failed to remove member.",
-                        ),
-                    });
-                  }
-                }}
+                onRemove={() => void removeMember(m)}
               />
             ))}
           </tbody>
         </table>
       </div>
+      {dialog}
       {!canManage && (
         <p className="text-xs text-text-muted">Only Company OWNER or ADMIN can change roles or remove members.</p>
       )}
@@ -382,7 +392,7 @@ function MemberRow({
         <select
           value={m.role}
           disabled={!canManage || update.isPending}
-          aria-label={`Role of ${m.user.name ?? m.user.email}`}
+          aria-label={`Role of ${personName(m.user)}`}
           onChange={(e) =>
             update.mutate(
               { role: e.target.value as CompanyMemberRole },

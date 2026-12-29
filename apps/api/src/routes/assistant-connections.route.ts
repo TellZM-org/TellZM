@@ -124,7 +124,7 @@ export default async function assistantConnectionsRoute(fastify: FastifyInstance
       }
       const connection = await fastify.prisma.assistantConnection.findUnique({
         where: { id: request.params.id },
-        select: { id: true, userId: true },
+        select: { id: true, userId: true, workspaceId: true },
       });
       if (!connection) {
         return reply.status(404).send(error("NOT_FOUND", "Connection not found"));
@@ -138,7 +138,8 @@ export default async function assistantConnectionsRoute(fastify: FastifyInstance
         Number.parseInt(request.query.limit ?? "50", 10) || 50,
         200,
       );
-      const invocations = await listInvocations(fastify.prisma, request.user.id, { connectionId: connection.id }, limit);
+      const reader = { readerId: request.user.id, workspaceId: connection.workspaceId };
+      const { items: invocations } = await listInvocations(fastify.prisma, reader, { connectionId: connection.id }, limit);
       return reply.send(
         success(
           invocations.map((i) => ({

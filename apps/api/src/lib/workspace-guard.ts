@@ -1,6 +1,8 @@
 import type { PrismaClient, MemberRole } from "@prisma/client";
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
-import { decideScopedAccess, hasCapability } from "../services/permission-resolver.service.js";
+import { isAdministrator } from "../services/administrators.js";
+import { hasCapability, reachesAnyOf } from "../services/permission-resolver.service.js";
+import type { PlainCapability, ReachCapability } from "@axon/shared-types";
 import { error } from "./response.js";
 
 /**
@@ -56,23 +58,30 @@ declare module "fastify" {
  * via a nested select through relations. Returns null when the row is missing
  * or soft-deleted (deletedAt set where the model has the column), so the guard
  * 404s a deleted row exactly like a missing one. `ownerId` is the person a
- * right with `ofOwner` is measured against.
+ * right with `ofOwner` is measured against; `anyOwnerIds` when it belongs to
+ * several people and one of them is enough.
  */
 export type WorkspaceResolver = (
   prisma: PrismaClient,
   id: string,
-) => Promise<{ workspaceId: string; parentId?: string; ownerId?: string } | null>;
+) => Promise<{ workspaceId: string; parentId?: string; ownerId?: string; anyOwnerIds?: string[] } | null>;
 
-export type MinRole = "MEMBER" | "ADMIN" | "OWNER";
+export type MinRole = "MEMBER" | "OWNER";
 
 /**
  * What a member needs beyond membership on one route (§2a). With `ofOwner` the
  * scope of the right counts too: "own" reaches what the caller made, "team"
- * what a teammate made. Without it any scope but "none" is enough, which is
- * right for reading, for making something new and for work other people are
- * invited to (the steps of a running routine).
+ * what a teammate made. Where any scope but "none" is enough, `anyReach` says
+ * why: something new is made, or it is work other people are invited to (the
+ * steps of a running routine). `administrator` is for things without a right of
+ * their own: the owner and whoever holds the built-in role Admin (spec 088).
  */
-export type RouteRight = { capability: string; ofOwner?: true } | { minRole: MinRole };
+export type RouteRight =
+  | { capability: ReachCapability; ofOwner: true }
+  | { capability: ReachCapability; anyReach: string }
+  | { capability: PlainCapability }
+  | { administrator: true }
+  | { minRole: MinRole };
 
 /** Extra URL ids that must belong to the resolved parent (contract §2 item 4). */
 export type BelongsFn = (
@@ -159,8 +168,13 @@ export const GUEST_REFUSED = { error: "FORBIDDEN", message: "Insufficient permis
  * without a route, by an assistant tool for example. One query.
  */
 export async function mayChangeWorkspace(prisma: PrismaClient, workspaceId: string, userId: string): Promise<boolean> {
+  return hasMinRole(prisma, workspaceId, userId, "MEMBER");
+}
+
+/** `minRole` of a route, for whoever does not come through one: the assistant's tools. */
+export async function hasMinRole(prisma: PrismaClient, workspaceId: string, userId: string, minRole: MinRole): Promise<boolean> {
   const member = await fetchMembership(prisma, workspaceId, userId);
-  return isFullyActive(member) && member.role !== "GUEST";
+  return isFullyActive(member) && ROLE_RANK[member.role] >= ROLE_RANK[minRole];
 }
 
 function routeKey(method: string, pattern: string | undefined): string {
@@ -242,10 +256,12 @@ export function workspaceGuard(options: WorkspaceGuardOptions): preHandlerHookHa
     const right = options.rights?.[key];
     if (right) {
       if ("capability" in right) {
-        const allowed = right.ofOwner
-          ? (await decideScopedAccess(prisma, request.user.id, scope.workspaceId, right.capability, [scope.ownerId])) === "allowed"
+        const allowed = "ofOwner" in right
+          ? await reachesAnyOf(prisma, request.user.id, scope.workspaceId, right.capability, scope.anyOwnerIds ?? [scope.ownerId])
           : await hasCapability(prisma, request.user.id, scope.workspaceId, right.capability);
         if (!allowed) return reply.status(403).send(FORBIDDEN_BODY);
+      } else if ("administrator" in right) {
+        if (!(await isAdministrator(prisma, { workspaceId: scope.workspaceId, userId: request.user.id }))) return reply.status(403).send(FORBIDDEN_BODY);
       } else if (ROLE_RANK[member.role] < ROLE_RANK[right.minRole]) {
         return reply.status(403).send(FORBIDDEN_BODY);
       }
@@ -455,6 +471,13 @@ export const resolveIntegrationMapping: WorkspaceResolver = async (prisma, id) =
 export const resolveReport: WorkspaceResolver = async (prisma, id) => {
   const row = await prisma.report.findUnique({ where: { id }, select: { workspaceId: true, createdById: true, deletedAt: true } });
   return row && row.deletedAt === null ? { workspaceId: row.workspaceId, ownerId: row.createdById } : null;
+};
+
+/** A widget of a report (widget → report); parentId: reportId. It belongs to the maker of the report. */
+export const resolveReportWidget: WorkspaceResolver = async (prisma, id) => {
+  const row = await prisma.reportWidget.findFirst({ where: { id, deletedAt: null }, select: { reportId: true } });
+  const report = row && (await resolveReport(prisma, row.reportId));
+  return report && { ...report, parentId: row.reportId };
 };
 
 /** :domainId → PublicDomain (direct workspaceId; no deletedAt). */

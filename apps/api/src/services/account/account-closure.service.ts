@@ -36,6 +36,7 @@ import type {
   DeleteCompanyResponse,
   SoleOwnerDetails,
 } from "@axon/shared-types";
+import { administers } from "../administrators.js";
 import { softDeleteCompany } from "../company.service.js";
 import { isLastAdministrator, isOwnInstallation, makeOwnerAdministrator } from "../installation.service.js";
 import { scheduleSeatSyncForUserCompanies } from "../../edition/entitlements.js";
@@ -259,6 +260,7 @@ async function promoteSoleOwnerships(
         id: true,
         userId: true,
         role: true,
+        workspaceRole: { select: { name: true, isBuiltIn: true } },
         joinedAt: true,
         inviteTokenHash: true,
         user: { select: { clerkId: true } },
@@ -268,9 +270,9 @@ async function promoteSoleOwnerships(
     const candidates = others.filter((m) => !isPendingInvite(m));
     if (candidates.length === 0) continue;
     if (candidates.some((m) => m.role === "OWNER")) continue;
-    const successor = candidates.find((m) => m.role === "ADMIN") ?? candidates[0]!;
+    const successor = candidates.find((m) => administers(m)) ?? candidates[0]!;
     const ownerRole = await tx.workspaceRole.findUnique({
-      where: { workspaceId_name: { workspaceId: ownership.workspaceId, name: "Owner" } },
+      where: { workspaceId_name: { workspaceId: ownership.workspaceId, name: "Owner" }, isBuiltIn: true },
       select: { id: true },
     });
     await tx.workspaceMember.update({

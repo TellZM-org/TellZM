@@ -20,6 +20,7 @@ import { Loader2, CheckCircle2 } from "lucide-react";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useIsGuest } from "../../hooks/useWorkspace";
+import { useWorkRights } from "../../hooks/useWorkRights";
 import { NoProjects } from "../access/NoProjects";
 
 type DashboardPageProps = {
@@ -32,6 +33,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
   const companySlug = useCompanySlug();
   const { mayCreateProjects, hasOpenProjects } = useMyCapabilities(workspaceId);
   const isViewOnly = useIsGuest(workspaceId);
+  const mayCreateHere = useWorkRights(workspaceId).mayCreateTask.allowed;
   const { data, isLoading, error } = useDashboard(workspaceId);
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -74,6 +76,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
     );
   }
 
+  const forNewTasks = data.workspaces.filter((w) => w.mayCreateTasks && (!workspaceId || w.id === workspaceId));
   const hasNoTasks =
     data.tasks.overdue.length === 0 &&
     data.tasks.dueToday.length === 0 &&
@@ -100,7 +103,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
         <QuickActions
           onNewTask={() => setTaskDialogOpen(true)}
           onNewProject={() => setProjectDialogOpen(true)}
-          showNewTask={!isViewOnly && hasOpenProjects !== false}
+          showNewTask={mayCreateHere && forNewTasks.length > 0 && hasOpenProjects !== false}
           showNewProject={mayCreateProjects}
         />
 
@@ -218,7 +221,7 @@ export function DashboardPage({ workspaceId, workspaceName, workspaceSlug }: Das
       <CreateTaskDialog
         isOpen={taskDialogOpen}
         onClose={() => setTaskDialogOpen(false)}
-        workspaces={workspaceId ? data.workspaces.filter((w) => w.id === workspaceId) : data.workspaces}
+        workspaces={forNewTasks}
       />
       <CreateProjectDialog
         isOpen={projectDialogOpen}

@@ -11,7 +11,6 @@ import {
   Loader2,
   Save,
 } from "lucide-react";
-import { product } from "@edition/product";
 import { useRole, useCreateRole, useUpdateRole } from "../../hooks/useRoles";
 import {
   CAPABILITY_NAMES,
@@ -26,6 +25,7 @@ import {
   type UpdateRoleInput,
   capabilityToBool,
   capabilityToScope,
+  capabilityName,
 } from "@axon/shared-types";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { changeErrorText } from "../../lib/access-loss";
@@ -80,18 +80,9 @@ const CATEGORIES: CategoryDef[] = [
   },
   {
     label: "Administration",
-    capabilities: ["access_settings", "manage_billing", "manage_roles", "view_audit_log", "manage_deleted_items"],
+    capabilities: ["access_settings", "manage_roles", "view_audit_log", "manage_deleted_items"],
   },
 ];
-
-const VISIBLE_CATEGORIES = CATEGORIES.map((category) => ({
-  ...category,
-  capabilities: category.capabilities.filter((cap) => product.plans || cap !== "manage_billing"),
-}));
-
-function capabilityLabel(cap: Capability): string {
-  return cap.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 const SCOPE_LABELS: Record<CapabilityScope, string> = {
   none: "None",
@@ -134,6 +125,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
   const router = useRouter();
   const isEdit = !!roleId;
   const viewProjectsNoteId = useId();
+  const submitFormsNoteId = useId();
   const { data: existingRole, isLoading: roleLoading } = useRole(workspaceId, roleId);
   const createMutation = useCreateRole(workspaceId);
   const updateMutation = useUpdateRole(workspaceId);
@@ -142,7 +134,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
   const [description, setDescription] = useState("");
   const [capabilities, setCapabilities] = useState<Capabilities>({ ...EMPTY_CAPS });
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
-    new Set(VISIBLE_CATEGORIES.map((c) => c.label)),
+    new Set(CATEGORIES.map((c) => c.label)),
   );
   const [error, setError] = useState<string | null>(null);
   const [seeded, setSeeded] = useState(false);
@@ -318,7 +310,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
         {/* Capability controls */}
         <div className="space-y-3">
           <h2 className="text-sm font-medium text-text">Capabilities</h2>
-          {VISIBLE_CATEGORIES.map((category) => {
+          {CATEGORIES.map((category) => {
             const isExpanded = expandedCategories.has(category.label);
             const enabled = countEnabled(category.capabilities, capabilities);
 
@@ -351,13 +343,13 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
                               isOwnerRole ? "opacity-50" : ""
                             }`}
                           >
-                            <span className="text-sm text-text">{capabilityLabel(cap)}</span>
+                            <span className="text-sm text-text">{capabilityName(cap)}</span>
                             <select
                               value={capabilityToScope(capabilities[cap])}
                               onChange={(e) => setCap(cap, e.target.value as CapabilityScope)}
                               disabled={isOwnerRole}
-                              aria-label={`${capabilityLabel(cap)} scope`}
-                              aria-describedby={cap === "view_projects" ? viewProjectsNoteId : undefined}
+                              aria-label={`${capabilityName(cap)} scope`}
+                              aria-describedby={cap === "view_projects" ? viewProjectsNoteId : cap === "submit_forms" ? submitFormsNoteId : undefined}
                               className="px-2 py-1 text-xs rounded border border-border bg-surface-2 text-text focus:outline-none focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               {scopeChoices(cap).map((scope) => (
@@ -370,6 +362,11 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
                           {cap === "view_projects" && (
                             <ViewProjectsNote id={viewProjectsNoteId} scope={capabilityToScope(capabilities[cap])} />
                           )}
+                          {cap === "submit_forms" && (
+                            <p id={submitFormsNoteId} className="px-2 pb-2 text-xs text-text-muted">
+                              Guests, and roles without &quot;{capabilityName("view_forms")}&quot;, fill in only the forms that are shared with them.
+                            </p>
+                          )}
                         </Fragment>
                       ) : (
                         <label
@@ -378,7 +375,7 @@ export default function RoleEditor({ workspaceId, workspaceSlug, roleId }: RoleE
                             isOwnerRole ? "opacity-50 cursor-not-allowed" : "hover:bg-surface-2/50 cursor-pointer"
                           }`}
                         >
-                          <span className="text-sm text-text">{capabilityLabel(cap)}</span>
+                          <span className="text-sm text-text">{capabilityName(cap)}</span>
                           <div className="relative">
                             <input
                               type="checkbox"

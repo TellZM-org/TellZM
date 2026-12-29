@@ -45,6 +45,7 @@ vi.mock("../../components/assignments/AssignedToCard", () => ({ AssignedToCard: 
 
 import ProjectSettingsPage from "../../../app/(app)/[workspaceSlug]/projects/[projectId]/settings/page";
 import { routeParams } from "../../__tests__/route-params";
+import { FULL_WORK } from "../../__tests__/work-rights";
 
 type FixtureOpts = {
   meId: string;
@@ -127,7 +128,8 @@ function setupApiMock(opts: FixtureOpts) {
     }
     if (path === "/workspaces/ws-1/my-capabilities") {
       return {
-        capabilities: { manage_members: opts.manageMembersCap },
+        capabilities: { ...FULL_WORK, manage_members: opts.manageMembersCap },
+        isGuest: opts.wsRole === "GUEST",
         personalRole: { id: "role-1", name: opts.wsRole },
         teamRoles: [],
       };
@@ -208,7 +210,7 @@ describe("ProjectSettingsPage — member management controls (T221b)", () => {
       meId: "u-me",
       wsRole: "ADMIN",
       projectRole: null,
-      manageMembersCap: false,
+      manageMembersCap: true,
     });
 
     renderPage();
@@ -227,5 +229,19 @@ describe("ProjectSettingsPage — member management controls (T221b)", () => {
     renderPage();
     await waitFor(() => expect(screen.getByRole("button", { name: /add member/i })).toBeTruthy());
     expect(screen.getAllByTitle("Remove from project").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["an admin of the project", "ADMIN", false, false],
+    ["an owner of the project", "OWNER", false, true],
+    ["somebody who manages members", "ADMIN", true, true],
+  ] as const)("the role Owner of a project: %s", async (_who, projectRole, manageMembersCap, may) => {
+    setupApiMock({ meId: "u-me", wsRole: "MEMBER", projectRole, manageMembersCap });
+    renderPage();
+    const owner = (await screen.findByRole("combobox", { name: "Role for Dana Owner" })) as HTMLSelectElement;
+    await waitFor(() => expect(owner.disabled).toBe(!may));
+    expect((screen.getByRole("button", { name: "Remove Dana Owner from project" }) as HTMLButtonElement).disabled).toBe(!may);
+    const mine = screen.getByRole("combobox", { name: "Role for Current User" });
+    expect((mine.querySelector('option[value="OWNER"]') as HTMLOptionElement).disabled).toBe(!may);
   });
 });

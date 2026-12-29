@@ -14,7 +14,7 @@ import {
   usePublishForm, useUnpublishForm,
 } from "../../../../../src/hooks/useForms";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
-import { useMayChange } from "../../../../../src/hooks/useCapabilities";
+import { useReach } from "../../../../../src/hooks/useCapabilities";
 import { ViewOnlyNotice } from "../../../../../src/components/ui/ViewOnlyNotice";
 import Link from "next/link";
 import { FormBuilderCanvas } from "../../../../../src/components/forms/FormBuilderCanvas";
@@ -23,7 +23,7 @@ import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import { AssignedToCard } from "../../../../../src/components/assignments/AssignedToCard";
 import { AnswerCell } from "../../../../../src/components/forms/AnswerCell";
 import { useToast } from "../../../../../src/components/ui/Toast";
-import { ApiError } from "../../../../../src/lib/api-client";
+import { ApiError, errorText } from "../../../../../src/lib/api-client";
 import {
   answerText,
   answerTextForField,
@@ -110,7 +110,10 @@ export default function FormDetailPage() {
   const [activeTab, setActiveTab] = useState<"builder" | "submissions" | "public">("builder");
 
   const form = rawForm as FormData | undefined;
-  const mayEdit = useMayChange(ws?.id, "edit_forms", (rawForm as { createdById?: string | null } | undefined)?.createdById);
+  const makerId = (rawForm as { createdById?: string | null } | undefined)?.createdById;
+  const refused = useReach(ws?.id, "edit_forms", "forms")(makerId);
+  const mayEdit = refused === undefined;
+  const answersRefused = useReach(ws?.id, "manage_form_submissions", "forms")(makerId);
   // Read by the autosave, which is made once: a person who may only view sends nothing.
   const mayEditRef = useRef(mayEdit);
   mayEditRef.current = mayEdit;
@@ -199,7 +202,7 @@ export default function FormDetailPage() {
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-5xl mx-auto px-6 py-6">
-        {!mayEdit && <ViewOnlyNotice what="form" />}
+        {!mayEdit && <ViewOnlyNotice what="form" reason={refused} />}
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
           <button type="button" onClick={() => router.push(`/${params?.workspaceSlug}/forms`)}
@@ -327,7 +330,9 @@ export default function FormDetailPage() {
           </fieldset>
         )}
         {activeTab === "submissions" && (
-          <SubmissionsTab formId={formId} fields={form.fields} formName={form.name} />
+          answersRefused !== undefined ? (
+            <p role="note" className="text-sm text-text-muted border border-border rounded-lg px-4 py-6 text-center">You cannot see the answers to this form. {answersRefused}</p>
+          ) : <SubmissionsTab formId={formId} fields={form.fields} formName={form.name} />
         )}
         {activeTab === "public" && (
           <fieldset disabled={!mayEdit} className="min-w-0 border-0 p-0 m-0 disabled:opacity-60">
@@ -364,6 +369,7 @@ function SubmissionsTab({ formId, fields, formName }: {
   formId: string; fields: FormFieldDef[]; formName: string;
 }) {
   const { data: rawData, error: listError } = useFormSubmissionsStandalone(formId);
+  const { toast } = useToast();
   const deleteMutation = useDeleteFormSubmission(formId);
   const [deleting, setDeleting] = useState<string | null>(null);
 
@@ -371,7 +377,9 @@ function SubmissionsTab({ formId, fields, formName }: {
 
   const handleDelete = async (id: string) => {
     setDeleting(id);
-    try { await deleteMutation.mutateAsync(id); } finally { setDeleting(null); }
+    try { await deleteMutation.mutateAsync(id); }
+    catch (err) { toast("error", errorText(err, "The answer could not be deleted. Try again.")); }
+    finally { setDeleting(null); }
   };
 
   const exportCSV = () => {
@@ -448,8 +456,8 @@ function SubmissionsTab({ formId, fields, formName }: {
                       <SubmitterCell submission={item} />
                     </td>
                     <td className="px-2">
-                      <button type="button" onClick={() => handleDelete(item.id)} disabled={deleting === item.id}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-text-muted hover:text-danger rounded">
+                      <button type="button" aria-label="Delete this answer" onClick={() => handleDelete(item.id)} disabled={deleting === item.id}
+                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 text-text-muted hover:text-danger rounded">
                         {deleting === item.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
                       </button>
                     </td>
@@ -484,6 +492,7 @@ function PublicSharePanel({
   const rotatePublic = useRotateFormPublic(formId);
   const [copied, setCopied] = useState(false);
   const [enableError, setEnableError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [quotaInput, setQuotaInput] = useState("");
 
   const state = publicState.data;
@@ -500,9 +509,10 @@ function PublicSharePanel({
     try {
       if (state?.enabled) {
         await disablePublic.mutateAsync();
+        setWarnings([]);
         toast("success", "Public submissions disabled");
       } else {
-        await enablePublic.mutateAsync();
+        setWarnings((await enablePublic.mutateAsync()).warnings ?? []);
         toast("success", "Public submissions enabled");
       }
     } catch (e) {
@@ -584,6 +594,9 @@ function PublicSharePanel({
             {enableError && (
               <p className="text-[11px] text-danger mt-0.5">{enableError}</p>
             )}
+            {warnings.map((warning) => (
+              <p key={warning} role="status" className="text-[11px] text-warning mt-0.5">{warning}</p>
+            ))}
           </div>
           <button
             type="button"

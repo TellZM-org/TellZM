@@ -18,10 +18,10 @@ export async function createLink(
     return { error: "BAD_REQUEST" as const, message: "Cannot link a task to itself" };
   }
 
-  const sourceAccess = await openTask(prisma, sourceTaskId, userId, "change");
+  const sourceAccess = await openTask(prisma, sourceTaskId, userId, "edit_tasks");
   if ("error" in sourceAccess) return asMissing(sourceAccess, "Source task not found");
 
-  const targetAccess = await openTask(prisma, data.targetTaskId, userId, "change");
+  const targetAccess = await openTask(prisma, data.targetTaskId, userId, "take_part");
   if ("error" in targetAccess) return asMissing(targetAccess, "Target task not found");
   if (targetAccess.task.workspaceId !== sourceAccess.task.workspaceId) {
     return { error: "NOT_FOUND" as const, message: "Target task not found" };
@@ -66,7 +66,7 @@ export async function deleteLink(prisma: PrismaClient, userId: string, linkId: s
   });
   if (!link) return { error: "NOT_FOUND" as const, message: "Link not found" };
 
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "edit_tasks");
   if ("error" in access) return asMissing(access, "Link not found");
 
   await prisma.taskLink.delete({ where: { id: linkId } });

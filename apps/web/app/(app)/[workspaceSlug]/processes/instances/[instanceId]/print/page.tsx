@@ -17,6 +17,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Printer, ArrowLeft } from "lucide-react";
 import Link from "next/link";
+import { personName } from "../../../../../../../src/lib/person-name";
 import { useFormProcessInstance } from "../../../../../../../src/hooks/useFormProcess";
 import { useForms } from "../../../../../../../src/hooks/useForms";
 import { useWorkspaceBySlug } from "../../../../../../../src/hooks/useWorkspace";
@@ -129,7 +130,7 @@ export default function InstanceFormsPrintPage() {
           </h1>
           <div className="text-[11px] text-black/70 mt-1">
             Status: <strong>{inst.status}</strong>
-            {inst.triggeredBy && <> · Triggered by {inst.triggeredBy.name || inst.triggeredBy.email}</>}
+            {inst.triggeredBy && <> · Triggered by {personName(inst.triggeredBy)}</>}
             {inst.triggeredAt && <> · {new Date(inst.triggeredAt).toLocaleDateString()}</>}
           </div>
         </header>
@@ -415,7 +416,7 @@ function SpawnedChecklistPrint({ runId }: { runId: string | null }) {
                 <span className="text-[9px] text-black/55 ml-1">[{ri.status}]</span>
                 {ri.assignee && (
                   <span className="text-[9px] text-black/55 ml-1">
-                    · {ri.assignee.name ?? ri.assignee.email}
+                    · {personName(ri.assignee)}
                   </span>
                 )}
                 {ri.dueAt && (

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { Loader2, Users, UserPlus, X } from "lucide-react";
+import { personName } from "../../../../../../src/lib/person-name";
 import { useSpace, useSpaceRights, useSpaceMembers, useRemoveSpaceRole, useSetSpaceRole } from "../../../../../../src/hooks/useSpaces";
 import { AddSpaceMemberDialog } from "../../../../../../src/components/spaces/AddSpaceMemberDialog";
 
@@ -62,10 +63,10 @@ export default function SpaceMembersPage() {
                 className="flex items-center gap-3 p-3 bg-surface rounded-lg border border-border group"
               >
                 <div className="w-9 h-9 rounded-full bg-accent/20 flex items-center justify-center text-accent text-sm font-semibold">
-                  {(m.name ?? m.email)[0]?.toUpperCase()}
+                  {personName(m)[0]?.toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-text truncate">{m.name ?? m.email}</div>
+                  <div className="text-sm font-medium text-text truncate">{personName(m)}</div>
                   <div className="text-[10px] text-text-muted">
                     {m.entryCount} entries · {m.commentCount} comments
                   </div>

@@ -58,6 +58,7 @@ export function ApiList({ tableId, onManage }: ApiListProps) {
                 <Circle size={6} fill="currentColor" strokeWidth={0} />
                 {row.status === "active" ? "Active" : "Disabled"}
               </span>
+              {row.stopped && <span className="text-xs px-1.5 py-0.5 rounded-full bg-warning/10 text-warning">Stopped</span>}
             </div>
             <p className="text-xs text-text-muted truncate">
               Created by {row.createdBy.name} ·{" "}
@@ -69,6 +70,7 @@ export function ApiList({ tableId, onManage }: ApiListProps) {
                 ? ` · ${row.writeCount} write${row.writeCount === 1 ? "" : "s"}`
                 : ""}
             </p>
+            {row.stopped && <p className="text-xs text-warning">{row.stopped.message}</p>}
           </div>
           <span className="flex items-center gap-1 text-xs text-text-muted shrink-0">
             {row.accessMode === "public" ? <Globe size={14} /> : <Lock size={14} />}

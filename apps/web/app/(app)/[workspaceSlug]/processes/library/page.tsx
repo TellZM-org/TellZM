@@ -28,6 +28,8 @@ import {
 import { useFormProcessTemplates } from "../../../../../src/hooks/useFormProcess";
 import { useChecklistTemplates, useStartChecklistRun } from "../../../../../src/hooks/useProcessChecklists";
 import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { NO_NEW_PROJECTS, NO_NEW_RUNS } from "../../../../../src/lib/right-reasons";
 import { ApiError } from "../../../../../src/lib/api-client";
 import { useMe } from "../../../../../src/hooks/useWorkspace";
 import { useProcessStore } from "../../../../../src/stores/process.store";
@@ -36,6 +38,7 @@ import { MarkAsProcessWizard } from "../../../../../src/components/process/MarkA
 import { NewProcessDialog } from "../../../../../src/components/process/NewProcessDialog";
 import { ProcessLibraryFilters } from "../../../../../src/components/process/ProcessLibraryFilters";
 import { ListChecks, Play } from "lucide-react";
+import { withAccess } from "../../../../../src/components/access/withAccess";
 
 type FormProcessTemplateRow = {
   id: string;
@@ -52,12 +55,15 @@ const FP_STATUS_BADGES: Record<string, string> = {
   ARCHIVED: "bg-warning/10 text-warning border-warning/30",
 };
 
-export default function ProcessLibraryPage() {
+function ProcessLibraryPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const router = useRouter();
   const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
   const workspaceId = workspace?.id ?? "";
-  const { hasCapability } = useMyCapabilities(workspaceId || undefined);
+  const { hasCapability, mayCreateProjects, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId || undefined);
+  // Running a process copies its project; running a checklist starts a process.
+  const cloneRefused = isRightsKnown && !mayCreateProjects ? NO_NEW_PROJECTS : undefined;
+  const runRefused = isRightsKnown && !hasCapability("trigger_processes") ? NO_NEW_RUNS : undefined;
   const canCreateProcess = hasCapability("create_processes");
 
   const filters = useProcessStore((s) => s.filters);
@@ -126,12 +132,12 @@ export default function ProcessLibraryPage() {
           >
             <Briefcase size={14} /> My Activities
           </Link>
-          <Link
+          {runRefused === undefined && <Link
             href={`/${params!.workspaceSlug}/processes/drafts`}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-border rounded text-text-muted hover:text-text hover:border-accent"
           >
             <FileEdit size={14} /> Drafts
-          </Link>
+          </Link>}
           <Link
             href={`/${params!.workspaceSlug}/processes/responsibility-matrix`}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm border border-border rounded text-text-muted hover:text-text hover:border-accent"
@@ -323,8 +329,9 @@ export default function ProcessLibraryPage() {
                   <td className="px-3 py-2.5 text-right">
                     <RowActions
                       onClone={() => clone(t)}
+                      cloneRefused={cloneRefused}
                       onArchive={t.mayChange === false ? undefined : () => (filters.archived ? unarchive(t) : archive(t))}
-                      onUnmark={t.mayChange === false ? undefined : () => unmark(t)}
+                      onUnmark={t.mayChange === false || !hasCapability("delete_processes") ? undefined : () => unmark(t)}
                       archived={filters.archived}
                       name={t.project.name}
                     />
@@ -391,18 +398,18 @@ export default function ProcessLibraryPage() {
                       {c._count.runs}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <button
+                      <Refused reason={runRefused}><button
                         onClick={async () => {
                           if (c._count.items === 0) return;
                           const r = await startChecklistRun.mutateAsync(c.id);
                           router.push(`/${params!.workspaceSlug}/process-checklist-runs/${r.runId}`);
                         }}
-                        disabled={c._count.items === 0 || startChecklistRun.isPending}
+                        disabled={c._count.items === 0 || startChecklistRun.isPending || runRefused !== undefined}
                         className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded border border-accent/40 text-accent hover:bg-accent/10 disabled:opacity-40"
-                        title={c._count.items === 0 ? "Add items first" : "Start a run"}
+                        title={runRefused ?? (c._count.items === 0 ? "Add items first" : "Start a run")}
                       >
                         <Play size={10} /> Run
-                      </button>
+                      </button></Refused>
                     </td>
                   </tr>
                 ))}
@@ -436,6 +443,7 @@ export default function ProcessLibraryPage() {
 
 function RowActions({
   onClone,
+  cloneRefused,
   onArchive,
   onUnmark,
   archived,
@@ -443,6 +451,7 @@ function RowActions({
 }: {
   name?: string;
   onClone: () => void;
+  cloneRefused?: string;
   onArchive?: () => void;
   onUnmark?: () => void;
   archived: boolean;
@@ -467,9 +476,14 @@ function RowActions({
           {!archived && (
             <DropdownMenu.Item
               onClick={onClone}
-              className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none"
+              disabled={cloneRefused !== undefined}
+              className="flex items-center gap-2 px-2 py-1.5 text-sm text-text rounded-md hover:bg-surface-2 cursor-pointer outline-none data-[disabled]:cursor-default data-[disabled]:text-text-muted"
             >
-              <Copy size={14} /> Run this process
+              <Copy size={14} className="shrink-0" />
+              <span>
+                Run this process
+                {cloneRefused && <span className="block max-w-[200px] text-xs">{cloneRefused}</span>}
+              </span>
             </DropdownMenu.Item>
           )}
           {onArchive && (
@@ -524,3 +538,5 @@ function EmptyLibrary({ onMark, archived }: { onMark: () => void; archived: bool
     </div>
   );
 }
+
+export default withAccess({ capability: "view_processes" }, ProcessLibraryPage);

@@ -18,6 +18,7 @@ import type { PrismaClient } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { extname } from "node:path";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { isAdministrator } from "./administrators.js";
 import { asMissing, openTask } from "./project-access/index.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
 import { safeFetchBytes, safeRequest } from "../lib/safe-fetch.js";
@@ -207,7 +208,7 @@ async function resolveTargetWorkspace(
     return { workspaceId: target.workspaceId, taskId: null, commentId: null };
   }
   if (target.kind === "task") {
-    const access = await openTask(prisma, target.taskId, userId, "change");
+    const access = await openTask(prisma, target.taskId, userId, "edit_tasks");
     if ("error" in access) return access;
     return { workspaceId: access.task.workspaceId, taskId: target.taskId, commentId: null };
   }
@@ -216,7 +217,7 @@ async function resolveTargetWorkspace(
     include: { task: { select: { id: true, workspaceId: true } } },
   });
   if (!comment) return { error: "NOT_FOUND", message: "Comment not found" };
-  const access = await openTask(prisma, comment.taskId, userId, "change");
+  const access = await openTask(prisma, comment.taskId, userId, "take_part");
   if ("error" in access) return asMissing(access, "Comment not found");
   return { workspaceId: comment.task.workspaceId, taskId: comment.task.id, commentId: comment.id };
 }
@@ -466,24 +467,20 @@ export async function deleteAttachment(
   if (!workspaceId) return { error: "NOT_FOUND", message: "Workspace not resolved" };
   const taskId = att.taskId ?? att.comment?.taskId ?? null;
   if (taskId !== null) {
-    const access = await openTask(prisma, taskId, userId, "change");
+    const access = await openTask(prisma, taskId, userId, "take_part");
     if ("error" in access) return asMissing(access, "Attachment not found");
   }
 
   // Author can always delete — but only as an ACTIVE member of the
   // attachment's LIVE workspace (spec 078 R5); a deactivated uploader is
-  // answered like a missing attachment. Non-uploaders still need
-  // admin/owner on the same active-membership terms.
-  if (att.uploadedBy !== userId) {
-    const member = await prisma.workspaceMember.findUnique({
-      where: {
-        workspaceId_userId: { workspaceId, userId },
-        isActive: true,
-        workspace: { deletedAt: null },
-      },
-    });
-    if (!member || (member.role !== "OWNER" && member.role !== "ADMIN")) {
-      return { error: "FORBIDDEN", message: "Only the uploader or a workspace admin can delete" };
+  // answered like a missing attachment. A file of a task goes with the right to change the task (spec 088); other
+  // files of somebody else need an admin on the same active-membership terms. A file in a comment carries the task, too.
+  if (att.uploadedBy !== userId && att.taskId !== null && att.commentId === null) {
+    const access = await openTask(prisma, att.taskId, userId, "edit_tasks");
+    if ("error" in access) return asMissing(access, "Attachment not found");
+  } else if (att.uploadedBy !== userId) {
+    if (!(await isAdministrator(prisma, { workspaceId, userId }))) {
+      return { error: "FORBIDDEN", message: "Only the uploader, an owner or an admin can delete" };
     }
   } else {
     const active = await isActiveWorkspaceMember(prisma, workspaceId, userId);

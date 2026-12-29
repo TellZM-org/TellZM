@@ -271,6 +271,9 @@ export type PageTemplateDTO = {
   updatedAt: string;
   versions?: PageTemplateVersionDTO[];
   currentVersionData?: PageTemplateVersionDTO;
+  /** Only in the answer for one template: whether the caller may change it, and make it public (spec 088). */
+  mayChange?: boolean;
+  mayMakePublic?: boolean;
 };
 
 export type PageTemplateVersionDTO = {
@@ -358,9 +361,12 @@ export type FormSubmissionDTO = {
 
 export type ActionResultDTO = {
   type: string;
-  status: "success" | "error" | "skipped";
+  status: "ok" | "error" | "skipped";
+  /** `leftOut`: how many people of a new routine are no active members and were left out. */
   output?: unknown;
   error?: string;
+  /** The person may not do this step; `error` says why (spec 088). */
+  code?: "FORBIDDEN";
 };
 
 // ─── Zod Schemas ───────────────────────────────────────────────
@@ -423,6 +429,10 @@ export const updatePageScheduleSchema = z.object({
   timezone: z.string().optional(),
   variableExpressions: z.record(z.string(), z.unknown()).optional(),
   isActive: z.boolean().optional(),
+  /** The version of the template to use from now on. Only its maker, whose rights the steps use, can accept one. */
+  acceptVersionId: z.string().optional(),
+  /** An owner or an admin goes on with the schedule of somebody who left, in their own name. */
+  takeOver: z.boolean().optional(),
 });
 export type UpdatePageScheduleInput = z.infer<typeof updatePageScheduleSchema>;
 

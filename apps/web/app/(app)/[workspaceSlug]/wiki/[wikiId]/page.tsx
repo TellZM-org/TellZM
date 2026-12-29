@@ -6,11 +6,15 @@ import {
   Loader2, Plus, BookOpen, FileText, CheckCircle2, AlertTriangle,
   Clock, ShieldCheck, Search, X,
 } from "lucide-react";
-import { useIsGuest, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
+import { useIsGuest, useMe, useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { useWiki, useAddWikiPage, useVerifyWikiPage, useWikiStaleness } from "../../../../../src/hooks/useWiki";
 import { usePages, useCreatePage } from "../../../../../src/hooks/usePages";
+import { Refused } from "../../../../../src/components/access/ViewOnly";
+import { errorText } from "../../../../../src/lib/api-client";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import type { WikiDetailDTO, WikiPageDTO } from "@axon/shared-types";
+
+const NOT_YOURS = "Only the person who made this wiki, an owner or an admin can change it.";
 
 export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug: string; wikiId: string }> }) {
   const params = use(props.params);
@@ -25,6 +29,10 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
   const verifyPage = useVerifyWikiPage(params.wikiId);
   const { data: allPages = [] } = usePages(workspace?.id, { includeChildren: true });
   const isGuest = useIsGuest(workspace?.id);
+  const { data: me } = useMe();
+  // The server says whether this person may change the wiki. The expert of a page may verify that page all the same.
+  const refused = wiki?.mayChange === false ? NOT_YOURS : undefined;
+  const verifyRefused = (page: WikiPageDTO) => (me !== undefined && page.expertOwnerId === me.id ? undefined : refused);
   const createPage = useCreatePage(workspace?.id ?? "");
   const [search, setSearch] = useState("");
   const [showAddDialog, setShowAddDialog] = useState(false);
@@ -52,8 +60,9 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
     let pageId = selectedPageId;
     if (addMode === "new") {
       if (!newPageTitle.trim()) return;
-      const created = await createPage.mutateAsync({ title: newPageTitle.trim() });
-      pageId = created.id;
+      // A refusal is shown in the dialog.
+      const created = await createPage.mutateAsync({ title: newPageTitle.trim() }).catch(() => null);
+      pageId = created?.id ?? "";
     }
     if (!pageId) return;
     addPage.mutate({ pageId }, { onSuccess: closeAddDialog });
@@ -85,15 +94,15 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
           )}
         </div>
         {!isGuest && (
-          <button
+          <Refused reason={refused}><button
             type="button"
-            onClick={() => setShowAddDialog(true)}
-            disabled={!workspace?.id}
+            onClick={() => { addPage.reset(); createPage.reset(); setShowAddDialog(true); }}
+            disabled={!workspace?.id || refused !== undefined}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
           >
             <Plus size={14} />
             Add Page
-          </button>
+          </button></Refused>
         )}
       </div>
 
@@ -153,6 +162,9 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
           </div>
 
           <div className="p-6">
+            {verifyPage.error && (
+              <p role="alert" className="mb-4 text-sm text-danger">{errorText(verifyPage.error, "The page was not verified. Try again.")}</p>
+            )}
             {isLoading ? (
               <div className="flex items-center justify-center py-20">
                 <Loader2 size={24} className="animate-spin text-text-muted" />
@@ -199,16 +211,16 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
                         <span>{new Date(page.lastReviewedAt).toLocaleDateString()}</span>
                       </div>
                     )}
-                    {!page.verified && (
-                      <button
+                    {!page.verified && !isGuest && (
+                      <Refused reason={verifyRefused(page)}><button
                         type="button"
                         onClick={() => verifyPage.mutate(page.id)}
-                        disabled={verifyPage.isPending}
-                        className="flex items-center gap-1 px-2 py-1 text-xs bg-surface-2 text-text-muted hover:text-success hover:bg-success/10 rounded-md transition-colors"
+                        disabled={verifyPage.isPending || verifyRefused(page) !== undefined}
+                        className="flex items-center gap-1 px-2 py-1 text-xs bg-surface-2 text-text-muted hover:text-success hover:bg-success/10 rounded-md transition-colors disabled:opacity-50"
                       >
                         <ShieldCheck size={12} />
                         Verify
-                      </button>
+                      </button></Refused>
                     )}
                   </div>
                 ))}
@@ -292,6 +304,9 @@ export default function WikiDetailPage(props: { params: Promise<{ workspaceSlug:
               </div>
             )}
 
+            {(createPage.error ?? addPage.error) && (
+              <p role="alert" className="mt-4 text-sm text-danger">{errorText(createPage.error ?? addPage.error, "The page was not added. Try again.")}</p>
+            )}
             <div className="flex items-center justify-end gap-2 mt-6">
               <button type="button" onClick={closeAddDialog} className="px-3 py-1.5 text-sm text-text-muted hover:text-text">
                 Cancel

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, Plus, Trash2, Users, User as UserIcon } from "lucide-react";
 import type { SubCalendarAccessLevel } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import {
   useSubCalendarAccess,
   useGrantSubCalendarAccess,
@@ -177,7 +178,7 @@ export function SubCalendarAccessPanel({
             {addKind === "user"
               ? memberOptions.map((m) => (
                   <option key={m.user.id} value={m.user.id}>
-                    {m.user.name ?? m.user.email}
+                    {personName(m.user)}
                   </option>
                 ))
               : teamOptions.map((t) => (

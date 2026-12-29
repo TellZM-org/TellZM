@@ -25,6 +25,7 @@ import type { BaseField, FieldValue } from "@axon/shared-types";
 import { dispatchNotification } from "../notification-dispatcher.service.js";
 import { checkSpaceAccess } from "./space-role.service.js";
 import { appUrl } from "../../lib/public-urls.js";
+import { PERSON } from "../../lib/person-select.js";
 
 type EntryContext = {
   spaceId: string;
@@ -170,9 +171,9 @@ async function recentlyToldAboutUpdate(
 async function actorName(prisma: PrismaClient, userId: string): Promise<string> {
   const u = await prisma.user.findUnique({
     where: { id: userId },
-    select: { name: true, email: true },
+    select: PERSON,
   });
-  return u?.name ?? u?.email ?? "Someone";
+  return u?.name ?? "Someone";
 }
 
 /**

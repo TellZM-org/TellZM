@@ -4,9 +4,10 @@ import { useState, use } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, Edit3, Package } from "lucide-react";
-import { useIsGuest, useWorkspaces } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useMe, useWorkspaceMembers, useWorkspaces } from "../../../../src/hooks/useWorkspace";
 import { useApps, useCreateApp } from "../../../../src/hooks/useApps";
 import { AppTemplatesGallery } from "../../../../src/components/apps/AppTemplatesGallery";
+import { Refused } from "../../../../src/components/access/ViewOnly";
 import type { CreateAppInput } from "@axon/shared-types";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
@@ -21,6 +22,11 @@ export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug
   const createApp = useCreateApp(workspace?.id ?? "");
   const isGuest = useIsGuest(workspace?.id);
   const router = useRouter();
+  // The same question as on the server: the templates are for an owner or an admin. Unknown until the members are there.
+  const { data: me } = useMe();
+  const { data: members } = useWorkspaceMembers(workspace?.id);
+  const myRole = members?.find((member) => member.userId === me?.id)?.role;
+  const installRefused = myRole === "MEMBER" ? "Only an owner or an admin can install an app from a template." : undefined;
 
   const [creating, setCreating] = useState(false);
   const [showingTemplates, setShowingTemplates] = useState(false);
@@ -60,14 +66,15 @@ export default function AppsGalleryPage(props: { params: Promise<{ workspaceSlug
         <div className="flex items-center gap-2">
           {!isGuest && (
             <>
-              <button
+              <Refused reason={installRefused}><button
                 type="button"
                 onClick={() => setShowingTemplates(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-surface)]"
+                disabled={installRefused !== undefined}
+                className="disabled:opacity-50 flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-surface)]"
               >
                 <Package size={14} />
                 Install from template
-              </button>
+              </button></Refused>
               <button
                 type="button"
                 onClick={() => setCreating(true)}

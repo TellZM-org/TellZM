@@ -1,5 +1,6 @@
-import type { Prisma, PrismaClient, MemberRole } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { reportError } from "../../lib/instrument.js";
+import { administratorWhere } from "../administrators.js";
 import { isPendingInvite } from "../invite.service.js";
 import { dispatchNotification } from "../notification-dispatcher.service.js";
 import { requestAfterOwnerChange } from "./approval.service.js";
@@ -60,12 +61,11 @@ function appBaseUrl(): string {
  */
 async function activeMembers(
   tx: Prisma.TransactionClient,
-  workspaceId: string,
-  roles: readonly MemberRole[],
+  where: Prisma.WorkspaceMemberWhereInput,
   leavingUserId: string,
 ): Promise<{ userId: string }[]> {
   const rows = await tx.workspaceMember.findMany({
-    where: { workspaceId, role: { in: [...roles] }, isActive: true, userId: { not: leavingUserId } },
+    where: { AND: [where, { userId: { not: leavingUserId } }] },
     select: { userId: true, inviteTokenHash: true, user: { select: { clerkId: true } } },
     orderBy: { joinedAt: "asc" },
   });
@@ -78,9 +78,9 @@ export async function successorOf(
   workspaceId: string,
   leavingUserId: string,
 ): Promise<string | null> {
-  const [owner] = await activeMembers(tx, workspaceId, ["OWNER"], leavingUserId);
+  const [owner] = await activeMembers(tx, { workspaceId, role: "OWNER", isActive: true, user: { deletedAt: null } }, leavingUserId);
   if (owner) return owner.userId;
-  const [admin] = await activeMembers(tx, workspaceId, ["ADMIN"], leavingUserId);
+  const [admin] = await activeMembers(tx, administratorWhere(workspaceId), leavingUserId);
   return admin?.userId ?? null;
 }
 
@@ -114,7 +114,7 @@ export async function handleOwnerLeft(
   const slugByWorkspace = new Map<string, string | null>();
   for (const workspaceId of workspaceIds) {
     successorByWorkspace.set(workspaceId, await successorOf(tx, workspaceId, input.userId));
-    const admins = await activeMembers(tx, workspaceId, ["OWNER", "ADMIN"], input.userId);
+    const admins = await activeMembers(tx, administratorWhere(workspaceId), input.userId);
     recipientsByWorkspace.set(workspaceId, admins.map((admin) => admin.userId));
     const workspace = await tx.workspace.findUnique({ where: { id: workspaceId }, select: { slug: true } });
     slugByWorkspace.set(workspaceId, workspace?.slug ?? null);

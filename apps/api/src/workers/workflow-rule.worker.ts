@@ -20,12 +20,13 @@ import {
 } from "../services/workflow/events.js";
 import { buildRunContext, resolverFor } from "../lib/workflow/context.js";
 import { checkWireCondition } from "../lib/workflow/wire-condition.js";
-import { wireAuthority } from "../services/workflow/authority.service.js";
-import { aboutItem, canOpenItem } from "../services/workflow/item-access.js";
+import { wireAuthority, type WireActor } from "../services/workflow/authority.service.js";
+import { aboutItem, itemOf, itemOpens } from "../services/workflow/item-access.js";
 import { reportError } from "../lib/instrument.js";
 import { workflowRulesQueue, emailsQueue, webhooksQueue, redisConnection } from "../lib/queues.js";
 import { createWorker } from "../lib/worker-factory.js";
 import { notifyLimitRefusalFromError } from "../services/automation-limit-notice.service.js";
+import { tellWireStopped } from "../services/apps/wire.service.js";
 import { resolveRefusalRecipients } from "../services/notification-recipients.service.js";
 import { titleFromTrigger } from "../lib/workflow/trigger-answers.js";
 
@@ -338,18 +339,26 @@ export async function handleAppWireJob(
 
   // ─── Actor: the app's creator as of this run runs the action ──────────────
   // The creator is read from the wire's app now, so a change of creator after the job was queued takes
-  // effect. They must still be an active member of the workspace.
+  // effect. The wire reaches only as far as they do, and as far as the person who saved it last (spec 088):
+  // otherwise somebody would act through a colleague's app. Wires from before spec 088 name nobody who saved them.
   const actorId = wire.app.createdById;
-  const creatorMember = await prisma.workspaceMember.findFirst({
-    where: { workspaceId: wire.app.workspaceId, userId: actorId, isActive: true },
-    select: { id: true },
-  });
-  if (creatorMember === null) {
-    return { status: "skipped", details: { reason: "creator_not_member" } };
-  }
-  // The wire sees and changes what its creator can open (spec 086, R16).
-  if (!(await canOpenItem(prisma, actorId, data.event))) {
-    return { status: "skipped", details: { reason: "creator_cannot_open_item" } };
+  const people: { who: WireActor; userId: string }[] = [{ who: "creator", userId: actorId }];
+  if (wire.savedById !== null && wire.savedById !== actorId) people.push({ who: "saver", userId: wire.savedById });
+  for (const { who, userId } of people) {
+    // Both must still be active members of the workspace.
+    const member = await prisma.workspaceMember.findFirst({
+      where: { workspaceId: wire.app.workspaceId, userId, isActive: true },
+      select: { id: true },
+    });
+    if (member === null) {
+      await tellWireStopped(prisma, wire.id);
+      return { status: "skipped", details: { reason: `${who}_not_member` } };
+    }
+    // The wire sees and changes what they can open (spec 086, R16), also an answer, a run or an event of a calendar.
+    if (!(await itemOpens(prisma, userId, wire.app.workspaceId, itemOf(data.event)))) {
+      await tellWireStopped(prisma, wire.id);
+      return { status: "skipped", details: { reason: `${who}_cannot_open_item` } };
+    }
   }
 
   // Load the workspace and the creator before anything is written. A throw after the instance record
@@ -374,15 +383,19 @@ export async function handleAppWireJob(
   const wireTask: Record<string, unknown> =
     data.taskId !== undefined && runContext.task !== undefined ? { ...runContext.task } : {};
 
-  // ─── Authority: the creator's own rights for the action (T088). A wire has no approval, so a refusal stops it. ───
+  // ─── Authority: the rights of these people for the action (T088). A wire has no approval, so a refusal stops it. ───
   // Checked before the pre-action hook below: a refused wire must not leave an instance record behind.
-  const refusal = await wireAuthority(
-    { prisma, ownerId: actorId, workspaceId: wire.app.workspaceId },
-    { targetAction: wire.targetAction, actionConfig: wire.actionConfig },
-    runContext.task === undefined ? undefined : { creatorId: runContext.task.creatorId, projectId: runContext.task.projectId },
-  );
-  if (refusal !== null) {
-    return { status: "error", details: { reason: "not_allowed", message: refusal } };
+  for (const { who, userId } of people) {
+    const refusal = await wireAuthority(
+      { prisma, ownerId: userId, workspaceId: wire.app.workspaceId },
+      { targetAction: wire.targetAction, actionConfig: wire.actionConfig },
+      runContext.task === undefined ? undefined : { id: runContext.task.id, projectId: runContext.task.projectId },
+      who,
+    );
+    if (refusal !== null) {
+      await tellWireStopped(prisma, wire.id);
+      return { status: "error", details: { reason: "not_allowed", message: refusal } };
+    }
   }
 
   // ─── Pre-action hook: instance-record creation ───────────────────────────

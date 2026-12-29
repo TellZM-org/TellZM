@@ -1,5 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
-import { asMissing, openProject, openTask, projectAccessChanged, type AccessRefusal } from "./project-access/index.js";
+import { capabilityName, type ReachCapability } from "@axon/shared-types";
+import { refuseWithoutRight } from "./administrators.js";
+import { reachesAnyOf } from "./permission-resolver.service.js";
+import { asMissing, openProject, openTask, projectAccessChanged, type AccessRefusal, type ProjectPurpose, type TaskPurpose } from "./project-access/index.js";
 import { publishProjectDeleted, publishProjectsCreated } from "./project-events.js";
 import { emitAboutTask } from "./task-live.js";
 import { getRealtimeSocketService } from "../lib/realtime-slot.js";
@@ -17,141 +20,13 @@ type EntityType =
   | "Report"
   | "ReportWidget";
 
-async function getWorkspaceIdForEntity(
-  prisma: PrismaClient,
-  entityType: EntityType,
-  entityId: string,
-): Promise<string | null> {
-  switch (entityType) {
-    case "Task": {
-      const t = await prisma.task.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return t?.workspaceId ?? null;
-    }
-    case "Project": {
-      const p = await prisma.project.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return p?.workspaceId ?? null;
-    }
-    case "Section": {
-      const s = await prisma.section.findUnique({ where: { id: entityId }, select: { project: { select: { workspaceId: true } } } });
-      return s?.project?.workspaceId ?? null;
-    }
-    case "Comment": {
-      const c = await prisma.comment.findUnique({ where: { id: entityId }, select: { task: { select: { workspaceId: true } } } });
-      return c?.task?.workspaceId ?? null;
-    }
-    case "Routine": {
-      const r = await prisma.routine.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return r?.workspaceId ?? null;
-    }
-    case "Report": {
-      const rp = await prisma.report.findUnique({ where: { id: entityId }, select: { workspaceId: true } });
-      return rp?.workspaceId ?? null;
-    }
-    default:
-      return null;
-  }
-}
-
-/** For the callers, who have asked whether the entity is open to the person (spec 086). */
-export async function canDelete(
-  prisma: PrismaClient,
-  entityType: EntityType,
-  entityId: string,
-  userId: string,
-): Promise<{ allowed: boolean; reason?: string }> {
-  const workspaceId = await getWorkspaceIdForEntity(prisma, entityType, entityId);
-  if (!workspaceId) return { allowed: false, reason: "Entity not found" };
-
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-  });
-  if (!member) return { allowed: false, reason: "Not a workspace member" };
-  if (member.role === "OWNER" || member.role === "ADMIN") return { allowed: true };
-
-  // Check ownership: is the user the creator?
-  let isCreator = false;
-  switch (entityType) {
-    case "Task": {
-      const t = await prisma.task.findUnique({ where: { id: entityId }, select: { creatorId: true } });
-      isCreator = t?.creatorId === userId;
-      break;
-    }
-    case "Project": {
-      // Projects don't have creatorId — check if user is the first member (OWNER) of this project
-      // For simplicity, only admins can delete projects (covered above)
-      // Regular members can't delete projects they didn't create — but projects have no creatorId
-      // So we allow project deletion only for admins
-      isCreator = false;
-      break;
-    }
-    case "Comment": {
-      const c = await prisma.comment.findUnique({ where: { id: entityId }, select: { authorId: true } });
-      isCreator = c?.authorId === userId;
-      break;
-    }
-    case "ChecklistItem": {
-      const ci = await prisma.checklistItem.findUnique({
-        where: { id: entityId },
-        select: { task: { select: { creatorId: true } } },
-      });
-      isCreator = ci?.task?.creatorId === userId;
-      break;
-    }
-    case "Attachment": {
-      const a = await prisma.attachment.findUnique({
-        where: { id: entityId },
-        select: { task: { select: { creatorId: true } } },
-      });
-      isCreator = a?.task?.creatorId === userId;
-      break;
-    }
-    case "Section": {
-      // Sections don't track who created them — ownership = parent project creator
-      // Since projects have no creatorId, only admins can delete sections
-      isCreator = false;
-      break;
-    }
-    case "Routine": {
-      const r = await prisma.routine.findUnique({ where: { id: entityId }, select: { creatorId: true } });
-      isCreator = r?.creatorId === userId;
-      break;
-    }
-    case "RoutineTask": {
-      const rt = await prisma.routineTask.findUnique({
-        where: { id: entityId },
-        select: { routine: { select: { creatorId: true } } },
-      });
-      isCreator = rt?.routine?.creatorId === userId;
-      break;
-    }
-    case "Report": {
-      const rp = await prisma.report.findUnique({ where: { id: entityId }, select: { createdById: true } });
-      isCreator = rp?.createdById === userId;
-      break;
-    }
-    case "ReportWidget": {
-      const rw = await prisma.reportWidget.findUnique({
-        where: { id: entityId },
-        select: { report: { select: { createdById: true } } },
-      });
-      isCreator = rw?.report?.createdById === userId;
-      break;
-    }
-  }
-
-  if (!isCreator) return { allowed: false, reason: "You can only delete items you created" };
-  return { allowed: true };
-}
-
+/** Puts something into the bin with everything below it. The caller has asked the right to delete it (spec 088). */
 export async function cascadeSoftDelete(
   prisma: PrismaClient,
-  entityType: EntityType,
+  entityType: "Task" | "Project" | "Report",
   entityId: string,
   userId: string,
-): Promise<{ error: string; message: string } | { data: { deleted: true } }> {
-  const check = await canDelete(prisma, entityType, entityId, userId);
-  if (!check.allowed) return { error: "FORBIDDEN", message: check.reason ?? "Not authorized" };
-
+): Promise<{ data: { deleted: true } }> {
   const now = new Date();
 
   await prisma.$transaction(async (tx) => {
@@ -178,18 +53,6 @@ export async function cascadeSoftDelete(
         await tx.project.update({ where: { id: entityId }, data: setDeleted });
         break;
       }
-      case "Section": {
-        const tasks = await tx.task.findMany({ where: { sectionId: entityId }, select: { id: true } });
-        const taskIds = tasks.map((t) => t.id);
-        if (taskIds.length > 0) {
-          await tx.comment.updateMany({ where: { taskId: { in: taskIds } }, data: setDeleted });
-          await tx.checklistItem.updateMany({ where: { taskId: { in: taskIds } }, data: setDeleted });
-          await tx.attachment.updateMany({ where: { taskId: { in: taskIds } }, data: setDeleted });
-          await tx.task.updateMany({ where: { id: { in: taskIds } }, data: setDeleted });
-        }
-        await tx.section.update({ where: { id: entityId }, data: setDeleted });
-        break;
-      }
       case "Task": {
         // Task → Subtasks, Comments, ChecklistItems, Attachments
         const subtaskIds = await findAllSubtaskIds(tx, entityId);
@@ -200,31 +63,11 @@ export async function cascadeSoftDelete(
         await tx.task.updateMany({ where: { id: { in: allTaskIds } }, data: setDeleted });
         break;
       }
-      case "Comment":
-        await tx.comment.update({ where: { id: entityId }, data: setDeleted });
-        break;
-      case "ChecklistItem":
-        await tx.checklistItem.update({ where: { id: entityId }, data: setDeleted });
-        break;
-      case "Attachment":
-        await tx.attachment.update({ where: { id: entityId }, data: setDeleted });
-        break;
-      case "Routine": {
-        await tx.routineTask.updateMany({ where: { routineId: entityId }, data: setDeleted });
-        await tx.routine.update({ where: { id: entityId }, data: setDeleted });
-        break;
-      }
-      case "RoutineTask":
-        await tx.routineTask.update({ where: { id: entityId }, data: setDeleted });
-        break;
       case "Report": {
         await tx.reportWidget.updateMany({ where: { reportId: entityId }, data: setDeleted });
         await tx.report.update({ where: { id: entityId }, data: setDeleted });
         break;
       }
-      case "ReportWidget":
-        await tx.reportWidget.update({ where: { id: entityId }, data: setDeleted });
-        break;
     }
   });
 
@@ -240,62 +83,79 @@ const NOT_IN_BIN = { error: "NOT_FOUND", message: "Item not found or not deleted
 type BinEntry = {
   deletedAt: Date | null;
   deletedById: string | null;
-  /** What it belongs to: the nearest of these decides who may restore it. */
+  /** What it belongs to: the nearest of these decides who may restore it, with the right that deleting it needs. */
   taskId?: string | null;
+  taskRight?: TaskPurpose;
   projectId?: string;
+  projectRight?: ProjectPurpose;
   workspaceId?: string | null;
+  /** Asked of whoever did not delete it themselves, for what lies in no project. */
+  makerRight?: { capability: ReachCapability; ofPerson: string };
 };
 
-async function findBinEntry(prisma: PrismaClient, entityType: EntityType, id: string): Promise<BinEntry | null> {
+const ofRoutine = <T extends BinEntry & { creatorId: string }>(row: T | null): BinEntry | null =>
+  row && { ...row, makerRight: { capability: "manage_routines", ofPerson: row.creatorId } };
+const ofReport = <T extends BinEntry & { createdById: string }>(row: T | null): BinEntry | null =>
+  row && { ...row, makerRight: { capability: "manage_reports", ofPerson: row.createdById } };
+
+async function findBinEntry(prisma: PrismaClient, entityType: EntityType, id: string, userId: string): Promise<BinEntry | null> {
   const mark = { deletedAt: true, deletedById: true } as const;
+  /** What somebody said on a task: their own needs no right, that of others the right to delete the task. */
+  const saidBy = (author: string | null): TaskPurpose => (author === userId ? "take_part" : "delete_tasks");
   switch (entityType) {
     case "Task": {
       const row = await prisma.task.findUnique({ where: { id }, select: mark });
-      return row && { ...row, taskId: id };
+      return row && { ...row, taskId: id, taskRight: "delete_tasks" };
     }
     case "Project": {
       const row = await prisma.project.findUnique({ where: { id }, select: mark });
-      return row && { ...row, projectId: id };
+      return row && { ...row, projectId: id, projectRight: "delete_projects" };
     }
-    case "Section":
-      return prisma.section.findUnique({ where: { id }, select: { ...mark, projectId: true } });
-    case "Comment":
-      return prisma.comment.findUnique({ where: { id }, select: { ...mark, taskId: true } });
-    case "ChecklistItem":
-      return prisma.checklistItem.findUnique({ where: { id }, select: { ...mark, taskId: true } });
+    case "Section": {
+      const row = await prisma.section.findUnique({ where: { id }, select: { ...mark, projectId: true } });
+      return row && { ...row, projectRight: "manage_sections" };
+    }
+    case "Comment": {
+      const row = await prisma.comment.findUnique({ where: { id }, select: { ...mark, taskId: true, authorId: true } });
+      return row && { ...row, taskRight: saidBy(row.authorId) };
+    }
+    case "ChecklistItem": {
+      const row = await prisma.checklistItem.findUnique({ where: { id }, select: { ...mark, taskId: true } });
+      return row && { ...row, taskRight: "edit_tasks" };
+    }
     case "Attachment": {
       const row = await prisma.attachment.findUnique({
         where: { id },
-        select: { ...mark, taskId: true, workspaceId: true, comment: { select: { taskId: true } } },
+        select: { ...mark, taskId: true, commentId: true, workspaceId: true, uploadedBy: true, comment: { select: { taskId: true } } },
       });
-      return row && { ...row, taskId: row.taskId ?? row.comment?.taskId };
+      return row && { ...row, taskId: row.taskId ?? row.comment?.taskId, taskRight: row.taskId === null || row.commentId !== null ? saidBy(row.uploadedBy) : "edit_tasks" };
     }
     case "Routine":
-      return prisma.routine.findUnique({ where: { id }, select: { ...mark, workspaceId: true } });
+      return ofRoutine(await prisma.routine.findUnique({ where: { id }, select: { ...mark, workspaceId: true, creatorId: true } }));
     case "Report":
-      return prisma.report.findUnique({ where: { id }, select: { ...mark, workspaceId: true } });
+      return ofReport(await prisma.report.findUnique({ where: { id }, select: { ...mark, workspaceId: true, createdById: true } }));
     case "RoutineTask": {
-      const row = await prisma.routineTask.findUnique({ where: { id }, select: { ...mark, routine: { select: { workspaceId: true } } } });
-      return row && { ...row, workspaceId: row.routine.workspaceId };
+      const row = await prisma.routineTask.findUnique({ where: { id }, select: { ...mark, routine: { select: { workspaceId: true, creatorId: true } } } });
+      return ofRoutine(row && { ...row, ...row.routine });
     }
     case "ReportWidget": {
-      const row = await prisma.reportWidget.findUnique({ where: { id }, select: { ...mark, report: { select: { workspaceId: true } } } });
-      return row && { ...row, workspaceId: row.report.workspaceId };
+      const row = await prisma.reportWidget.findUnique({ where: { id }, select: { ...mark, report: { select: { workspaceId: true, createdById: true } } } });
+      return ofReport(row && { ...row, ...row.report });
     }
   }
 }
 
-/** The role of somebody who may change where the entry lies, or the refusal. */
-async function openBinEntry(prisma: PrismaClient, entry: BinEntry, userId: string): Promise<{ role: string } | AccessRefusal> {
+/** The workspace of the entry for somebody who may change where it lies, or the refusal. */
+async function openBinEntry(prisma: PrismaClient, entry: BinEntry, userId: string): Promise<{ workspaceId: string } | AccessRefusal> {
   if (entry.taskId != null) {
-    const opened = await openTask(prisma, entry.taskId, userId, "change", { withDeleted: true });
+    const opened = await openTask(prisma, entry.taskId, userId, entry.taskRight ?? "delete_tasks", { withDeleted: true });
     if ("error" in opened) return asMissing(opened, NOT_IN_BIN.message);
     // The bin shows open projects only, so an assigned task of a closed one is not in it.
-    return opened.via === "project" ? opened.member : NOT_IN_BIN;
+    return opened.via === "project" ? { workspaceId: opened.task.workspaceId } : NOT_IN_BIN;
   }
   if (entry.projectId !== undefined) {
-    const opened = await openProject(prisma, entry.projectId, userId, "change", { withDeleted: true });
-    return "error" in opened ? asMissing(opened, NOT_IN_BIN.message) : opened.member;
+    const opened = await openProject(prisma, entry.projectId, userId, entry.projectRight ?? "delete_projects", { withDeleted: true });
+    return "error" in opened ? asMissing(opened, NOT_IN_BIN.message) : { workspaceId: opened.project.workspaceId };
   }
   if (entry.workspaceId == null) return NOT_IN_BIN;
   const member = await prisma.workspaceMember.findUnique({
@@ -305,7 +165,7 @@ async function openBinEntry(prisma: PrismaClient, entry: BinEntry, userId: strin
       workspace: { deletedAt: null },
       user: { deletedAt: null },
     },
-    select: { role: true },
+    select: { workspaceId: true },
   });
   return member ?? NOT_IN_BIN;
 }
@@ -346,16 +206,20 @@ export async function restoreEntity(
   entityId: string,
   userId: string,
 ): Promise<{ error: string; message: string } | { data: { restored: true; entityType: string; id: string } }> {
-  const entry = await findBinEntry(prisma, entityType, entityId);
+  const entry = await findBinEntry(prisma, entityType, entityId, userId);
   if (entry === null || entry.deletedAt === null) return NOT_IN_BIN;
   const { deletedAt } = entry;
 
-  // Check permission: the user who deleted it OR a workspace admin
+  // Whoever deleted it brings it back; for others it takes the right to look after the bin and the right to the thing.
   const opened = await openBinEntry(prisma, entry, userId);
   if ("error" in opened) return opened;
-  const isAdmin = opened.role === "OWNER" || opened.role === "ADMIN";
-  if (!isAdmin && entry.deletedById !== userId) {
-    return { error: "FORBIDDEN", message: "Only the person who deleted this item or a workspace admin can restore it" };
+  if (entry.deletedById !== userId) {
+    const { workspaceId } = opened;
+    const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_deleted_items");
+    if (refused) return refused;
+    if (entry.makerRight && !(await reachesAnyOf(prisma, userId, workspaceId, entry.makerRight.capability, [entry.makerRight.ofPerson]))) {
+      return { error: "FORBIDDEN", message: `Your role does not include "${capabilityName(entry.makerRight.capability)}" for this item.` };
+    }
   }
 
   // Restore: set deletedAt = null on entity + all children with matching deletedAt (within 1s window)

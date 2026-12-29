@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { safeRequest } from "../lib/safe-fetch.js";
 import { signBody } from "../lib/outbound-webhook-signer.js";
 import { resolveWebhookSecret } from "../services/webhook-signature.service.js";
+import { addressHash } from "../lib/address-hash.js";
 import { createWorker } from "../lib/worker-factory.js";
 import {
   checkCapabilityRunPause,
@@ -22,6 +23,8 @@ type WebhookJobData = {
   payload?: Record<string, unknown>;
   /** The workspace of the workflow rule that queued the job (set by the executor). */
   workspaceId?: string;
+  /** The address the job was queued for (set by the executor). */
+  addressHash?: string;
 };
 
 type WebhookJobHandle = { id?: string | null; attemptsMade?: number };
@@ -120,6 +123,11 @@ export async function processWebhookJob(data: WebhookJobData, job: WebhookJobHan
   // refuses at enqueue time, this catches jobs queued before the disable).
   if (endpoint.disabledAt) {
     return { skipped: true, reason: "Endpoint is disabled" };
+  }
+
+  // What a workflow sent to one address does not go to another one that was set meanwhile (spec 088).
+  if (data.addressHash !== undefined && data.addressHash !== addressHash(endpoint.url)) {
+    return { skipped: true, reason: "The address was changed after this was sent" };
   }
 
   // Spec 078 — the run-time pause for the workflow `webhook.deliver` path

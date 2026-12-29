@@ -28,8 +28,11 @@ vi.mock("../../../edition/entitlements.js", async (importOriginal) => {
   };
 });
 
-vi.mock("../../permission-resolver.service.js", () => ({
+vi.mock("../../permission-resolver.service.js", async () => ({
   hasCapability: hasCapabilityMock,
+  getEffectiveCapabilities: async () => ({
+    capabilities: (await import("@axon/shared-types")).BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities,
+  }),
 }));
 
 vi.mock("../audit.js", async (importOriginal) => {
@@ -78,6 +81,10 @@ function makePrisma() {
     prisma: {
       user: { findUnique: userFindUnique },
       workspace: { findUnique: workspaceFindUnique },
+      workspaceMember: {
+        findUnique: async () => ({ role: "OWNER", isActive: true, user: { deletedAt: null }, workspace: { deletedAt: null } }),
+        findFirst: async () => ({ role: "OWNER", workspaceRole: null }),
+      },
     } as never,
     userFindUnique,
     workspaceFindUnique,

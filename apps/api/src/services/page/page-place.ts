@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { openProject, pageWhere, type AccessRefusal, type PageAccess } from "../project-access/index.js";
-import { spaceRoleRefusal } from "../space/space-permissions.service.js";
+import { tableOpens } from "../base/table-access.js";
+import { spaceRoleRefusal, spaceWriteRefusal } from "../space/space-permissions.service.js";
 import { checkPageAccess } from "./page-permission.service.js";
 
 // Where a page stands: its project and the page above it (spec 086 R15).
@@ -10,10 +11,11 @@ const REFUSED: AccessRefusal = { error: "FORBIDDEN", message: "Insufficient perm
 const PARENT_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Parent page not found" };
 const PROJECT_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Project not found" };
 const SPACE_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Space not found" };
+const TABLE_MISSING: AccessRefusal = { error: "NOT_FOUND", message: "Table not found" };
 
 /** Whether pages may be put into this project, or taken out of it. A page stays when its project is deleted. */
 export async function mayChangePagesOf(prisma: PrismaClient, projectId: string | null, userId: string): Promise<boolean> {
-  return projectId === null || "project" in (await openProject(prisma, projectId, userId, "change", { withDeleted: true }));
+  return projectId === null || "project" in (await openProject(prisma, projectId, userId, "take_part", { withDeleted: true }));
 }
 
 /**
@@ -31,7 +33,7 @@ export async function openPlace(
     return (await mayChangePagesOf(prisma, parent.projectId, userId)) ? { projectId: parent.projectId } : REFUSED;
   }
   if (!projectId) return { projectId: null };
-  const opened = await openProject(prisma, projectId, userId, "change");
+  const opened = await openProject(prisma, projectId, userId, "take_part");
   if ("error" in opened) return opened;
   return opened.project.workspaceId === workspaceId ? { projectId } : PROJECT_MISSING;
 }
@@ -48,22 +50,6 @@ export async function spacePlaceRefusal(prisma: PrismaClient, place: { workspace
   if (!space) return SPACE_MISSING;
   const message = await spaceRoleRefusal(prisma, space, place.userId, { kind: "contribute" });
   return message === null ? null : { error: "FORBIDDEN", message };
-}
-
-/**
- * The same for a schedule that runs by itself. Nobody is asked: its place was asked when a person saved it, and it goes
- * on for the workspace when that person leaves. The place must only be one of the workspace.
- */
-export async function scheduledPlace(
-  prisma: PrismaClient,
-  place: { workspaceId: string; parentPageId?: string | null | undefined; projectId?: string | null | undefined },
-): Promise<{ projectId: string | null } | AccessRefusal> {
-  const { workspaceId, parentPageId, projectId } = place;
-  if (parentPageId) {
-    return (await prisma.page.findFirst({ where: { id: parentPageId, workspaceId, deletedAt: null }, select: { projectId: true } })) ?? PARENT_MISSING;
-  }
-  if (!projectId) return { projectId: null };
-  return (await prisma.project.count({ where: { id: projectId, workspaceId } })) > 0 ? { projectId } : PROJECT_MISSING;
 }
 
 /** The projects that actions of a button, a template or an automation name. A `{{variable}}` is asked when it has a value. */
@@ -100,7 +86,7 @@ function actionsOf(props: unknown): unknown[] {
 }
 
 /** `actionProjectRefusal` for the buttons among blocks that somebody writes to a page. */
-export async function buttonProjectRefusal(
+async function buttonProjectRefusal(
   prisma: PrismaClient,
   pageId: string,
   userId: string,
@@ -114,6 +100,110 @@ export async function buttonProjectRefusal(
   });
   if (!page) return null;
   return actionProjectRefusal(prisma, { workspaceId: page.workspaceId, userId }, actions, page.blocks.flatMap((block) => actionsOf(block.props)));
+}
+
+/** The table that a form on a page writes its answers into; null for any other block. */
+function tableOfForm(props: unknown): string | null {
+  if (typeof props !== "object" || props === null || !("targetType" in props) || props.targetType !== "base_table") return null;
+  return "targetId" in props && typeof props.targetId === "string" && props.targetId !== "" ? props.targetId : null;
+}
+
+/** Why `userId` may not write entries into this table of the workspace, or null (spec 088). */
+export async function tableTargetRefusal(
+  prisma: PrismaClient,
+  { workspaceId, userId, tableId }: { workspaceId: string; userId: string; tableId: string },
+): Promise<AccessRefusal | null> {
+  const table = await prisma.baseTable.findFirst({ where: { id: tableId, workspaceId, deletedAt: null }, select: { id: true } });
+  if (!table || !(await tableOpens(prisma, userId, tableId))) return TABLE_MISSING;
+  const message = await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" });
+  return message === null ? null : { error: "FORBIDDEN", message };
+}
+
+/**
+ * Whoever points a form at a table must be able to write there. A table that a form of the page writes into already
+ * stays. The form asks again at every answer, for the person who last changed it (page-form.service.ts): a change
+ * through the live document is not asked here.
+ */
+async function formTableRefusal(
+  prisma: PrismaClient,
+  pageId: string,
+  userId: string,
+  blocks: readonly { props?: unknown }[],
+): Promise<AccessRefusal | null> {
+  const wanted = new Set(blocks.flatMap((block) => tableOfForm(block.props) ?? []));
+  if (wanted.size === 0) return null;
+  const page = await prisma.page.findUnique({
+    where: { id: pageId },
+    select: { workspaceId: true, blocks: { where: { type: "form" }, select: { props: true } } },
+  });
+  if (!page) return null;
+  for (const block of page.blocks) wanted.delete(tableOfForm(block.props) ?? "");
+  for (const tableId of wanted) {
+    const refusal = await tableTargetRefusal(prisma, { workspaceId: page.workspaceId, userId, tableId });
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
+/**
+ * Several people changed a page between two saves of its live document, and nobody knows who pointed a form at its table.
+ * Of those who may not write there, one signs it, and it saves no answers. Without such a person the last one signs.
+ */
+export async function signersOfForms(
+  prisma: PrismaClient,
+  page: { id: string; workspaceId: string },
+  userIds: readonly string[],
+  blocks: readonly { id: string; props?: unknown }[],
+): Promise<Map<string, string>> {
+  const signers = new Map<string, string>();
+  const forms = blocks.filter((block) => tableOfForm(block.props) !== null);
+  if (userIds.length < 2 || forms.length === 0) return signers;
+  const stored = await prisma.pageBlock.findMany({ where: { pageId: page.id, id: { in: forms.map(({ id }) => id) } }, select: { id: true, props: true } });
+  for (const { id, props } of forms) {
+    const tableId = tableOfForm(props);
+    if (tableId === null || tableOfForm(stored.find((row) => row.id === id)?.props) === tableId) continue;
+    for (const userId of userIds) {
+      if (!(await tableTargetRefusal(prisma, { workspaceId: page.workspaceId, userId, tableId }))) continue;
+      signers.set(id, userId);
+      break;
+    }
+  }
+  return signers;
+}
+
+/** What blocks that somebody writes to a page may point at: the projects of buttons, the tables of forms. */
+export async function blockTargetRefusal(
+  prisma: PrismaClient,
+  pageId: string,
+  userId: string,
+  blocks: readonly { props?: unknown }[],
+): Promise<AccessRefusal | null> {
+  return (await buttonProjectRefusal(prisma, pageId, userId, blocks)) ?? (await formTableRefusal(prisma, pageId, userId, blocks));
+}
+
+/** The tables that "create records" actions name. A `{{variable}}` is asked when it has a value. */
+function tablesNamedIn(actions: unknown): Set<string> {
+  const named = new Set<string>();
+  for (const action of Array.isArray(actions) ? actions : []) {
+    const tableId: unknown = action?.type === "create_records" ? action.config?.tableId : undefined;
+    if (typeof tableId === "string" && tableId !== "" && !tableId.includes("{{")) named.add(tableId);
+  }
+  return named;
+}
+
+/** `actionProjectRefusal` for the tables that actions create records in. */
+export async function actionTableRefusal(
+  prisma: PrismaClient,
+  saver: { workspaceId: string; userId: string },
+  actions: unknown,
+  stored: unknown = [],
+): Promise<AccessRefusal | null> {
+  const known = tablesNamedIn(stored);
+  for (const tableId of tablesNamedIn(actions)) {
+    const refusal = known.has(tableId) ? null : await tableTargetRefusal(prisma, { ...saver, tableId });
+    if (refusal) return refusal;
+  }
+  return null;
 }
 
 export function isOpenProject(access: PageAccess, projectId: string): boolean {

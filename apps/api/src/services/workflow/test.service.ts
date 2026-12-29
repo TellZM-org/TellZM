@@ -1,22 +1,16 @@
-import type { MemberRole, PrismaClient, Task } from "@prisma/client";
-import { workflowV2, type SubCalendarScope } from "@axon/shared-types";
-import { isActiveWorkspaceMember } from "../../lib/workspace-guard.js";
+import type { PrismaClient, Task } from "@prisma/client";
+import { workflowV2 } from "@axon/shared-types";
 import { buildRunContext, resolverFor } from "../../lib/workflow/context.js";
 import { planActionStep, type PlanStepInput } from "../../lib/workflow/runner.js";
 // Registers every action module: a dry run must see the same actions as a real run, in any process.
 import "../../lib/workflow/actions/index.js";
 import type { WorkflowJobEvent } from "./events.js";
 import { checkDefinitionDraft, describeProblem, type DefinitionProblem } from "./definition.service.js";
-import { canOpenItem } from "./item-access.js";
+import { itemOf, itemOpens } from "./item-access.js";
 import { OWNER_CANNOT_OPEN } from "./run-reasons.js";
 import { stepLabel, toConditionResult } from "./run.service.js";
 import { editableWorkflow, type ServiceFailure } from "./workflow.service.js";
-import { openProject, openTask } from "../project-access/index.js";
-import { checkPageAccess } from "../page/page-permission.service.js";
-import { canAccessTable } from "../data-table-api/data-table-api.service.js";
-import { hasCapability } from "../permission-resolver.service.js";
-import { canViewSubCalendar } from "../calendar/permissions.js";
-import { isWorkspaceAdmin } from "../process/permissions.js";
+import { refuseWithoutRight } from "../administrators.js";
 
 /** The refusal a missing item gets, and so the one an item the caller may not see gets (no difference in wording). */
 const ITEM_NOT_FOUND = "The item was not found in this workspace";
@@ -121,102 +115,18 @@ async function planList(
 }
 
 /**
- * Whether the caller may see the item a dry run reads (fix round 17b, item 6). The item must be in the
- * workflow's workspace, and the caller must pass the access check the matching "get" uses: a task's
- * an open task, an open project (project-access), a page's view permission, a table's
- * workspace membership; a submission's `manage_form_submissions`; a calendar event's sub-calendar (no
- * grant read, so a team calendar is for its creator and admins); a member, the active-member list.
- * A process instance and an endpoint had no reusable read check: an admin or owner only. Any other kind
- * is refused, so a new kind is not readable by a dry run until it has a check here.
+ * Whether the caller may see the item a dry run reads: the rule of the runs (`itemOpens`). Two things are stricter. A
+ * deleted task or project is no item to test with, whatever the sample says. A webhook is for those who manage integrations.
  */
-async function itemVisible(
-  prisma: PrismaClient,
-  item: DryRunItem,
-  workspaceId: string,
-  userId: string,
-): Promise<boolean> {
-  switch (item.kind) {
-    case "task": {
-      const access = await openTask(prisma, item.id, userId, "read");
-      return !("error" in access) && access.task.workspaceId === workspaceId;
-    }
-    case "project": {
-      const access = await openProject(prisma, item.id, userId, "read");
-      return !("error" in access) && access.project.workspaceId === workspaceId;
-    }
-    case "page": {
-      const page = await prisma.page.findFirst({
-        where: { id: item.id, workspaceId, deletedAt: null },
-        select: { id: true },
-      });
-      return page !== null && (await checkPageAccess(prisma, item.id, userId, "view"));
-    }
-    case "entry":
-    case "record": {
-      const row = await prisma.baseRecord.findFirst({
-        where: { id: item.id, deletedAt: null, table: { workspaceId } },
-        select: { tableId: true },
-      });
-      return row !== null && (await canAccessTable(prisma, userId, row.tableId));
-    }
-    case "submission": {
-      // The form's submissions are read by `manage_form_submissions` (the REST list's own capability).
-      const row = await prisma.formSubmission.findFirst({
-        where: { id: item.id, OR: [{ form: { workspaceId } }, { page: { workspaceId } }] },
-        select: { id: true },
-      });
-      return row !== null && (await hasCapability(prisma, userId, workspaceId, "manage_form_submissions"));
-    }
-    case "event": {
-      // The event's sub-calendar, read with the caller's role and no grant: a team-scoped calendar is then
-      // visible to its creator and to admins only (a stricter answer than the calendar screen's).
-      const row = await prisma.calendarEvent.findFirst({
-        where: { id: item.id, deletedAt: null, subCalendar: { workspaceId } },
-        select: { subCalendar: { select: { scope: true, createdById: true } } },
-      });
-      if (row === null) return false;
-      const role = await memberRole(prisma, workspaceId, userId);
-      return canViewSubCalendar(
-        { userId, role },
-        { scope: row.subCalendar.scope as SubCalendarScope, createdById: row.subCalendar.createdById },
-        null,
-      );
-    }
-    case "process": {
-      // No reusable read check for a process instance was found: an admin or owner only (the report lists it).
-      const row = await prisma.formProcessInstance.findFirst({
-        where: { id: item.id, workspaceId },
-        select: { id: true },
-      });
-      return row !== null && (await isWorkspaceAdmin(prisma, workspaceId, userId));
-    }
-    case "member": {
-      // The member list is open to every active member, so the member is visible to any active member.
-      const row = await prisma.workspaceMember.findFirst({
-        where: { id: item.id, workspaceId },
-        select: { id: true },
-      });
-      return row !== null && (await isActiveWorkspaceMember(prisma, workspaceId, userId));
-    }
-    case "webhook": {
-      // No reusable read check for an endpoint was found: an admin or owner only (the report lists it).
-      const row = await prisma.webhookEndpoint.findFirst({ where: { id: item.id, workspaceId }, select: { id: true } });
-      return row !== null && (await isWorkspaceAdmin(prisma, workspaceId, userId));
-    }
-    case "none":
-      return true;
-    default:
-      return false;
+async function itemVisible(prisma: PrismaClient, item: DryRunItem, workspaceId: string, userId: string): Promise<boolean> {
+  const { kind, id } = item;
+  if (kind === "task" && (await prisma.task.count({ where: { id, deletedAt: null, project: { deletedAt: null } } })) === 0) return false;
+  if (kind === "project" && (await prisma.project.count({ where: { id, deletedAt: null } })) === 0) return false;
+  if (kind === "webhook") {
+    const row = await prisma.webhookEndpoint.findFirst({ where: { id, workspaceId }, select: { id: true } });
+    return row !== null && (await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_integrations")) === null;
   }
-}
-
-/** The caller's role in a workspace, when they are an active member of it; otherwise null. */
-async function memberRole(prisma: PrismaClient, workspaceId: string, userId: string): Promise<MemberRole | null> {
-  const row = await prisma.workspaceMember.findFirst({
-    where: { workspaceId, userId, isActive: true, workspace: { deletedAt: null } },
-    select: { role: true },
-  });
-  return row?.role ?? null;
+  return itemOpens(prisma, userId, workspaceId, item);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -404,7 +314,7 @@ export async function dryRunRule(
     return { data: { wouldRun: false, conditionResults: [], steps: [], reason: FILTER_MISMATCH } };
   }
   // The run asks this before the conditions, so the test does too.
-  if (picked && !(await canOpenItem(prisma, workflow.ownerId, runEvent))) {
+  if (picked && !(await itemOpens(prisma, workflow.ownerId, workflow.workspaceId, itemOf(runEvent)))) {
     return { data: { wouldRun: false, conditionResults: [], steps: [], reason: OWNER_CANNOT_OPEN } };
   }
 

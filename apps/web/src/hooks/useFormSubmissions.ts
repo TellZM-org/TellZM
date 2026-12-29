@@ -13,7 +13,7 @@ export function useSubmitForm(pageId: string, blockId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (data: Record<string, unknown>) =>
-      api.post(apiPath`/pages/${pageId}/blocks/${blockId}/submit`, data),
+      api.post(apiPath`/pages/${pageId}/blocks/${blockId}/submit`, { values: data }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: formKeys.list(pageId, blockId) });
     },

@@ -7,6 +7,7 @@ import type {
   CreatePageTemplateInput,
   UpdatePageTemplateInput,
 } from "@axon/shared-types";
+import { isAdministrator, refuseNotMaker } from "../administrators.js";
 import { checkPageAccess } from "./page-permission.service.js";
 import { readTemplateBlocks } from "./template-blocks.js";
 
@@ -118,6 +119,22 @@ export async function assertTemplateReadable(
   return null;
 }
 
+/** Whoever may change a template: its maker, an owner or an admin (spec 088). A template of the library belongs to nobody here. */
+export async function refuseTemplateChange(
+  prisma: PrismaClient,
+  template: { workspaceId: string | null; authorId: string },
+  userId: string,
+): Promise<ServiceError | null> {
+  if (template.workspaceId === null) return { error: "NOT_FOUND", message: "Template not found" };
+  return refuseNotMaker(prisma, { workspaceId: template.workspaceId, userId, makerId: template.authorId, what: "template" });
+}
+
+/** People of other workspaces see a public template: only an owner or an admin decides what they get. */
+export async function refusePublishing(prisma: PrismaClient, workspaceId: string | null, userId: string): Promise<ServiceError | null> {
+  if (workspaceId !== null && (await isAdministrator(prisma, { workspaceId, userId }))) return null;
+  return { error: "FORBIDDEN", message: "Only an owner or an admin can make a template public." };
+}
+
 export async function createFromPage(
   prisma: PrismaClient,
   sourcePageId: string,
@@ -126,17 +143,17 @@ export async function createFromPage(
   input: CreatePageTemplateInput,
 ): Promise<ServiceResult<PageTemplateDTO>> {
   const page = await prisma.page.findFirst({
-    where: { id: sourcePageId, deletedAt: null },
+    where: { id: sourcePageId, workspaceId, deletedAt: null },
     include: { blocks: { orderBy: BLOCK_LOAD_ORDER } },
   });
   if (!page) return { error: "NOT_FOUND", message: "Source page not found" };
 
-  // The source page is content copied out — the caller needs read access to it
-  // (spec 078 §2 behaviour 5: the body's sourcePageId is checked here, not in
-  // the URL guard, which cannot see the body). Uses the existing page access
-  // check; refusal is the same NOT_FOUND as a missing page.
-  const canReadSource = await checkPageAccess(prisma, sourcePageId, userId, "view");
-  if (!canReadSource) return { error: "NOT_FOUND", message: "Source page not found" };
+  // The page is content copied out, for everybody in the workspace: whoever may only read it does not pass it on. The
+  // URL guard cannot see the page in the body. A closed page answers like a missing one.
+  if (!(await checkPageAccess(prisma, sourcePageId, userId, "view"))) return { error: "NOT_FOUND", message: "Source page not found" };
+  if (!(await checkPageAccess(prisma, sourcePageId, userId, "edit"))) {
+    return { error: "FORBIDDEN", message: "You can only make a template from a page that you may edit." };
+  }
 
   const blockTree = page.blocks.map((b) => ({
     type: b.type,
@@ -226,6 +243,8 @@ export async function listTemplates(
 export async function getTemplate(
   prisma: PrismaClient,
   templateId: string,
+  /** Adds what this person may do with the template. */
+  userId?: string,
 ): Promise<ServiceResult<PageTemplateDTO>> {
   const template = await prisma.pageTemplate.findFirst({
     where: { id: templateId, deletedAt: null },
@@ -237,20 +256,30 @@ export async function getTemplate(
     where: { templateId_version: { templateId, version: template.currentVersion } },
   });
 
-  return {
-    data: templateToDTO(template, version ? versionToDTO(version) : undefined),
-  };
+  const data = templateToDTO(template, version ? versionToDTO(version) : undefined);
+  if (userId === undefined) return { data };
+  const mayChange = (await refuseTemplateChange(prisma, template, userId)) === null;
+  const mayMakePublic = mayChange && (await refusePublishing(prisma, template.workspaceId, userId)) === null;
+  return { data: { ...data, mayChange, mayMakePublic } };
 }
 
 export async function updateTemplate(
   prisma: PrismaClient,
   templateId: string,
+  userId: string,
   input: UpdatePageTemplateInput,
 ): Promise<ServiceResult<PageTemplateDTO>> {
   const existing = await prisma.pageTemplate.findFirst({
     where: { id: templateId, deletedAt: null },
   });
   if (!existing) return { error: "NOT_FOUND", message: "Template not found" };
+  const refusal = await refuseTemplateChange(prisma, existing, userId);
+  if (refusal) return refusal;
+  const visibility = input.visibility ?? existing.visibility;
+  if (visibility === "public" && (visibility !== existing.visibility || (input.status ?? existing.status) !== existing.status)) {
+    const notPublic = await refusePublishing(prisma, existing.workspaceId, userId);
+    if (notPublic) return notPublic;
+  }
 
   const updated = await prisma.pageTemplate.update({
     where: { id: templateId },
@@ -274,11 +303,14 @@ export async function updateTemplate(
 export async function deleteTemplate(
   prisma: PrismaClient,
   templateId: string,
+  userId: string,
 ): Promise<ServiceResult<{ deleted: true }>> {
   const template = await prisma.pageTemplate.findFirst({
     where: { id: templateId, deletedAt: null },
   });
   if (!template) return { error: "NOT_FOUND", message: "Template not found" };
+  const refusal = await refuseTemplateChange(prisma, template, userId);
+  if (refusal) return refusal;
 
   await prisma.pageTemplate.update({
     where: { id: templateId },

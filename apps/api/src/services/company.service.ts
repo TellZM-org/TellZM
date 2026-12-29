@@ -4,6 +4,7 @@ import {
   type CompanyMemberRole,
   type UpdateCompanyInput,
 } from "@axon/shared-types";
+import { projectAccessChanged, workspacesReachedByCompany } from "./project-access/index.js";
 
 type ServiceError = {
   error: "NOT_FOUND" | "FORBIDDEN" | "SLUG_CONFLICT" | "VALIDATION";
@@ -64,13 +65,16 @@ export async function toDTO(
 /**
  * Soft-deletes a Company and its non-deleted workspaces (same shape as
  * DELETE /workspaces/:id — sets deletedAt; child records stay for DB-level restore).
+ * The access it holds to workspaces of other companies ends (spec 088). Returns its own workspaces.
  */
 export async function softDeleteCompany(
   prisma: PrismaClient,
   companyId: string,
 ): Promise<string[]> {
   const now = new Date();
-  return prisma.$transaction(async (tx) => {
+  const { own, ofClients } = await prisma.$transaction(async (tx) => {
+    const ofClients = await workspacesReachedByCompany(tx, companyId);
+    await tx.companyAccessGrant.updateMany({ where: { agencyCompanyId: companyId, revokedAt: null }, data: { revokedAt: now } });
     const workspaces = await tx.workspace.findMany({
       where: { companyId, deletedAt: null },
       select: { id: true },
@@ -83,8 +87,10 @@ export async function softDeleteCompany(
       where: { id: companyId },
       data: { deletedAt: now, pendingCheckoutUntil: null },
     });
-    return workspaces.map((w) => w.id);
+    return { own: workspaces.map((w) => w.id), ofClients };
   });
+  for (const workspaceId of ofClients) await projectAccessChanged({ workspaceId, rights: true });
+  return own;
 }
 
 export async function listMyCompanies(

@@ -133,7 +133,8 @@ export type SpaceCommentDTO = {
   entryId: string;
   authorId: string;
   authorName: string | null;
-  authorEmail: string;
+  /** Not sent any more: addresses stand only in the lists of people (spec 088). */
+  authorEmail?: string;
   content: unknown;
   parentCommentId: string | null;
   createdAt: string;

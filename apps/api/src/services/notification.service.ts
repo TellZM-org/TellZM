@@ -4,11 +4,13 @@ import { asSeenBy, storedAbout, whoMayBeTold, type NotificationAbout } from "./n
 export async function getNotifications(
   prisma: PrismaClient,
   userId: string,
-  options: { unreadOnly?: boolean; limit?: number; cursor?: string },
+  /** With `workspaceId` only what is about something in this workspace: an assistant is connected to one. */
+  options: { unreadOnly?: boolean; limit?: number; cursor?: string; workspaceId?: string },
 ) {
-  const { unreadOnly, limit = 20, cursor } = options;
+  const { unreadOnly, limit = 20, cursor, workspaceId } = options;
+  const own = { userId, ...(workspaceId === undefined ? {} : { workspaceId }) };
 
-  const where: Prisma.NotificationWhereInput = { userId };
+  const where: Prisma.NotificationWhereInput = { ...own };
   if (unreadOnly) where.isRead = false;
 
   const notifications = await prisma.notification.findMany({
@@ -23,7 +25,7 @@ export async function getNotifications(
   const nextCursor = hasMore ? items[items.length - 1]?.id : undefined;
 
   const unreadCount = await prisma.notification.count({
-    where: { userId, isRead: false },
+    where: { ...own, isRead: false },
   });
 
   return { data: await asSeenBy(prisma, userId, items), meta: { nextCursor, unreadCount } };
@@ -51,9 +53,10 @@ export async function markRead(
 export async function markAllRead(
   prisma: PrismaClient,
   userId: string,
+  workspaceId?: string,
 ) {
   const result = await prisma.notification.updateMany({
-    where: { userId, isRead: false },
+    where: { userId, isRead: false, ...(workspaceId === undefined ? {} : { workspaceId }) },
     data: { isRead: true, readAt: new Date() },
   });
 

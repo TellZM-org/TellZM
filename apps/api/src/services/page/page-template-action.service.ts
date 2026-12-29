@@ -1,6 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
+import { BUILT_IN_ROLE_DEFAULTS, type FieldValue } from "@axon/shared-types";
+import { refuseWithoutRight } from "../administrators.js";
+import { createRecord } from "../base/base-record.service.js";
+import { tableOpens } from "../base/table-access.js";
 import { hasCapability } from "../permission-resolver.service.js";
+import { openProject } from "../project-access/index.js";
 import { refuseStrongerPerson } from "../role-limits.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
@@ -10,9 +14,10 @@ import { assertCanCreate } from "../../edition/entitlements.js";
 import { countSeatCapAdds, scheduleSeatSync } from "../../edition/entitlements.js";
 import { updateBlockRaw } from "./page-block.service.js";
 import { publishMemberJoined, type MemberJoin } from "../workflow/member-events.js";
-import { createProjectWithOwner } from "../project-create.js";
-import { openPlace, scheduledPlace } from "./page-place.js";
-import { isActiveWorkspaceMember } from "../workspace-membership.service.js";
+import { createProjectWithOwner, refuseNewProject } from "../project-create.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
+import type { WorkflowEvent } from "../workflow/events.js";
+import { activeWorkspaceMemberIds } from "../workspace-membership.service.js";
 
 function resolveConfigPlaceholders(
   config: Record<string, unknown>,
@@ -38,7 +43,8 @@ function resolveConfigPlaceholders(
   return resolve(config) as Record<string, unknown>;
 }
 
-type ActionResult = { type: string; status: string; output?: unknown; error?: string; outputKey?: string };
+/** `code` tells a step that the person may not do from one that failed. */
+type ActionResult = { type: string; status: string; output?: unknown; error?: string; code?: "FORBIDDEN"; outputKey?: string };
 
 /**
  * Creates the task rows of one action and publishes them. Each row is its own insert, so each
@@ -61,9 +67,9 @@ async function createTaskRows(
 /**
  * Why a task target is refused, or null. The project id and the section ids come from the
  * action config after variable substitution, so they prove nothing: the project must be a live
- * project of THIS page's workspace in which the person may change something (spec 086; for a
- * schedule, the person who made it, until they leave: like its page, its tasks go on after that),
- * and each section a section of that project. A closed project answers like one of another workspace.
+ * project of THIS page's workspace in which the person may create tasks (spec 088; for a
+ * schedule, the person who made it), and each section a section of that project. A closed project
+ * answers like one of another workspace.
  */
 async function taskTargetRefusal(
   prisma: PrismaClient,
@@ -71,25 +77,27 @@ async function taskTargetRefusal(
   userId: string,
   projectId: string | undefined,
   sectionIds: (string | undefined)[],
-  scheduled: boolean,
-): Promise<string | null> {
-  if (!projectId) return "create_tasks: the project is not in this workspace";
-  const nobodyLeftToAsk = scheduled && !(await isActiveWorkspaceMember(prisma, workspaceId, userId));
-  const place = await (nobodyLeftToAsk
-    ? scheduledPlace(prisma, { workspaceId, projectId })
-    : openPlace(prisma, { workspaceId, userId, projectId }));
-  if ("error" in place) return "create_tasks: the project is not in this workspace";
+): Promise<Pick<ActionResult, "error" | "code"> | null> {
+  const missing = { error: "create_tasks: the project is not in this workspace" };
+  if (!projectId) return missing;
+  const opened = await openProject(prisma, projectId, userId, "create_tasks");
+  if ("error" in opened) return opened.error === "FORBIDDEN" ? { error: opened.message, code: "FORBIDDEN" } : missing;
+  if (opened.project.workspaceId !== workspaceId) return missing;
   for (const sectionId of new Set(sectionIds)) {
     if (!sectionId) continue;
     const section = await prisma.section.findFirst({
       where: { id: sectionId, projectId },
       select: { id: true },
     });
-    if (!section) return "create_tasks: a section is not in the project";
+    if (!section) return { error: "create_tasks: a section is not in the project" };
   }
   return null;
 }
 
+/**
+ * Does the steps of a template for the person who uses it. Each step asks the right for what it makes (spec 088): a
+ * refused one makes nothing and says why, the others go on.
+ */
 export async function executeTemplateActions(
   prisma: PrismaClient | any,
   actions: { type: string; config: Record<string, unknown>; order: number; outputKey?: string }[],
@@ -99,7 +107,8 @@ export async function executeTemplateActions(
   pageId?: string,
   /** The task changes this run makes; see createTaskRows. */
   taskChanges?: TaskChange[],
-  opts: { scheduled?: boolean } = {},
+  /** Takes the events of new records; the caller publishes them after its commit. */
+  recordEvents?: WorkflowEvent[],
 ): Promise<ActionResult[]> {
   const sorted = [...actions].sort((a, b) => a.order - b.order);
   const results: ActionResult[] = [];
@@ -107,6 +116,8 @@ export async function executeTemplateActions(
 
   for (const action of sorted) {
     const config = resolveConfigPlaceholders(action.config, variableValues);
+    const refuse = (message: string) =>
+      results.push({ type: action.type, status: "error", code: "FORBIDDEN", error: message, ...(action.outputKey && { outputKey: action.outputKey }) });
 
     try {
       switch (action.type) {
@@ -115,6 +126,11 @@ export async function executeTemplateActions(
           const sections = (config.sections ?? []) as string[];
           const tasks = (config.tasks ?? []) as { title: string; section: string; description?: string; priority?: string; dueOffsetDays?: number }[];
 
+          const mayNot = await refuseNewProject(prisma, workspaceId, userId);
+          if (mayNot) {
+            refuse(mayNot.message);
+            break;
+          }
           const gate = await assertCanCreate(prisma, { workspaceId }, "project", { actorUserId: userId });
           if (!gate.ok) {
             results.push({
@@ -211,7 +227,13 @@ export async function executeTemplateActions(
           const name = config.name as string;
           const frequency = (config.frequency as string) ?? "WEEKLY";
           const tasks = (config.tasks ?? []) as { title: string; taskType?: string; description?: string }[];
-          const participantIds = (config.participantIds ?? []) as string[];
+          const participantIds = [...new Set((config.participantIds ?? []) as string[])];
+
+          if (await refuseWithoutRight(prisma, { workspaceId, userId }, "create_routines")) {
+            refuse("Your role does not include creating routines.");
+            break;
+          }
+          const active = await activeWorkspaceMemberIds(prisma, workspaceId, participantIds);
 
           const routine = await prisma.routine.create({
             data: {
@@ -236,17 +258,16 @@ export async function executeTemplateActions(
             });
           }
 
-          for (const uid of participantIds) {
-            await prisma.routineParticipant.create({
-              data: { routineId: routine.id, userId: uid, role: "MEMBER" },
-            }).catch(() => {});
-          }
-          await prisma.routineParticipant.create({
-            data: { routineId: routine.id, userId, role: "OWNER" },
-          }).catch(() => {});
+          await prisma.routineParticipant.createMany({
+            data: [
+              { routineId: routine.id, userId, role: "OWNER" },
+              ...[...active].filter((uid) => uid !== userId).map((uid) => ({ routineId: routine.id, userId: uid, role: "MEMBER" })),
+            ],
+          });
+          const leftOut = participantIds.length - active.size;
 
           if (action.outputKey) outputMap[action.outputKey] = routine.id;
-          results.push({ type: action.type, status: "ok", output: { routineId: routine.id, taskCount: tasks.length }, outputKey: action.outputKey });
+          results.push({ type: action.type, status: "ok", output: { routineId: routine.id, taskCount: tasks.length, ...(leftOut > 0 && { leftOut }) }, outputKey: action.outputKey });
           break;
         }
 
@@ -262,21 +283,37 @@ export async function executeTemplateActions(
             break;
           }
           const records = (config.records ?? []) as { values: Record<string, unknown> }[];
-          const recordIds: string[] = [];
-          for (const rec of records) {
-            const created = await prisma.baseRecord.create({ data: { tableId, values: rec.values as any, createdById: userId } });
-            recordIds.push(created.id);
+          // The space of the table decides, for whoever uses the template or made the schedule (spec 088).
+          if (!(await tableOpens(prisma, userId, tableId)) || (await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" })) !== null) {
+            refuse("You need the contributor role in this space to do this");
+            break;
           }
-          results.push({ type: action.type, status: "ok", output: { recordIds } });
+          const recordIds: string[] = [];
+          let failure: string | null = null;
+          for (const rec of records) {
+            const created = await createRecord(prisma, {
+              tableId,
+              values: rec.values as Record<string, FieldValue>,
+              createdById: userId,
+              ...(recordEvents ? { collect: recordEvents } : {}),
+            });
+            if ("error" in created) {
+              failure = created.message;
+              break;
+            }
+            recordIds.push(created.data.id);
+          }
+          if (failure === null) results.push({ type: action.type, status: "ok", output: { recordIds } });
+          else results.push({ type: action.type, status: "error", error: `create_records: ${failure}`, output: { recordIds } });
           break;
         }
 
         case "create_tasks": {
           const projectId = config.projectId as string;
           const tasks = (config.tasks ?? []) as { title: string; description?: string; priority?: string; sectionId?: string }[];
-          const refusal = await taskTargetRefusal(prisma, workspaceId, userId, projectId, tasks.map((t) => t.sectionId), opts.scheduled === true);
+          const refusal = await taskTargetRefusal(prisma, workspaceId, userId, projectId, tasks.map((t) => t.sectionId));
           if (refusal) {
-            results.push({ type: action.type, status: "error", error: refusal });
+            results.push({ type: action.type, status: "error", ...refusal });
             break;
           }
           const taskRows = tasks.map((t, i: number) => ({
@@ -343,10 +380,10 @@ export async function executeTemplateActions(
         }
 
         case "add_members": {
-          const userIds = (config.userIds ?? []) as string[];
+          const userIds = [...new Set((config.userIds ?? []) as string[])];
           const workspace = await prisma.workspace.findUnique({
             where: { id: workspaceId },
-            select: { companyId: true, isDemoSandbox: true },
+            select: { companyId: true, isDemoSandbox: true, isPersonal: true },
           });
           const companyId = workspace?.companyId;
           const toAdd: string[] = [];
@@ -361,7 +398,11 @@ export async function executeTemplateActions(
             !(await hasCapability(prisma, userId, workspaceId, "invite_members")) &&
             !(await hasCapability(prisma, userId, workspaceId, "manage_members"))
           ) {
-            results.push({ type: action.type, status: "error", error: "You may not add people to this workspace", outputKey: action.outputKey });
+            refuse("You may not add people to this workspace");
+            break;
+          }
+          if (toAdd.length > 0 && workspace?.isPersonal === true) {
+            refuse("Cannot add members to personal workspace");
             break;
           }
           // Demo accounts stay in their own sandbox, and a sandbox takes no one
@@ -377,6 +418,12 @@ export async function executeTemplateActions(
               results.push({ type: action.type, status: "error", error: refusal, outputKey: action.outputKey });
               break;
             }
+          }
+          // Nobody from outside becomes a member without being asked: that is what an invitation is for.
+          const colleagues = await prisma.companyMember.count({ where: { company: { workspaces: { some: { id: workspaceId } } }, userId: { in: toAdd }, isActive: true, inviteTokenHash: null } });
+          if (colleagues < toAdd.length) {
+            refuse("Some people are not in this company. Invite them instead.");
+            break;
           }
           if (companyId && toAdd.length > 0) {
             const adding = await countSeatCapAdds(prisma, companyId, { addUserIds: toAdd });
@@ -407,7 +454,7 @@ export async function executeTemplateActions(
             tooWide ??= await refuseStrongerPerson(prisma, { workspaceId, actorId: userId }, { role: "MEMBER", roleId: null, userId: uid });
           }
           if (tooWide) {
-            results.push({ type: action.type, status: "error", error: tooWide.message, outputKey: action.outputKey });
+            refuse(tooWide.message);
             break;
           }
           for (const uid of toAdd) {

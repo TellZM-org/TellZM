@@ -2,13 +2,15 @@
 
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { personName } from "../../lib/person-name";
 import {
   useTeam,
   useUpdateTeam,
   useAddTeamMember,
   useRemoveTeamMember,
 } from "../../hooks/useTeams";
-import { useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
 import {
   ArrowLeft,
   Loader2,
@@ -39,6 +41,10 @@ export default function TeamDetail({
   const router = useRouter();
   const { data: team, isLoading } = useTeam(teamId);
   const { data: wsMembers } = useWorkspaceMembers(workspaceId);
+  const { data: me } = useMe();
+  // The lead changes the own team; its role needs the right.
+  const mayManageTeams = useMyCapabilities(workspaceId).hasCapability("manage_teams");
+  const mayChangeTeam = mayManageTeams || (!!me && team?.lead?.id === me.id);
   const updateMutation = useUpdateTeam(teamId, workspaceId);
   const addMemberMutation = useAddTeamMember(teamId, workspaceId);
   const removeMemberMutation = useRemoveTeamMember(teamId, workspaceId);
@@ -84,7 +90,7 @@ export default function TeamDetail({
 
   const handleRemoveMember = (userId: string) => {
     const m = team?.members?.find((x) => x.userId === userId);
-    const who = m?.user.name ?? m?.user.email ?? "this person";
+    const who = m ? personName(m.user) : "this person";
     if (!window.confirm(`Remove ${who} from ${team?.name ?? "this team"}?`)) return;
     removeMemberMutation.mutate(userId);
   };
@@ -142,11 +148,11 @@ export default function TeamDetail({
           />
         ) : (
           <h1
-            onClick={() => {
+            onClick={mayChangeTeam ? () => {
               setNameValue(team.name);
               setEditingName(true);
-            }}
-            className="text-lg font-semibold text-text cursor-pointer hover:text-accent-hover transition-colors"
+            } : undefined}
+            className={`text-lg font-semibold text-text ${mayChangeTeam ? "cursor-pointer hover:text-accent-hover transition-colors" : ""}`}
           >
             {team.name}
           </h1>
@@ -179,13 +185,13 @@ export default function TeamDetail({
             />
           ) : (
             <p
-              onClick={() => {
+              onClick={mayChangeTeam ? () => {
                 setDescValue(team.description ?? "");
                 setEditingDesc(true);
-              }}
-              className="text-sm text-text-muted cursor-pointer hover:text-text transition-colors p-3 bg-surface-2 rounded-md border border-border min-h-[60px]"
+              } : undefined}
+              className={`text-sm text-text-muted p-3 bg-surface-2 rounded-md border border-border min-h-[60px] ${mayChangeTeam ? "cursor-pointer hover:text-text transition-colors" : ""}`}
             >
-              {team.description || "Click to add a description..."}
+              {team.description || (mayChangeTeam ? "Click to add a description..." : "No description")}
             </p>
           )}
         </div>
@@ -200,12 +206,14 @@ export default function TeamDetail({
             <span className="text-sm text-text-muted">
               {team.roleName ?? "No role assigned"}
             </span>
-            <RoleAssigner
-              workspaceId={workspaceId}
-              currentRoleId={team.roleId ?? null}
-              onAssign={(roleId) => assignRoleMutation.mutate(roleId)}
-              allowNull
-            />
+            {mayManageTeams && (
+              <RoleAssigner
+                workspaceId={workspaceId}
+                currentRoleId={team.roleId ?? null}
+                onAssign={(roleId) => assignRoleMutation.mutate(roleId)}
+                allowNull
+              />
+            )}
           </div>
         </div>
 
@@ -217,7 +225,7 @@ export default function TeamDetail({
               Members ({team.members?.length ?? 0})
             </label>
 
-            <div className="relative">
+            {mayChangeTeam && <div className="relative">
               <button
                 onClick={() => setShowAddMember(!showAddMember)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-text bg-surface-2 hover:bg-border border border-border rounded-md transition-colors"
@@ -243,15 +251,11 @@ export default function TeamDetail({
                         className="flex items-center gap-2 w-full px-3 py-2 text-xs text-text hover:bg-surface-2 transition-colors"
                       >
                         <div className="w-6 h-6 rounded-full bg-accent/20 text-accent flex items-center justify-center text-[10px] font-medium flex-shrink-0">
-                          {(
-                            member.user.name?.[0] ??
-                            member.user.email[0] ??
-                            "?"
-                          ).toUpperCase()}
+                          {personName(member.user)[0]?.toUpperCase()}
                         </div>
                         <div className="text-left min-w-0">
                           <div className="truncate">
-                            {member.user.name ?? member.user.email}
+                            {personName(member.user)}
                           </div>
                           {member.user.name && (
                             <div className="text-text-muted truncate">
@@ -264,7 +268,7 @@ export default function TeamDetail({
                   )}
                 </div>
               )}
-            </div>
+            </div>}
           </div>
 
           <div className="space-y-1">
@@ -275,18 +279,14 @@ export default function TeamDetail({
               >
                 {/* Avatar */}
                 <div className="w-8 h-8 rounded-full bg-accent/20 text-accent flex items-center justify-center text-sm font-medium flex-shrink-0">
-                  {(
-                    member.user.name?.[0] ??
-                    member.user.email[0] ??
-                    "?"
-                  ).toUpperCase()}
+                  {personName(member.user)[0]?.toUpperCase()}
                 </div>
 
                 {/* Info */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-text truncate">
-                      {member.user.name ?? member.user.email}
+                      {personName(member.user)}
                     </span>
                     {member.role === "LEAD" && (
                       <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-warning/10 text-warning rounded font-medium">
@@ -306,7 +306,7 @@ export default function TeamDetail({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                {mayChangeTeam && <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                   {member.role !== "LEAD" && (
                     <button
                       onClick={() => handleSetLead(member.userId)}
@@ -327,7 +327,7 @@ export default function TeamDetail({
                       <X size={14} />
                     </button>
                   )}
-                </div>
+                </div>}
               </div>
             ))}
           </div>

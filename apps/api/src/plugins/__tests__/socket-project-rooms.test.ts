@@ -96,3 +96,15 @@ it("a board on a page of a project closes with the project, for the person who h
   await live.arrived(ownerTab, lenaTab);
   expect([ownerTab.names().includes("t:after"), lenaTab.names().includes("t:after")]).toEqual([true, false]);
 });
+
+it("a changed role reaches open screens, also when no project opens or closes", async () => {
+  const lena = await w.person("Lena", { view: "workspace" });
+  await w.project([lena]);
+  const tab = await live.tab(lena, w.workspaceId);
+  await projectAccessChanged({ workspaceId: w.workspaceId });
+  await live.arrived(tab);
+  expect(tab.names()).toEqual([]);
+  await projectAccessChanged({ workspaceId: w.workspaceId, rights: true });
+  await live.arrived(tab);
+  expect(tab.names()).toEqual(["access:changed"]);
+});

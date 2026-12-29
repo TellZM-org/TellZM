@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Circle, CheckCircle2 } from "lucide-react";
 import type { DashboardTaskDTO } from "@axon/shared-types";
 import { taskPath } from "@axon/shared-types";
-import { useIsGuest } from "../../hooks/useWorkspace";
+import { useMe } from "../../hooks/useWorkspace";
+import { useWorkRights } from "../../hooks/useWorkRights";
 
 const PRIORITY_COLORS: Record<string, string> = {
   URGENT: "#F87171",
@@ -37,15 +38,16 @@ type TaskRowProps = {
 };
 
 export function TaskRow({ task, onComplete }: TaskRowProps) {
-  // The list can hold tasks of several workspaces, and the person can be a guest in one of them (spec 086, FR-015).
-  const isGuest = useIsGuest(onComplete ? task.workspaceId : undefined);
+  // The list can hold tasks of several workspaces, with another role in each. All of them are assigned to the person.
+  const { data: me } = useMe();
+  const mayComplete = useWorkRights(onComplete ? task.workspaceId : undefined).mayEditTask({ assigneeId: me?.id }).allowed;
   const due = task.dueDate ? getRelativeDateLabel(task.dueDate) : null;
   const priorityColor = PRIORITY_COLORS[task.priority] ?? PRIORITY_COLORS.NONE;
 
   return (
     <div className="flex items-center gap-3 px-3 py-2 rounded-md hover:bg-surface-2 transition-colors group">
       {/* Checkbox */}
-      {onComplete && !isGuest && (
+      {onComplete && mayComplete && (
         <button
           type="button"
           onClick={() => onComplete(task.id)}

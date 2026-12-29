@@ -1,8 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import {
+  ACCESS_LOSS,
   AddCompanyMemberSchema,
   CompanyInviteSchema,
+  ConfirmLeavingSchema,
   DeleteCompanySchema,
+  LEAVES_WORKSPACES,
   UpdateCompanyMemberSchema,
   UpdateCompanySchema,
 } from "@axon/shared-types";
@@ -24,7 +27,7 @@ function statusFor(code: string): number {
   if (code === "FORBIDDEN") return 403;
   if (code === "CONFLICT" || code === "SLUG_CONFLICT" || code === "LAST_OWNER") return 409;
   if (code === "SEAT_CHARGE_CONFIRMATION_REQUIRED") return 409;
-  if (code === "SUBSCRIPTION_ACTIVE") return 409;
+  if (code === "SUBSCRIPTION_ACTIVE" || code === LEAVES_WORKSPACES || code === ACCESS_LOSS) return 409;
   return 400;
 }
 
@@ -139,7 +142,7 @@ export default async function companiesRoute(fastify: FastifyInstance) {
         request.user.id,
         fastify.redis,
       );
-      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message));
+      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message, "details" in r ? r.details : undefined));
       return reply.send(success(r.data));
     },
   );
@@ -154,8 +157,9 @@ export default async function companiesRoute(fastify: FastifyInstance) {
         request.params.userId,
         request.user.id,
         fastify.redis,
+        validate(ConfirmLeavingSchema, request.query),
       );
-      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message));
+      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message, "details" in r ? r.details : undefined));
       return reply.send(success(r.data));
     },
   );
@@ -345,8 +349,9 @@ export default async function companiesRoute(fastify: FastifyInstance) {
         fastify.prisma,
         request.params.companyId,
         request.user.id,
+        validate(ConfirmLeavingSchema, request.body ?? {}),
       );
-      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message));
+      if ("error" in r) return reply.status(statusFor(r.error)).send(error(r.error, r.message, "details" in r ? r.details : undefined));
       return reply.send(success(r.data));
     },
   );

@@ -1,4 +1,4 @@
-import type { ProjectScope } from "@axon/shared-types";
+import type { CapabilityScope, ProjectScope, WorkRight } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 
 // A small workspace for the tests of the access rule: people with a setting, teams, projects, tasks.
@@ -9,7 +9,10 @@ type PersonOptions = {
   /** Setting of a role of their own; null = a role without the value; undefined = a membership without a role record. */
   view?: ProjectScope | null;
   isActive?: boolean;
+  /** Rights for tasks, projects and sections in the same role (spec 088). Left out = the role has none. */
+  rights?: Rights;
 };
+export type Rights = Partial<Record<WorkRight, CapabilityScope | boolean>>;
 
 let counter = 0;
 const next = (): string => `${(counter += 1)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -22,13 +25,13 @@ export async function accessWorld() {
   const workspace = await prisma.workspace.create({ data: { name: `W ${n}`, slug: `w-${n}`, companyId: company.id } });
   const workspaceId = workspace.id;
 
-  async function role(view: ProjectScope | null, over: { name?: string; isBuiltIn?: boolean } = {}): Promise<string> {
+  async function role(view: ProjectScope | null, over: { name?: string; isBuiltIn?: boolean; rights?: Rights } = {}): Promise<string> {
     const row = await prisma.workspaceRole.create({
       data: {
         workspaceId,
         name: over.name ?? `Role ${next()}`,
         isBuiltIn: over.isBuiltIn ?? false,
-        capabilities: view === null ? {} : { view_projects: view },
+        capabilities: { ...(view === null ? {} : { view_projects: view }), ...over.rights },
       },
     });
     return row.id;
@@ -48,32 +51,37 @@ export async function accessWorld() {
         userId,
         role: options.type ?? "MEMBER",
         isActive: options.isActive ?? true,
-        roleId: options.view === undefined ? null : await role(options.view),
+        roleId: options.view === undefined ? null : await role(options.view, options.rights ? { rights: options.rights } : {}),
       },
     });
     return userId;
   }
 
-  async function team(memberIds: string[], view?: ProjectScope): Promise<string> {
+  async function team(memberIds: string[], view?: ProjectScope, rights?: Rights): Promise<string> {
     const row = await prisma.team.create({
       data: {
         workspaceId,
         name: `Team ${next()}`,
-        roleId: view === undefined ? null : await role(view),
+        roleId: view === undefined ? null : await role(view, rights ? { rights } : {}),
         members: { create: memberIds.map((userId) => ({ userId })) },
       },
     });
     return row.id;
   }
 
-  async function project(memberIds: string[] = [], over: { name?: string; deletedAt?: Date } = {}): Promise<string> {
+  async function project(memberIds: string[] = [], over: { name?: string; deletedAt?: Date; ownerId?: string } = {}): Promise<string> {
     const row = await prisma.project.create({
       data: {
         workspaceId,
         name: over.name ?? `Project ${next()}`,
         slug: `p-${next()}`,
         deletedAt: over.deletedAt ?? null,
-        members: { create: memberIds.map((userId) => ({ userId, role: "MEMBER" as const })) },
+        members: {
+          create: [
+            ...memberIds.filter((userId) => userId !== over.ownerId).map((userId) => ({ userId, role: "MEMBER" as const })),
+            ...(over.ownerId ? [{ userId: over.ownerId, role: "OWNER" as const }] : []),
+          ],
+        },
       },
     });
     return row.id;
@@ -81,7 +89,7 @@ export async function accessWorld() {
 
   const owner = await person("Olaf", { type: "OWNER", view: "workspace" });
 
-  async function task(projectId: string, over: { title?: string; assigneeId?: string; parentTaskId?: string; deletedAt?: Date } = {}): Promise<string> {
+  async function task(projectId: string, over: { title?: string; assigneeId?: string; creatorId?: string; parentTaskId?: string; deletedAt?: Date } = {}): Promise<string> {
     const row = await prisma.task.create({
       data: { workspaceId, projectId, title: over.title ?? "Task", status: "todo", creatorId: owner, ...over },
     });

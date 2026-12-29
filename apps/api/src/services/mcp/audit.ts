@@ -6,6 +6,7 @@
  * logged — this module enforces an allowlist of safe parameter keys.
  */
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { hasCapability } from "../permission-resolver.service.js";
 import { canOpen, getProjectAccess, taskWhere } from "../project-access/index.js";
 
 const SAFE_PARAM_KEYS = new Set([
@@ -115,17 +116,25 @@ const NEUTRAL_PARAM_KEYS = new Set([
 ]);
 const OWN_WORDS = new Set(["search", "query"]);
 
-/** Calls of the assistants, newest first. A call stays in the list; what it says about something closed is left out. */
-export async function listInvocations(prisma: PrismaClient, readerId: string, where: Prisma.MCPToolInvocationWhereInput, limit: number) {
+/**
+ * Calls of the assistants, newest first. The calls of other people only for somebody who may read the log of this
+ * workspace. A call stays in the list; what it says about something closed is left out.
+ */
+export async function listInvocations(
+  prisma: PrismaClient,
+  { readerId, workspaceId }: { readerId: string; workspaceId: string },
+  where: Omit<Prisma.MCPToolInvocationWhereInput, "workspaceId">,
+  limit: number,
+) {
+  const onlyOwnCalls = !(await hasCapability(prisma, readerId, workspaceId, "view_audit_log"));
   const rows = await prisma.mCPToolInvocation.findMany({
-    where,
+    where: { AND: [where, { workspaceId, ...(onlyOwnCalls ? { userId: readerId } : {}) }] },
     orderBy: { createdAt: "desc" },
     take: limit,
     select: {
       id: true,
       connectionId: true,
       userId: true,
-      workspaceId: true,
       assistantVendor: true,
       toolName: true,
       paramsSummary: true,
@@ -136,15 +145,9 @@ export async function listInvocations(prisma: PrismaClient, readerId: string, wh
     },
   });
 
-  const readable = new Map<string, (params: Prisma.JsonObject, own: boolean) => Prisma.JsonObject>();
-  for (const workspaceId of new Set(rows.map((row) => row.workspaceId))) {
-    const calls = rows.filter((row) => row.workspaceId === workspaceId).map((row) => paramsOf(row.paramsSummary));
-    readable.set(workspaceId, await paramsReader(prisma, readerId, workspaceId, calls));
-  }
-  return rows.map(({ workspaceId, ...row }) => ({
-    ...row,
-    paramsSummary: readable.get(workspaceId)?.(paramsOf(row.paramsSummary), row.userId === readerId) ?? {},
-  }));
+  const readable = await paramsReader(prisma, readerId, workspaceId, rows.map((row) => paramsOf(row.paramsSummary)));
+  const items = rows.map((row) => ({ ...row, paramsSummary: readable(paramsOf(row.paramsSummary), row.userId === readerId) }));
+  return { items, onlyOwnCalls };
 }
 
 function paramsOf(summary: Prisma.JsonValue): Prisma.JsonObject {

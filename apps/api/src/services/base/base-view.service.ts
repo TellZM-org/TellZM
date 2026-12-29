@@ -10,7 +10,10 @@ import type {
 } from "@axon/shared-types";
 import { permittedEntryFieldIds } from "@axon/shared-types";
 import type { ServiceResult } from "../../lib/service-result.js";
+import { isAdministrator } from "../administrators.js";
 import { openTableIds, tableOpens } from "./table-access.js";
+import { spaceWriteRefusal } from "../space/space-permissions.service.js";
+import { stoppedMakers, type Stopped } from "../space/maker-right.service.js";
 
 type ViewRow = {
   id: string;
@@ -64,6 +67,35 @@ export async function resolveBaseViewAnyState(
 ): Promise<{ workspaceId: string; parentId?: string } | null> {
   const row = await prisma.baseView.findUnique({ where: { id }, select: { workspaceId: true } });
   return row ? { workspaceId: row.workspaceId } : null;
+}
+
+type FormConfig = Extract<ViewTypeConfig, { type: "form" }>;
+
+function formOf(config: unknown): FormConfig | null {
+  const typeConfig = (config as Partial<BaseViewConfig> | null)?.typeConfig;
+  return typeConfig?.type === "form" ? typeConfig : null;
+}
+
+/** A form that asks for a sign-in. Only `publishForm` makes one public; a client cannot send that state (spec 088). */
+function closedForm(form: FormConfig): FormConfig {
+  const { token: _token, publishAcknowledgedAt: _at, publishedById: _by, ...rest } = form;
+  return { ...rest, requiresAuth: true };
+}
+
+async function newFormToken(): Promise<string> {
+  const { randomBytes } = await import("crypto");
+  return randomBytes(24).toString("base64url");
+}
+
+/** Whoever writes for a public form is its maker: the person who published it, for old ones the one who made the view. */
+export function makerOfForm(view: { createdById: string }, form: { publishedById?: string }): string {
+  return form.publishedById ?? view.createdById;
+}
+
+/** A public form lets strangers write into the space, so it needs somebody who may write there themselves. */
+async function publicFormRefusal(prisma: PrismaClient, tableId: string, userId: string) {
+  const message = await spaceWriteRefusal(prisma, tableId, userId, { kind: "contribute" });
+  return message === null ? null : { error: "FORBIDDEN" as const, message };
 }
 
 /** A table is only ever seen through a view. The table of a form is made without one, and the last one can be deleted. */
@@ -154,11 +186,8 @@ export async function createView(
   const tcErr = validateTypeConfig(input.config.typeConfig);
   if (tcErr) return { error: "VALIDATION", message: tcErr };
 
-  // 058 US 10 — auto-mint token on form-view creation if absent.
-  if (input.config.typeConfig.type === "form" && !input.config.typeConfig.token) {
-    const { randomBytes } = await import("crypto");
-    input.config.typeConfig.token = randomBytes(24).toString("base64url");
-  }
+  const typeConfig = input.config.typeConfig;
+  const config = typeConfig.type === "form" ? { ...input.config, typeConfig: closedForm(typeConfig) } : input.config;
 
   const row = await prisma.baseView.create({
     data: {
@@ -167,7 +196,7 @@ export async function createView(
       sourceId: input.source.id,
       name,
       type: input.type,
-      config: input.config as unknown as object,
+      config: config as unknown as object,
       privacy: "private", // Always private at creation (clarification Q4)
       createdById: input.createdById,
     },
@@ -210,36 +239,41 @@ export async function updateView(
     const tcErr = validateTypeConfig(patch.config.typeConfig);
     if (tcErr) return { error: "VALIDATION", message: tcErr };
 
-    // 062 FR-002 — going public is a deliberate act, on EVERY path.
-    //
-    // `publishForm` enforces this, but a plain config update could otherwise
-    // flip `requiresAuth` to false and publish the form without anyone
-    // acknowledging what that means. Enforced on the TRANSITION rather than on
-    // the value, so forms already published before this shipped keep saving
-    // normally — a rule that retroactively blocked editing existing forms would
-    // be a worse bug than the one it prevents.
-    const nextTc = patch.config.typeConfig;
-    const prevTc = (existing.config as unknown as BaseViewConfig | null)?.typeConfig;
-    if (
-      nextTc.type === "form" &&
-      prevTc?.type === "form" &&
-      prevTc.requiresAuth === true &&
-      nextTc.requiresAuth === false &&
-      !nextTc.publishAcknowledgedAt
-    ) {
-      return {
-        error: "VALIDATION",
-        message:
-          "Publishing exposes a public address that accepts submissions from anyone who has it; acknowledgement is required",
-      };
+    if (existing.type === "form" && patch.config.typeConfig.type !== "form")
+      return { error: "VALIDATION", message: "config.typeConfig.type mismatch with view type" };
+  }
+
+  const stored = formOf(existing.config);
+  const isPublic = stored?.requiresAuth === false;
+  const sent = patch.config ? formOf(patch.config) : null;
+  // Closing a form is always allowed.
+  const closes = isPublic && sent?.requiresAuth === true;
+  if (isPublic && !closes) {
+    const refusal = await publicFormRefusal(prisma, existing.sourceId, userId);
+    if (refusal) return refusal;
+  }
+
+  let config = patch.config;
+  if (config && sent) {
+    // 062 FR-002 — going public is a deliberate act, on EVERY path. An unchanged value is no change, so a form that is
+    // public already keeps saving normally.
+    if (!isPublic && !sent.requiresAuth) return { error: "VALIDATION", message: "Use Publish to make this form public." };
+    const form = closedForm(sent);
+    if (closes) form.token = await newFormToken();
+    else if (stored?.token !== undefined) form.token = stored.token;
+    if (isPublic && !closes) {
+      form.requiresAuth = stored.requiresAuth;
+      if (stored.publishAcknowledgedAt !== undefined) form.publishAcknowledgedAt = stored.publishAcknowledgedAt;
+      if (stored.publishedById !== undefined) form.publishedById = stored.publishedById;
     }
+    config = { ...config, typeConfig: form };
   }
 
   const updated = await prisma.baseView.update({
     where: { id: viewId },
     data: {
       name: patch.name,
-      config: patch.config as unknown as object,
+      config: config as unknown as object,
       privacy: patch.privacy,
     },
   });
@@ -280,6 +314,16 @@ export async function publishForm(
     return { error: "VALIDATION", message: "View is not a form" };
   }
 
+  const refusal = await publicFormRefusal(prisma, existing.sourceId, userId);
+  if (refusal) return refusal;
+
+  // Public already: somebody takes it over. The address stays.
+  if (config.typeConfig.requiresAuth === false && config.typeConfig.token) {
+    config.typeConfig.publishedById = userId;
+    await prisma.baseView.update({ where: { id: viewId }, data: { config: config as unknown as object } });
+    return { data: { token: config.typeConfig.token } };
+  }
+
   // Re-validate before going live. A form whose identifier was left dangling by
   // an earlier edit would otherwise refuse every submission the moment it became
   // public — a failure only strangers would ever see.
@@ -293,11 +337,11 @@ export async function publishForm(
   const ctErr = await validateFormContentType(prisma, existing.sourceId, config.typeConfig);
   if (ctErr) return { error: "VALIDATION", message: ctErr };
 
-  const { randomBytes } = await import("crypto");
-  const token = config.typeConfig.token ?? randomBytes(24).toString("base64url");
+  const token = config.typeConfig.token ?? (await newFormToken());
   config.typeConfig.token = token;
   config.typeConfig.requiresAuth = false;
   config.typeConfig.publishAcknowledgedAt = new Date().toISOString();
+  config.typeConfig.publishedById = userId;
 
   await prisma.baseView.update({
     where: { id: viewId },
@@ -389,10 +433,7 @@ export async function unpublishForm(
     return { error: "VALIDATION", message: "View is not a form" };
   }
 
-  const { randomBytes } = await import("crypto");
-  config.typeConfig.requiresAuth = true;
-  config.typeConfig.token = randomBytes(24).toString("base64url");
-  delete config.typeConfig.publishAcknowledgedAt;
+  config.typeConfig = { ...closedForm(config.typeConfig), token: await newFormToken() };
 
   await prisma.baseView.update({
     where: { id: viewId },
@@ -422,6 +463,8 @@ export async function listPublishedForms(
       publishedAt: string | null;
       submissionCount: number;
       token: string;
+      /** Why it takes no answers at the moment (spec 088). */
+      stopped: Stopped | null;
     }>
   >
 > {
@@ -456,10 +499,16 @@ export async function listPublishedForms(
   });
   const countByView = new Map(counts.map((c) => [c.sourceEntityId, c._count._all]));
 
+  const makers = new Map(
+    live.map((r) => [r.id, { tableId: r.sourceId, makerId: makerOfForm(r, formOf(r.config) ?? {}) }]),
+  );
+  const stopped = await stoppedMakers(prisma, [...makers.values()]);
+
   return {
     data: live.map((r) => {
       const tc = (r.config as { typeConfig: { token: string; publishAcknowledgedAt?: string } })
         .typeConfig;
+      const maker = makers.get(r.id);
       const space = spaceByTable.get(r.sourceId);
       return {
         viewId: r.id,
@@ -469,6 +518,7 @@ export async function listPublishedForms(
         publishedAt: tc.publishAcknowledgedAt ?? null,
         submissionCount: countByView.get(r.id) ?? 0,
         token: tc.token,
+        stopped: (maker && stopped.get(maker)) ?? null,
       };
     }),
   };
@@ -488,6 +538,9 @@ export async function duplicateView(
   });
   if (!existing) return { error: "NOT_FOUND", message: "View not found" };
 
+  const form = formOf(existing.config);
+  const config = form ? { ...(existing.config as object), typeConfig: closedForm(form) } : existing.config;
+
   const copy = await prisma.baseView.create({
     data: {
       workspaceId: existing.workspaceId,
@@ -495,7 +548,7 @@ export async function duplicateView(
       sourceId: existing.sourceId,
       name: `${existing.name} (copy)`,
       type: existing.type,
-      config: existing.config as unknown as object,
+      config: config as unknown as object,
       privacy: "private",
       createdById: userId,
     },
@@ -507,17 +560,14 @@ export async function deleteView(
   prisma: PrismaClient,
   viewId: string,
   userId: string,
-  userRole: string,
 ): Promise<ServiceResult<{ viewId: string; workspaceId: string; privacy: string; createdById: string }>> {
   const existing = await prisma.baseView.findFirst({
     where: { id: viewId, deletedAt: null },
   });
   if (!existing) return { error: "NOT_FOUND", message: "View not found" };
 
-  const isCreator = existing.createdById === userId;
-  const isAdmin = userRole === "OWNER" || userRole === "ADMIN";
-  if (!isCreator && !isAdmin) {
-    return { error: "FORBIDDEN", message: "Only the creator or a workspace admin can delete this view" };
+  if (existing.createdById !== userId && !(await isAdministrator(prisma, { workspaceId: existing.workspaceId, userId }))) {
+    return { error: "FORBIDDEN", message: "Only the creator, an owner or an admin can delete this view" };
   }
 
   await prisma.baseView.update({
@@ -544,6 +594,10 @@ export async function restoreView(
   if (row.createdById !== userId) return { error: "FORBIDDEN", message: "Only the creator can restore" };
   const cutoff = new Date(Date.now() - 30 * 86400_000);
   if (row.deletedAt < cutoff) return { error: "EXPIRED", message: "Recovery window expired" };
+  if (formOf(row.config)?.requiresAuth === false) {
+    const refusal = await publicFormRefusal(prisma, row.sourceId, userId);
+    if (refusal) return refusal;
+  }
   const updated = await prisma.baseView.update({
     where: { id: viewId },
     data: { deletedAt: null },

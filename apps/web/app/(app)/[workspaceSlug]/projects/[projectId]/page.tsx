@@ -26,7 +26,8 @@ import { BucketPicker } from "../../../../../src/components/buckets/BucketPicker
 import { Markdown } from "../../../../../src/components/ui/Markdown";
 import { useCompanySlug } from "../../../../../src/hooks/useCompanySlug";
 import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
-import { useViewOnly } from "../../../../../src/components/access/ViewOnly";
+import { useGuest } from "../../../../../src/components/access/ViewOnly";
+import { useMayOpenProjectSettings } from "../../../../../src/hooks/useProjectPeople";
 
 type Project = {
   id: string;
@@ -74,7 +75,8 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
   const { data: tasks = [] } = useProjectTasks(params.projectId, { includeSubtasks: true });
   const { data: sections = [] } = useSections(params.projectId);
   const [wizardOpen, setWizardOpen] = useState(false);
-  const isViewOnly = useViewOnly();
+  const isGuest = useGuest();
+  const mayOpenSettings = useMayOpenProjectSettings(params.projectId, project) !== false;
   const { hasCapability } = useMyCapabilities(project?.workspaceId);
   const settingsHref = `${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`;
 
@@ -138,7 +140,7 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                       )}
                     </>
                   );
-                  return isViewOnly ? (
+                  return !mayOpenSettings ? (
                     <span className={look} title={title}>{dates}</span>
                   ) : (
                     <Link href={settingsHref} className={`${look} ${overrun ? "hover:bg-danger/15" : "hover:text-text"}`} title={title}>
@@ -164,7 +166,7 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                 <Workflow size={14} />
                 View process
               </Link>
-            ) : !isViewOnly && hasCapability("manage_processes") && (
+            ) : !isGuest && hasCapability("manage_processes") && (
               <button
                 onClick={() => setWizardOpen(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-text-muted hover:text-text border border-border rounded-lg hover:bg-surface-2 transition-colors"
@@ -173,7 +175,7 @@ export default function ProjectHomePage(props: { params: Promise<{ workspaceSlug
                 Mark as process
               </button>
             )}
-            {!isViewOnly && (
+            {mayOpenSettings && (
               <Link
                 href={settingsHref}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-text-muted hover:text-text border border-border rounded-lg hover:bg-surface-2 transition-colors"

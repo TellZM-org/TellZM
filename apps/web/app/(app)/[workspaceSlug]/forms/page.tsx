@@ -8,6 +8,7 @@ import { useMe, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import { useForms, useCreateForm, useDeleteForm } from "../../../../src/hooks/useForms";
 import type { FormFieldType } from "@axon/shared-types";
+import { withAccess } from "../../../../src/components/access/withAccess";
 
 type FormSummary = {
   createdById?: string | null;
@@ -21,7 +22,7 @@ type FormSummary = {
   updatedAt: string;
 };
 
-export default function FormsPage() {
+function FormsPage() {
   const params = useParams();
   const router = useRouter();
   const { data: ws } = useWorkspaceBySlug(params?.workspaceSlug as string);
@@ -169,3 +170,5 @@ export default function FormsPage() {
     </div>
   );
 }
+
+export default withAccess({ capability: "view_forms" }, FormsPage);

@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { BaseField, FieldValue, ProjectedRecord } from "@axon/shared-types";
+import { hasCapability } from "../../permission-resolver.service.js";
 import { evaluateLeafInMemory } from "../in-memory-filter.js";
 import type { SystemTableAdapter, SystemListOpts, SystemGetOpts } from "./types.js";
 
@@ -64,12 +65,8 @@ export const routineRunsAdapter: SystemTableAdapter = {
   getFields: () => RUN_FIELDS,
 
   async list(prisma: PrismaClient, opts: SystemListOpts) {
-    // Permission: restrict to routines whose workspace the user is a member of.
-    const membership = await prisma.workspaceMember.findFirst({
-      where: { workspaceId: opts.workspaceId, userId: opts.userId, isActive: true, workspace: { deletedAt: null } },
-      select: { id: true },
-    });
-    if (!membership) return { items: [], nextCursor: null };
+    // The right needs an active membership of the workspace.
+    if (!(await hasCapability(prisma, opts.userId, opts.workspaceId, "view_routines"))) return { items: [], nextCursor: null };
 
     const limit = Math.min(opts.limit * 2, 500);
     const runs = await prisma.routineRun.findMany({
@@ -101,11 +98,7 @@ export const routineRunsAdapter: SystemTableAdapter = {
   },
 
   async get(prisma: PrismaClient, opts: SystemGetOpts) {
-    const membership = await prisma.workspaceMember.findFirst({
-      where: { workspaceId: opts.workspaceId, userId: opts.userId, isActive: true, workspace: { deletedAt: null } },
-      select: { id: true },
-    });
-    if (!membership) return null;
+    if (!(await hasCapability(prisma, opts.userId, opts.workspaceId, "view_routines"))) return null;
     const run = await prisma.routineRun.findFirst({
       where: {
         id: opts.recordId,

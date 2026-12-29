@@ -4,19 +4,20 @@ import { PERMISSION_LEVEL_ORDER } from "@axon/shared-types";
 type PermissionResourceType = "WORKSPACE" | "PROJECT" | "TEAM" | "ROUTINE" | "TEMPLATE" | "WORKFLOW" | "INTEGRATION";
 type PermissionLevel = "NONE" | "VIEW" | "CREATE" | "EDIT" | "DELETE" | "MANAGE";
 
-// Role → default permission levels per resource type. Exported for tests that need a role with less access to projects.
+// What the type of a membership gives per resource type. Changing something is a right of the role, asked by the service
+// (spec 088), so these levels only say who sees it: everybody but guests. Exported for tests that need less access to projects.
 export const ROLE_DEFAULTS: Record<string, Record<string, PermissionLevel>> = {
   OWNER: {
     WORKSPACE: "MANAGE", PROJECT: "MANAGE", TEAM: "MANAGE",
     ROUTINE: "MANAGE", TEMPLATE: "MANAGE", WORKFLOW: "MANAGE", INTEGRATION: "MANAGE",
   },
   ADMIN: {
-    WORKSPACE: "MANAGE", PROJECT: "MANAGE", TEAM: "MANAGE",
-    ROUTINE: "MANAGE", TEMPLATE: "MANAGE", WORKFLOW: "MANAGE", INTEGRATION: "MANAGE",
+    WORKSPACE: "VIEW", PROJECT: "VIEW", TEAM: "VIEW",
+    ROUTINE: "VIEW", TEMPLATE: "VIEW", WORKFLOW: "VIEW", INTEGRATION: "VIEW",
   },
   MEMBER: {
-    WORKSPACE: "VIEW", PROJECT: "EDIT", TEAM: "VIEW",
-    ROUTINE: "EDIT", TEMPLATE: "EDIT", WORKFLOW: "EDIT", INTEGRATION: "VIEW",
+    WORKSPACE: "VIEW", PROJECT: "VIEW", TEAM: "VIEW",
+    ROUTINE: "VIEW", TEMPLATE: "VIEW", WORKFLOW: "VIEW", INTEGRATION: "VIEW",
   },
   GUEST: {
     WORKSPACE: "NONE", PROJECT: "VIEW", TEAM: "NONE",

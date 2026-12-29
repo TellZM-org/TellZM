@@ -140,7 +140,8 @@ export async function closedProjectWorld() {
   await prisma.projectLink.create({ data: { parentProjectId: a.projectId, childProjectId: c.projectId, linkType: "MANUAL" } });
 
   // Things of the workspace that name projects. Their own names are no secret.
-  const wiki = await prisma.wiki.create({ data: { workspaceId, name: "Handbook", homePageId: a.pageId, createdById: owner } });
+  // Lena made the wiki, so that a closed page is the only reason to refuse her something in it.
+  const wiki = await prisma.wiki.create({ data: { workspaceId, name: "Handbook", homePageId: a.pageId, createdById: lena.id } });
   for (const things of [a, b]) await prisma.wikiPage.create({ data: { wikiId: wiki.id, pageId: things.subPageId } });
   const workflow = await prisma.workflow.create({ data: { workspaceId, projectId: b.projectId, name: "Reminder", createdById: owner, ownerId: owner } });
   const wfRule = await prisma.workflowRule.create({

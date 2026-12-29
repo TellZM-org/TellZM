@@ -4,12 +4,12 @@ import { assigneeRefusal, insertTaskRow, moveTask, updateTask } from "../../../s
 import { publishTaskChange } from "../../../services/task-events.js";
 import { reportError } from "../../instrument.js";
 import { openProject, openTask } from "../../../services/project-access/index.js";
-import { decideScopedAccess, getCapabilityScope } from "../../../services/permission-resolver.service.js";
+import { getCapabilityScope } from "../../../services/permission-resolver.service.js";
 import { listProjectStatuses } from "../../../services/project.service.js";
 import { computeAppendSortOrder } from "../../sort-order.js";
 import { isActiveWorkspaceMember } from "../../workspace-guard.js";
 import type { AssigneeTarget } from "./config-schemas.js";
-import type { ApprovedAuthority } from "../../../services/workflow/approved-authority.js";
+import { unlessApproved, type ApprovedAuthority } from "../../../services/workflow/approved-authority.js";
 import type { ActionRunContext, Authority, OwnerContext, StepOutcome } from "./registry.js";
 
 // Shared by the task action modules (spec 080, T039, R6). The owner's authority is checked in
@@ -48,39 +48,32 @@ export async function ownerSeesProject(owner: OwnerContext, projectId: string): 
   return !("error" in opened) && opened.project.workspaceId === owner.workspaceId;
 }
 
-/**
- * Whether the owner may create a task in the project, checked when the step runs (not only at
- * authority): the owner sees the project, and holds create_tasks at a scope that covers a task the
- * owner creates. The scope is the project's, not the creator of any other task (point 5).
- */
+/** Whether the owner may create a task in the project, checked when the step runs (not only at authority). */
 export async function ownerCanCreateInProject(
   owner: OwnerContext,
   projectId: string,
   approved?: ApprovedAuthority,
 ): Promise<boolean> {
-  if (!(await ownerSeesProject(owner, projectId))) return false;
-  // Under approved authority (T088) the owner's create_tasks scope is not checked: an admin approved the step.
-  // Seeing the project (membership) is still checked above.
-  if (approved !== undefined) return true;
-  const decision = await decideScopedAccess(owner.prisma, owner.ownerId, owner.workspaceId, "create_tasks", [owner.ownerId]);
-  return decision === "allowed";
+  const opened = await openProject(owner.prisma, projectId, owner.ownerId, unlessApproved("create_tasks", approved));
+  return !("error" in opened) && opened.project.workspaceId === owner.workspaceId;
 }
 
 /**
- * The item task, when the owner's scope for `capability` covers it. Under approved authority (T088) the
- * scope is not checked, because an admin approved the step; the task itself is still the event's item.
+ * The item task, when the owner may change it: the same question every other way to a task asks (spec 088). Under
+ * approved authority (T088) the right is not asked, because an admin approved the step.
  */
-export async function itemTaskFor(
-  ctx: ActionRunContext,
-  capability: string,
-  reason: string = CANNOT_CHANGE_THIS_TASK,
-): Promise<Prepared<Task>> {
+export async function itemTaskFor(ctx: ActionRunContext): Promise<Prepared<Task>> {
   const task = ctx.context.task;
   if (task === undefined) return { ok: false, outcome: failed(NO_TASK) };
   if (ctx.approvedAuthority !== undefined) return { ok: true, value: task };
-  const decision = await decideScopedAccess(ctx.prisma, ctx.ownerId, ctx.workspaceId, capability, [task.creatorId]);
-  if (decision !== "allowed") return { ok: false, outcome: failed(reason) };
+  const opened = await openTask(ctx.prisma, task.id, ctx.ownerId, "edit_tasks");
+  if ("error" in opened) return { ok: false, outcome: serviceFailure(opened.error) };
   return { ok: true, value: task };
+}
+
+/** What a service is told about the step: the workflow it comes from, and that an admin approved it. */
+export function writeOptions(ctx: ActionRunContext) {
+  return { source: ctx.source, ...(ctx.approvedAuthority === undefined ? {} : { authority: ctx.approvedAuthority }) };
 }
 
 /**
@@ -188,13 +181,13 @@ export async function applyTaskUpdate(
   dry: boolean,
   prepare: (task: Task) => Promise<Prepared<TaskUpdate>>,
 ): Promise<StepOutcome> {
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   const update = await prepare(found.value);
   if (!update.ok) return update.outcome;
   const taskId = found.value.id;
   if (dry) return dryRunOutcome({ taskId, ...update.value.details });
-  const result = await updateTask(ctx.prisma, taskId, ctx.ownerId, update.value.data, { source: ctx.source });
+  const result = await updateTask(ctx.prisma, taskId, ctx.ownerId, update.value.data, writeOptions(ctx));
   if ("error" in result) return serviceFailure(result.error);
   return { status: "succeeded", details: { taskId, ...update.value.details }, chainStopped: result.publish.chainStopped };
 }
@@ -205,7 +198,7 @@ export async function applyTaskMove(
   dry: boolean,
   prepare: (task: Task) => Promise<Prepared<{ data: MoveTaskInput; details: Record<string, unknown> }>>,
 ): Promise<StepOutcome> {
-  const found = await itemTaskFor(ctx, "edit_tasks");
+  const found = await itemTaskFor(ctx);
   if (!found.ok) return found.outcome;
   // A task that is open only because it is assigned to the owner stays where it is.
   if (!(await ownerSeesProject(ctx, found.value.projectId))) return failed(CANNOT_CHANGE_THIS_TASK);
@@ -213,7 +206,7 @@ export async function applyTaskMove(
   if (!move.ok) return move.outcome;
   const taskId = found.value.id;
   if (dry) return dryRunOutcome({ taskId, ...move.value.details });
-  const result = await moveTask(ctx.prisma, taskId, ctx.ownerId, move.value.data, { source: ctx.source });
+  const result = await moveTask(ctx.prisma, taskId, ctx.ownerId, move.value.data, writeOptions(ctx));
   if ("error" in result) return serviceFailure(result.error);
   return { status: "succeeded", details: { taskId, ...move.value.details }, chainStopped: result.publish.chainStopped };
 }
@@ -254,8 +247,8 @@ export async function createOnce(
   // (createTask itself is unchanged; this is its write-side core, run inside the step's transaction.)
   const access =
     input.parentTaskId === undefined
-      ? await openProject(ctx.prisma, input.projectId, ctx.ownerId, "change")
-      : await openTask(ctx.prisma, input.parentTaskId, ctx.ownerId, "change");
+      ? await openProject(ctx.prisma, input.projectId, ctx.ownerId, unlessApproved("create_tasks", ctx.approvedAuthority))
+      : await openTask(ctx.prisma, input.parentTaskId, ctx.ownerId, unlessApproved("create_tasks", ctx.approvedAuthority));
   if ("error" in access) return failed(CANNOT_CREATE_HERE);
   if (dry) return dryRunOutcome(details);
 

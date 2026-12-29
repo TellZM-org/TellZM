@@ -5,8 +5,8 @@
 // deleteComponent — cascade-delete via the FK on AppWire.sourceComponentId / targetComponentId
 // reorderComponents — bulk re-order
 //
-// Validates per-kind that the primitive id resolves to an existing record in
-// the workspace. Bumps `app.designVersion` on structural changes.
+// A primitive must exist in the workspace and be open to the person who adds it
+// (part-rights.ts). Bumps `app.designVersion` on structural changes.
 
 import type { MemberRole, PrismaClient } from "@prisma/client";
 import type {
@@ -19,6 +19,8 @@ import { canEditApp, canViewApp } from "./permissions.js";
 import { emitAppEvent } from "./socket-emit.js";
 import type { SocketService } from "../../lib/socket-service.js";
 import { appReader, CLOSED_REFUSED, mayAddPart, openParts, partsOfComponent, seenComponent, type AppReader, type SeenComponent } from "./parts.js";
+
+const APP_COMPONENT_KINDS: ReadonlySet<string> = new Set<AppComponentKind>(["FORM", "PROJECT", "PROCESS", "SUB_CALENDAR", "WORKFLOW", "PAGE"]);
 
 export type CallerCtx = { userId: string; role: MemberRole };
 
@@ -99,40 +101,6 @@ async function loadAppForEdit(
 }
 
 // ---------------------------------------------------------------------------
-// Primitive existence + workspace check
-// ---------------------------------------------------------------------------
-
-async function verifyPrimitiveInWorkspace(
-  prisma: PrismaClient,
-  kind: AppComponentKind,
-  primitiveId: string,
-  workspaceId: string,
-  userId: string,
-): Promise<boolean> {
-  switch (kind) {
-    case "FORM": {
-      const r = await prisma.form.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      return !!r && !r.deletedAt && r.workspaceId === workspaceId;
-    }
-    case "PROJECT":
-    case "PAGE":
-      return mayAddPart(prisma, userId, workspaceId, { kind, id: primitiveId });
-    case "PROCESS": {
-      const r = await prisma.formProcessTemplate.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, status: true } });
-      return !!r && r.workspaceId === workspaceId;
-    }
-    case "SUB_CALENDAR": {
-      const r = await prisma.subCalendar.findUnique({ where: { id: primitiveId }, select: { workspaceId: true, deletedAt: true } });
-      return !!r && !r.deletedAt && r.workspaceId === workspaceId;
-    }
-    case "WORKFLOW": {
-      const r = await prisma.workflow.findUnique({ where: { id: primitiveId }, select: { workspaceId: true } });
-      return !!r && r.workspaceId === workspaceId;
-    }
-  }
-}
-
-// ---------------------------------------------------------------------------
 // List (read)
 // ---------------------------------------------------------------------------
 
@@ -169,12 +137,15 @@ export async function addComponent(
   if (label.length < 1 || label.length > 80) {
     return { ok: false, error: { code: "VALIDATION_ERROR", message: "label must be 1-80 chars" } };
   }
+  if (!APP_COMPONENT_KINDS.has(input.kind)) {
+    return { ok: false, error: { code: "VALIDATION_ERROR", message: `kind '${String(input.kind)}' is not a kind of component` } };
+  }
   if (!input.primitiveId || typeof input.primitiveId !== "string") {
     return { ok: false, error: { code: "VALIDATION_ERROR", message: "primitiveId required" } };
   }
 
-  const exists = await verifyPrimitiveInWorkspace(prisma, input.kind, input.primitiveId, workspaceId, caller.userId);
-  if (!exists) {
+  const reader = await appReader(prisma, caller.userId, workspaceId);
+  if (!(await mayAddPart(prisma, reader, { kind: input.kind, id: input.primitiveId }))) {
     return {
       ok: false,
       error: {

@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
+import { unlessApproved, type ApprovedAuthority } from "./workflow/approved-authority.js";
 import type { CreateTagInput } from "@axon/shared-types";
 import { randomUUID } from "node:crypto";
+import { getCapabilityScope } from "./permission-resolver.service.js";
 import { openTask } from "./project-access/index.js";
 import { evaluateRulesForItem } from "./bucket.service.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
@@ -14,6 +16,8 @@ import type { ActionSource } from "../lib/workflow/actions/registry.js";
  */
 export type TagWriteOptions = {
   source?: ActionSource;
+  /** An admin approved the workflow step (spec 080). */
+  authority?: ApprovedAuthority;
 };
 
 export async function listTags(prisma: PrismaClient, workspaceId: string, userId: string) {
@@ -57,6 +61,10 @@ export async function deleteTag(prisma: PrismaClient, tagId: string, userId: str
   });
   if (!member) return { error: "FORBIDDEN" as const, message: "Not a workspace member" };
   if (member.role === "GUEST") return GUEST_REFUSED;
+  // It leaves every task that has it, of everybody.
+  if ((await getCapabilityScope(prisma, userId, tag.workspaceId, "edit_tasks")) !== "workspace") {
+    return { error: "FORBIDDEN" as const, message: "Your role does not include editing everybody's tasks, and this tag is on them." };
+  }
 
   await prisma.$transaction([
     prisma.taskTag.deleteMany({ where: { tagId } }),
@@ -72,7 +80,7 @@ export async function addTagToTask(
   userId: string,
   opts: TagWriteOptions = {},
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, unlessApproved("edit_tasks", opts.authority));
   if ("error" in access) return access;
 
   // The tag must live in the task's workspace — attaching a tag across
@@ -136,7 +144,7 @@ export async function removeTagFromTask(
   userId: string,
   opts: TagWriteOptions = {},
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, unlessApproved("edit_tasks", opts.authority));
   if ("error" in access) return access;
 
   const existed = await prisma.taskTag.findUnique({ where: { taskId_tagId: { taskId, tagId } } });

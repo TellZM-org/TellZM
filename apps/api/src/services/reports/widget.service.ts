@@ -1,6 +1,7 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
 import type { CreateWidgetInput, UpdateWidgetInput, BatchLayoutInput } from "@axon/shared-types";
 import type { BelongsFn } from "../../lib/workspace-guard.js";
+import { decideScopedAccess } from "../permission-resolver.service.js";
 
 async function verifyReportAccess(prisma: PrismaClient, reportId: string, userId: string) {
   const report = await prisma.report.findUnique({
@@ -16,8 +17,9 @@ async function verifyReportAccess(prisma: PrismaClient, reportId: string, userId
     },
   });
   if (!member) return null;
-  const canEdit = report.createdById === userId || member.role === "OWNER" || member.role === "ADMIN";
-  return { report, canEdit };
+  // The same rule as for the report itself (`verifyCanEdit` in report.service.ts).
+  const decision = await decideScopedAccess(prisma, userId, report.workspaceId, "manage_reports", [report.createdById]);
+  return { report, canEdit: decision === "allowed" };
 }
 
 export async function addWidget(

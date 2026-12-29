@@ -69,6 +69,25 @@ describe("a run about something closed to the owner", () => {
     expect(await prisma.page.count({ where: { workspaceId: w.workspaceId, title: "Copy" } })).toBe(0);
   });
 
+  it("is skipped for an answer to a form when the owner may not see the answers (spec 088)", async () => {
+    const table = await prisma.baseTable.create({ data: { workspaceId: w.workspaceId, name: "Table", createdById: w.owner } });
+    const form = await prisma.form.create({
+      data: { workspaceId: w.workspaceId, name: "Form", slug: "answers", tableId: table.id, fields: [], fieldMappings: {}, createdById: w.owner },
+    });
+    const answer = await prisma.formSubmission.create({ data: { formId: form.id, values: { name: "ZZ" }, targetType: "none", targetId: "" } });
+    const event = { type: "form.submitted", item: { kind: "submission", id: answer.id }, data: { formId: form.id, submissionId: answer.id } } as const;
+    const statusFor = async (ownerId: string) => {
+      const { ruleId } = await w.workflow(ownerId, [w.step("s1", "page.create", { title: "{{form.values.name}}" })], {
+        trigger: { type: "form.submitted", config: { formId: form.id } },
+      });
+      const result = await runRule(prisma, w.job(ruleId, event));
+      return "status" in result ? result.status : result;
+    };
+    expect(await statusFor(w.lena)).toBe("SKIPPED");
+    expect(await prisma.page.count({ where: { workspaceId: w.workspaceId } })).toBe(0);
+    expect(await statusFor(w.owner)).toBe("SUCCESS");
+  });
+
   it("a run that waited is skipped when the project was closed meanwhile", async () => {
     const task = await w.task(w.open);
     const { ruleId } = await w.workflow(w.lena, [

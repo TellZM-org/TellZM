@@ -7,6 +7,7 @@ import { publishTaskCommentEvent } from "./task-events.js";
 import { publishWorkflowEvents } from "./workflow/events.js";
 import type { ActionSource } from "../lib/workflow/actions/registry.js";
 import { mentionedUserIdsOf } from "./comment-body.js";
+import { PERSON } from "../lib/person-select.js";
 
 /**
  * Who made a comment, when a workflow action made it (spec 080, R6). No source means a person or an
@@ -18,7 +19,7 @@ export type CommentWriteOptions = {
 };
 
 const COMMENT_INCLUDE = {
-  author: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  author: { select: PERSON },
 } satisfies Prisma.CommentInclude;
 
 export async function listComments(prisma: PrismaClient, taskId: string, userId: string) {
@@ -41,7 +42,7 @@ export async function createComment(
   body: Prisma.InputJsonValue,
   opts: CommentWriteOptions = {},
 ) {
-  const access = await openTask(prisma, taskId, userId, "change");
+  const access = await openTask(prisma, taskId, userId, "take_part");
   if ("error" in access) return access;
 
   const comment = await prisma.comment.create({
@@ -95,7 +96,7 @@ export async function updateComment(
   // The author shortcut (spec 078 R5) applies only to an ACTIVE member of the
   // task's LIVE workspace. A deactivated member — or anyone the task's
   // workspace cannot see — gets the same answer a missing comment gets.
-  const access = await openTask(prisma, comment.taskId, userId, "change");
+  const access = await openTask(prisma, comment.taskId, userId, "take_part");
   if ("error" in access) return asMissing(access, "Comment not found");
   if (comment.authorId !== userId) return { error: "FORBIDDEN" as const, message: "Can only edit your own comments" };
 
@@ -135,7 +136,7 @@ export async function deleteComment(
   const comment = await prisma.comment.findUnique({ where: { id: commentId } });
   if (!comment) return { error: "NOT_FOUND" as const, message: "Comment not found" };
   // Same active-membership floor as updateComment (spec 078 R5).
-  const access = await openTask(prisma, comment.taskId, userId, "change");
+  const access = await openTask(prisma, comment.taskId, userId, "take_part");
   if ("error" in access) return asMissing(access, "Comment not found");
   if (comment.authorId !== userId) return { error: "FORBIDDEN" as const, message: "Can only delete your own comments" };
 

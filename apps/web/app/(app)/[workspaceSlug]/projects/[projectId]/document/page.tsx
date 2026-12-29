@@ -3,13 +3,12 @@
 import { use } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, FileText, Settings, Loader2 } from "lucide-react";
+import { ArrowLeft, FileText, Settings } from "lucide-react";
 import { api } from "../../../../../../src/lib/api-client";
-import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
+import { useRights } from "../../../../../../src/components/access/ViewOnly";
+import { ProjectDocumentSections } from "../../../../../../src/components/projects/ProjectDocumentSections";
 import { Markdown } from "../../../../../../src/components/ui/Markdown";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
-
-type DocSection = { key: string; title: string; content: string };
 
 type Project = {
   id: string;
@@ -20,16 +19,11 @@ type Project = {
 
 export default function ProjectDocumentPage(props: { params: Promise<{ workspaceSlug: string; projectId: string }> }) {
   const params = use(props.params);
-  const isViewOnly = useViewOnly();
+  const mayEdit = useRights().mayEditProject(params.projectId).allowed;
   const companySlug = useCompanySlug();
   const { data: project } = useQuery({
     queryKey: ["project", params.projectId],
     queryFn: () => api.get<Project>(`/projects/${params.projectId}`),
-  });
-
-  const { data, isLoading } = useQuery({
-    queryKey: ["project-document", params.projectId],
-    queryFn: () => api.get<{ sections: DocSection[] }>(`/projects/${params.projectId}/document`),
   });
 
   return (
@@ -42,7 +36,7 @@ export default function ProjectDocumentPage(props: { params: Promise<{ workspace
           >
             <ArrowLeft size={12} /> Project home
           </Link>
-          {!isViewOnly && (
+          {mayEdit && (
             <Link
               href={`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects/${params.projectId}/settings`}
               className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text border border-border rounded-md px-2 py-1"
@@ -67,30 +61,7 @@ export default function ProjectDocumentPage(props: { params: Promise<{ workspace
           </div>
         </header>
 
-        {isLoading || !data ? (
-          <div className="flex items-center justify-center py-12 text-sm text-text-muted">
-            <Loader2 className="animate-spin mr-2" size={14} /> Loading document…
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {data.sections.map((s) => (
-              <section key={s.key} className="border border-border rounded-lg bg-surface">
-                <h2 className="px-5 py-3 text-sm font-semibold text-text border-b border-border">
-                  {s.title}
-                </h2>
-                <div className="px-5 py-4">
-                  {s.content.trim() === "" ? (
-                    <p className="text-xs italic text-text-muted">
-                      Empty — fill in this section from project settings.
-                    </p>
-                  ) : (
-                    <Markdown source={s.content} />
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
-        )}
+        <ProjectDocumentSections projectId={params.projectId} />
       </div>
     </div>
   );

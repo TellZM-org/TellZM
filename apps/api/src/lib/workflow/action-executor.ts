@@ -83,9 +83,9 @@ function notInWorkspace(type: string, what: string): ActionResult {
   };
 }
 
-/** A project the config names: of the rule's workspace, and one the actor can open (spec 086). */
-async function projectOpenToActor(prisma: PrismaClient, projectId: string, context: ExecutorContext): Promise<boolean> {
-  const opened = await openProject(prisma, projectId, context.actor.id, "change");
+/** A project the config names: of the rule's workspace, and one the actor may add tasks to (specs 086 and 088). */
+async function mayAddTasksTo(prisma: PrismaClient, projectId: string, context: ExecutorContext): Promise<boolean> {
+  const opened = await openProject(prisma, projectId, context.actor.id, "create_tasks");
   return !("error" in opened) && opened.project.workspaceId === context.workspace.id;
 }
 
@@ -113,10 +113,10 @@ async function executeStandardAction(
   if (typeof taskWorkspaceId === "string" && taskWorkspaceId !== ruleWorkspaceId) {
     return notInWorkspace(action.type, "The task");
   }
-  // Every task action but a plain create writes the task itself: the actor must be able to open it, and its project too
+  // Every task action but a plain create writes the task itself: the actor must have the right for it, and see its project
   // when the task is moved (an assigned task of a closed project stays where it is).
   if (action.type.startsWith("task.") && action.type !== "task.create" && taskId) {
-    const opened = await openTask(prisma, taskId, context.actor.id, "change");
+    const opened = await openTask(prisma, taskId, context.actor.id, action.type === "task.create_subtask" ? "create_tasks" : "edit_tasks");
     const moves = action.type === "task.move_section" || action.type === "task.move_project";
     if ("error" in opened || (moves && opened.via !== "project")) return notInWorkspace(action.type, "The task");
   }
@@ -206,7 +206,7 @@ async function executeStandardAction(
       if (workspaceId && workspaceId !== ruleWorkspaceId) {
         return notInWorkspace(action.type, "The target workspace");
       }
-      if (!projectId || !(await projectOpenToActor(prisma, projectId, context))) {
+      if (!projectId || !(await mayAddTasksTo(prisma, projectId, context))) {
         return notInWorkspace(action.type, "The project");
       }
       const updateData: Record<string, unknown> = { projectId };
@@ -230,7 +230,7 @@ async function executeStandardAction(
         return notInWorkspace(action.type, "The target workspace");
       }
       const workspaceId = ruleWorkspaceId;
-      if (!projectId || !(await projectOpenToActor(prisma, projectId, context))) {
+      if (!projectId || !(await mayAddTasksTo(prisma, projectId, context))) {
         return notInWorkspace(action.type, "The project");
       }
       const newTaskSectionId = config["sectionId"] as string | undefined;

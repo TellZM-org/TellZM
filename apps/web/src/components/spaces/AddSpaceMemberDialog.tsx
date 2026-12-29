@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Search, UserPlus, Users, Loader2, AlertTriangle } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 import { useTeams } from "../../hooks/useTeams";
 import { useSetSpaceRole } from "../../hooks/useSpaces";
@@ -154,10 +155,10 @@ export function AddSpaceMemberDialog({ workspaceId, spaceId, existing, open, onC
                           className="w-full flex items-center gap-2 px-2 py-1.5 text-xs rounded-md hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <div className="w-6 h-6 rounded-full bg-accent/20 flex items-center justify-center text-accent text-[10px] font-bold shrink-0">
-                            {(m.user.name ?? m.user.email)[0]?.toUpperCase()}
+                            {personName(m.user)[0]?.toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0 text-left">
-                            <div className="text-text truncate">{m.user.name ?? m.user.email}</div>
+                            <div className="text-text truncate">{personName(m.user)}</div>
                             {m.user.name && <div className="text-[10px] text-text-muted truncate">{m.user.email}</div>}
                           </div>
                         </button>

@@ -12,6 +12,8 @@ import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, FileEdit, Loader2 } from "lucide-react";
 import { api } from "../../../../../src/lib/api-client";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { NO_DRAFTS } from "../../../../../src/lib/right-reasons";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 
 type DraftListItem = {
@@ -40,10 +42,12 @@ export default function DraftsListPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
 
+  const { isSuccess, hasCapability } = useMyCapabilities(workspace?.id);
+  const mayStart = hasCapability("trigger_processes");
   const { data: drafts, isLoading } = useQuery({
     queryKey: ["drafts", workspace?.id],
     queryFn: () => api.get<DraftListItem[]>(`/workspaces/${workspace!.id}/drafts`),
-    enabled: !!workspace?.id,
+    enabled: !!workspace?.id && isSuccess && mayStart,
   });
 
   const items = drafts ?? [];
@@ -68,7 +72,9 @@ export default function DraftsListPage() {
       </div>
 
       <div className="max-w-5xl mx-auto px-6 py-6">
-        {isLoading ? (
+        {isSuccess && !mayStart ? (
+          <p role="note" className="text-sm text-text-muted">{NO_DRAFTS}</p>
+        ) : isLoading ? (
           <div className="flex items-center gap-2 text-text-muted text-sm">
             <Loader2 size={14} className="animate-spin" /> Loading drafts…
           </div>

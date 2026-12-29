@@ -77,11 +77,11 @@ async function ended(client: ClientSocket): Promise<boolean> {
   return !client.connected;
 }
 
-async function membership(): Promise<{ workspaceId: string; memberId: string; userId: string }> {
+async function membership(): Promise<{ workspaceId: string; memberId: string; userId: string; actorId: string }> {
   const workspaceId = world.a.workspace.id;
   const userId = world.a.member.id;
   const row = await prisma.workspaceMember.findUniqueOrThrow({ where: { workspaceId_userId: { workspaceId, userId } } });
-  return { workspaceId, memberId: row.id, userId };
+  return { workspaceId, memberId: row.id, userId, actorId: world.a.owner.id };
 }
 
 describe("losing one workspace", () => {

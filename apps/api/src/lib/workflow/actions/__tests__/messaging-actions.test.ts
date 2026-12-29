@@ -314,7 +314,7 @@ describe("webhook.deliver", () => {
     expect(result).toMatchObject({ status: "succeeded" });
     expect(spies.webhooks.add).toHaveBeenCalledWith(
       "deliver-webhook",
-      { endpointId, workspaceId: seed.workspaceId, payload: { a: 1 } },
+      { endpointId, workspaceId: seed.workspaceId, addressHash: expect.any(String), payload: { a: 1 } },
       { jobId: workflowJobId("webhook", seed.runId, "hook") },
     );
     const data = spies.webhooks.add.mock.calls[0]?.[1] as { payload: unknown };

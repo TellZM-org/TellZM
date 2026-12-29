@@ -1,10 +1,11 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { MemberRole, Prisma, PrismaClient } from "@prisma/client";
 import type {
   TeamDashboardDTO,
   TeamAnalyticsDTO,
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver } from "../lib/workspace-guard.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { getProjectAccess, openTask, taskWhere, type ProjectAccess } from "./project-access/index.js";
 import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.service.js";
 
@@ -13,7 +14,7 @@ import { getVisiblePeople, seesPerson, withoutAddress } from "./visible-people.s
 async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: string) {
   const team = await prisma.team.findUnique({
     where: { id: teamId },
-    select: { id: true, workspaceId: true },
+    select: { id: true, workspaceId: true, leadId: true },
   });
   if (!team) return null;
   const member = await prisma.workspaceMember.findUnique({
@@ -30,6 +31,15 @@ async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: st
 /** A team's figures hold the projects open to the reader (spec 086), the same ones in every number. */
 function tasksIn(projects: ProjectAccess, ...and: Prisma.TaskWhereInput[]): Prisma.TaskWhereInput {
   return taskWhere(projects, { assigned: false }, { deletedAt: null }, ...and);
+}
+
+/** The lead of the team and whoever manages teams. A guest changes nothing, also as a lead. */
+async function mayPin(prisma: PrismaClient, { team, member }: { team: { id: string; workspaceId: string; leadId: string | null }; member: { userId: string; role: MemberRole } }): Promise<boolean> {
+  const { userId } = member;
+  if ((await refuseWithoutRight(prisma, { workspaceId: team.workspaceId, userId }, "manage_teams")) === null) return true;
+  if (member.role === "GUEST") return false;
+  if (team.leadId === userId) return true;
+  return (await prisma.teamMember.count({ where: { teamId: team.id, userId, role: "LEAD" } })) > 0;
 }
 
 // ─── getTeamDashboard ─────────────────────────────────────────
@@ -284,6 +294,7 @@ export async function getTeamDashboard(
       summary: { totalTasks, openTasks, inProgressTasks, doneTasks, overdueTasks },
       projectBreakdown: projectBreakdown.sort((a, b) => b.taskCount - a.taskCount),
       activity,
+      mayPin: await mayPin(prisma, access),
       pinnedTasks,
       blockers,
     },
@@ -434,20 +445,14 @@ export async function pinTask(
   // The taskId arrives in the request BODY, which the URL guard cannot see
   // (spec 078 §2 item 5): the pinned task must belong to the team's own
   // workspace. Closed, foreign and missing are one answer.
-  const task = await openTask(prisma, taskId, userId, "change");
+  const task = await openTask(prisma, taskId, userId, "take_part");
   if ("error" in task) return task;
   if (task.task.workspaceId !== access.team.workspaceId) {
     return { error: "NOT_FOUND", message: "Task not found" };
   }
 
-  // Verify lead or admin
-  if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
-    const teamMember = await prisma.teamMember.findUnique({
-      where: { teamId_userId: { teamId, userId } },
-    });
-    if (!teamMember || teamMember.role !== "LEAD") {
-      return { error: "FORBIDDEN", message: "Only team leads or admins can pin tasks" };
-    }
+  if (!(await mayPin(prisma, access))) {
+    return { error: "FORBIDDEN", message: "Only the lead of the team, or somebody who manages teams, can pin tasks" };
   }
 
   // A pin shows the task to the whole team. Being assigned to it is not enough for that (spec 086).
@@ -479,13 +484,8 @@ export async function unpinTask(
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
-  if (access.member.role !== "OWNER" && access.member.role !== "ADMIN") {
-    const teamMember = await prisma.teamMember.findUnique({
-      where: { teamId_userId: { teamId, userId } },
-    });
-    if (!teamMember || teamMember.role !== "LEAD") {
-      return { error: "FORBIDDEN", message: "Only team leads or admins can unpin tasks" };
-    }
+  if (!(await mayPin(prisma, access))) {
+    return { error: "FORBIDDEN", message: "Only the lead of the team, or somebody who manages teams, can unpin tasks" };
   }
 
   const existing = await prisma.teamPinnedTask.findUnique({

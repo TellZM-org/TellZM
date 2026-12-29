@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History, Filter, ChevronLeft, ChevronRight } from "lucide-react";
 import { CAPABILITY_SCOPES } from "@axon/shared-types";
+import { personName } from "../../lib/person-name";
 import { api, ApiError } from "../../lib/api-client";
 import { closedEntryText, isClosedEntry } from "../../lib/closed-entry";
 import { PROJECT_SCOPE_WORDS } from "../../lib/project-scope-words";
@@ -40,9 +41,17 @@ const ACTION_OPTIONS = [
   { value: "role_person_removed", label: "Person removed from role" },
   { value: "team_member_added", label: "Person added to team" },
   { value: "team_member_removed", label: "Person removed from team" },
+  { value: "team_lead_changed", label: "Lead of team changed" },
   { value: "team_deleted", label: "Team deleted" },
   { value: "project_member_added", label: "Person added to project" },
   { value: "project_member_removed", label: "Person removed from project" },
+  { value: "project_member_role_changed", label: "Role in project changed" },
+  { value: "member_invited", label: "Person invited" },
+  { value: "invite_withdrawn", label: "Invitation withdrawn" },
+  { value: "member_deactivated", label: "Member deactivated" },
+  { value: "member_reactivated", label: "Member reactivated" },
+  { value: "member_removed", label: "Member removed" },
+  { value: "member_left", label: "Member left" },
 ];
 
 function formatAction(roleAction: string | null): string {
@@ -269,11 +278,11 @@ export default function PermissionAuditLog({
                         />
                       ) : (
                         <div className="w-5 h-5 rounded-full bg-accent/20 flex items-center justify-center text-[10px] text-accent font-medium">
-                          {(entry.actor?.name ?? entry.actor?.email ?? "?").charAt(0).toUpperCase()}
+                          {personName(entry.actor).charAt(0).toUpperCase()}
                         </div>
                       )}
                       <span className="text-text text-sm truncate max-w-[140px]">
-                        {entry.actor?.name ?? entry.actor?.email ?? entry.actorId}
+                        {personName(entry.actor)}
                       </span>
                     </div>
                   </td>

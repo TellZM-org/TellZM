@@ -34,3 +34,8 @@ export function throwMcpIfPlanError(result: unknown): void {
 export function handleMcpPlanError(err: DetailedError): McpErrorEnvelope {
   return serviceErrorToMcp(err);
 }
+
+/** What a tool throws for a refused service call. A missing right is said as such, with the sentence of the service (spec 088). */
+export function toolError({ error, message = "Unknown error" }: { error?: string | undefined; message?: string | undefined }): Error {
+  return error === "FORBIDDEN" ? new McpServiceError("FORBIDDEN", message) : new Error(message);
+}

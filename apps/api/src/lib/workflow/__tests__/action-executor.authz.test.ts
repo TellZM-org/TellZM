@@ -433,7 +433,7 @@ describe("workflow action executor — ids in the action config stay inside the 
 describe("the action runs with the actor's access to projects (spec 086)", () => {
   it("a closed task and a closed target are refused like foreign ones; an assigned task is changed but not moved", async () => {
     const w = await accessWorld();
-    const lena = await w.person("Lena", { view: "own" });
+    const lena = await w.person("Lena", { view: "own", rights: { edit_tasks: "workspace", create_tasks: true } });
     const open = await w.project([lena]);
     const closed = await w.project();
     const act = async (taskId: string, type: string, config: Record<string, unknown>) =>

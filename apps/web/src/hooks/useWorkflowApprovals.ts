@@ -66,6 +66,21 @@ export function useApproveWorkflowApproval(workspaceId: string) {
   });
 }
 
+/** The owner or an admin confirms the new address they see. Changed again meanwhile (409): the page reads it anew. */
+export function useConfirmAddress(workflowId: string) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  return useMutation({
+    mutationFn: ({ endpointId, url }: { endpointId: string; url: string }) =>
+      api.post<WorkflowDetailView>(`/workflows/${workflowId}/addresses/${endpointId}/confirm`, { url }),
+    onSuccess: (detail) => qc.setQueryData(qk.workflow(workflowId), detail),
+    onError: (error) => {
+      toast("error", errorMessage(error));
+      void qc.invalidateQueries({ queryKey: qk.workflow(workflowId) });
+    },
+  });
+}
+
 export function useRejectWorkflowApproval(workspaceId: string) {
   const onError = useDecisionError(workspaceId);
   const onDecided = useDecisionSuccess(workspaceId);

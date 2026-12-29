@@ -45,7 +45,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
   // table → workspace (or the :workspaceId param where no table is addressed),
   // requires an ACTIVE membership (404 to strangers — the same body as a
   // missing id), then checks the route's right from §2a: writes are
-  // member-or-above (guests refused), table delete is workspace admin/owner.
+  // member-or-above (guests refused), table delete is for administrators.
   //
   // `except` — the restore route resolves its table in AnyState (the plugin
   // resolver 404s soft-deleted rows, so a legitimate member could never reach
@@ -61,7 +61,7 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
       rights: {
         "POST /workspaces/:workspaceId/base-tables": { minRole: "MEMBER" },
         "PATCH /base-tables/:tableId": { minRole: "MEMBER" },
-        "DELETE /base-tables/:tableId": { minRole: "ADMIN" },
+        "DELETE /base-tables/:tableId": { administrator: true },
       },
       except: ["POST /base-tables/:tableId/restore"],
     }),
@@ -145,11 +145,11 @@ export default async function baseTablesRoute(fastify: FastifyInstance) {
     "/base-tables/:tableId/restore",
     {
       // Route-level guard with the AnyState resolver — see the plugin guard's
-      // `except` note. Restore is workspace admin/owner (§2a).
+      // `except` note. Restore is for administrators (§2a).
       preHandler: workspaceGuard({
         resolvers: { tableId: resolveBaseTableAnyState },
         opens: tableInUrlOpens,
-        rights: { "POST /base-tables/:tableId/restore": { minRole: "ADMIN" } },
+        rights: { "POST /base-tables/:tableId/restore": { administrator: true } },
       }),
     },
     async (request, reply) => {

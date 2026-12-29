@@ -23,7 +23,6 @@ const ABOUT_NOTHING: Record<string, readonly [sites: number, why: string]> = {
   "services/account/account-closure.service.ts": [1, "to the administrators of the installation"],
   "services/auth/admin-auth.service.ts": [1, "one's own sign-in"],
   "services/automation-limit-notice.service.ts": [1, "a plan limit; names the automation to its owner"],
-  "services/base/base-form-view.service.ts": [1, "names the form, to the person who made it"],
   "services/form-process/notification.service.ts": [1, "names the process, not the run"],
   "services/space/space-notification.service.ts": [1, "asks the rights in the space itself"],
   "services/workflow/usage.service.ts": [2, "a plan limit; names the owner's own workflows"],

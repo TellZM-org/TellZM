@@ -24,7 +24,7 @@ import { AddTaskInlineGrouped } from "./AddTaskInlineGrouped";
 import { TaskCardGhost } from "./TaskCardGhost";
 import { kanbanCollisionDetection } from "../../lib/dnd/collisionDetection";
 import { dropPlace } from "../../lib/dnd/dropPlace";
-import { useViewOnly } from "../access/ViewOnly";
+import { useRights } from "../access/ViewOnly";
 
 type TaskRecord = Record<string, unknown>;
 
@@ -42,6 +42,7 @@ type GroupedBoardProps = {
   viewId: string;
   projectId: string;
   defaultSectionId: string | null;
+  onTaskClick?: (taskId: string) => void;
 };
 
 /** Takes a card also where no other card is. */
@@ -64,8 +65,9 @@ export function GroupedBoard({
   viewId,
   projectId,
   defaultSectionId,
+  onTaskClick,
 }: GroupedBoardProps) {
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
   const [activeTask, setActiveTask] = useState<TaskRecord | null>(null);
   const [addingTaskColumn, setAddingTaskColumn] = useState<string | null>(null);
   const [collapsedColumns, setCollapsedColumns] = useState<Set<string>>(() => {
@@ -151,10 +153,11 @@ export function GroupedBoard({
       if (targetColumnKey) {
         const cards = (groups.get(targetColumnKey) ?? []).map((t) => t["id"] as string);
         const nextTo = dropPlace(event, cards);
-        if (nextTo) moveTask.mutate({ taskId, nextTo });
-        if (config.getTaskColumn(task) === targetColumnKey) return;
-
-        const payload = config.getUpdatePayload(targetColumnKey);
+        const staysInColumn = config.getTaskColumn(task) === targetColumnKey;
+        const payload = staysInColumn ? {} : config.getUpdatePayload(targetColumnKey);
+        // Given to somebody else, the task may be out of reach at once: its place in the new column would be refused.
+        if (nextTo && rights.mayEditTask({ ...task, ...payload }).allowed) moveTask.mutate({ taskId, nextTo });
+        if (staysInColumn) return;
 
         if (groupBy.startsWith("cf_")) {
           updateFieldValue.mutate({
@@ -168,7 +171,7 @@ export function GroupedBoard({
         }
       }
     },
-    [tasks, groups, config, groupBy, moveTask, updateTask, updateFieldValue],
+    [tasks, groups, config, groupBy, moveTask, updateTask, updateFieldValue, rights],
   );
 
   const handleAddTask = useCallback(
@@ -262,7 +265,7 @@ export function GroupedBoard({
                   </span>
                 </div>
                 <div className="flex items-center gap-1">
-                  {!isViewOnly && (
+                  {rights.mayCreateTask.allowed && (
                     <button
                       onClick={() => setAddingTaskColumn(col.key)}
                       className="p-1 rounded text-text-muted hover:text-text hover:bg-surface-2 transition-colors shrink-0"
@@ -291,7 +294,7 @@ export function GroupedBoard({
                     </div>
                   )}
                   {columnTasks.map((task) => (
-                    <TaskCard key={task["id"] as string} task={task} />
+                    <TaskCard key={task["id"] as string} task={task} onClick={onTaskClick} />
                   ))}
                   {isAdding && (
                     <AddTaskInlineGrouped

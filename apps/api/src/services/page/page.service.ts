@@ -8,7 +8,7 @@ import { recordSnapshot } from "../entity-snapshot/entity-snapshot.service.js";
 import { fireAndForget } from "../../lib/fire-and-forget.js";
 import { GUEST_REFUSED, mayChangeWorkspace } from "../../lib/workspace-guard.js";
 import { getPageAccess, getProjectAccess, pageWhere, projectWhere, type PageAccess } from "../project-access/index.js";
-import { checkPageAccess } from "./page-permission.service.js";
+import { checkPageAccess, editablePageWhere } from "./page-permission.service.js";
 import { belowPage, hideClosedPlaces, isOpenProject, mayChangePagesOf, openPlace, spacePlaceRefusal } from "./page-place.js";
 import { notifyPagesAccessChanged } from "./live/access-notify.js";
 import { createBlocksRaw, updateBlockRaw } from "./page-block.service.js";
@@ -201,6 +201,8 @@ export async function listPages(
      * Used by the sidebar so users see sub-pages without per-node fetches.
      */
     includeChildren?: boolean;
+    /** Only the pages the person may edit. */
+    mayEdit?: boolean;
   },
 ): Promise<ServiceResult<{ items: PageDTO[]; nextCursor: string | null }>> {
   const member = await prisma.workspaceMember.findUnique({
@@ -221,7 +223,7 @@ export async function listPages(
   if (opts?.spaceId) where.spaceId = opts.spaceId;
 
   const pages = await prisma.page.findMany({
-    where: pageWhere(access, live, where, after, opts?.parentPageId === undefined ? {} : belowPage(access, opts.parentPageId)),
+    where: pageWhere(access, live, where, after, opts?.mayEdit ? await editablePageWhere(prisma, access, member) : {}, opts?.parentPageId === undefined ? {} : belowPage(access, opts.parentPageId)),
     include: PAGE_INCLUDE,
     // The id settles equal places, so that the next part goes on exactly after the last page of this one.
     orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }, { id: "asc" }],

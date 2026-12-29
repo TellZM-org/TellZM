@@ -80,7 +80,7 @@ export default async function pageAutomationsRoute(fastify: FastifyInstance) {
     "/pages/:pageId/automations/:automationId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await automationService.deleteAutomation(fastify.prisma, request.params.automationId);
+      const result = await automationService.deleteAutomation(fastify.prisma, request.params.automationId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },

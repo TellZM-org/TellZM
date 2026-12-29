@@ -135,7 +135,7 @@ describe("the assistant of a guest whose role lets them connect one", () => {
   ])("%s", async (tool, args) => {
     const answer = await assistant.call(tool, args());
     expect(answer.ok, answer.text).toBe(false);
-    expect(answer.text).toMatch(/insufficient permissions|cannot create/i);
+    expect(answer.text).toMatch(/insufficient permissions|cannot create|guests cannot do this/i);
     expect(await kept.changed(), "changed tables").toEqual(["WorkspaceRole"]);
   });
 });

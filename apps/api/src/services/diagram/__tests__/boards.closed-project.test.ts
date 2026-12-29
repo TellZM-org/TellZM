@@ -13,6 +13,7 @@ import {
   listEmbedsForWhiteboard,
   listLibraryWhiteboards,
   moveWhiteboardToPage,
+  promoteWhiteboardToLibrary,
   restoreWhiteboard,
   softDeleteWhiteboard,
 } from "../whiteboard.service.js";
@@ -61,6 +62,27 @@ it("a live event about a board goes to the people of its project, and to everybo
 });
 
 describe("a board on a page", () => {
+  it("goes to the library only with the right to change the project (spec 088)", async () => {
+    const page = (homePageId: string, title: string) =>
+      createWhiteboardInPage(prisma, as(w.olaf), { pageId: homePageId, title } as never);
+    const made = await page(w.a.pageId, "Taken out");
+    if (!made.ok) throw new Error(made.error.message);
+    const { id } = made.data.whiteboard;
+    await prisma.pagePermission.create({
+      data: { pageId: w.a.pageId, subjectType: "user", subjectId: w.lena.id, level: "edit", grantedById: w.olaf.id },
+    });
+    expect(await getWhiteboardAccess(prisma, w.lena.id, id)).toBe("EDIT");
+    // "own" for a project counts for those who own it; Lena is only in it.
+    const { capabilities } = await prisma.workspaceRole.findUniqueOrThrow({ where: { id: w.lena.roleId } });
+    const role = (edit_projects: string) =>
+      prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { ...(capabilities as object), edit_projects } } });
+    await role("own");
+    expect(said(await promoteWhiteboardToLibrary(prisma, as(w.lena), id))).toMatch(/^FORBIDDEN/);
+    expect((await prisma.whiteboard.findUniqueOrThrow({ where: { id } })).homePageId).toBe(w.a.pageId);
+    await role("workspace");
+    expect(said(await promoteWhiteboardToLibrary(prisma, as(w.lena), id))).toBe("ok");
+  });
+
   it("follows the page; its owner is no exception, and a library board stays as it is", async () => {
     const level = (id: string, person: { id: string }) => getWhiteboardAccess(prisma, person.id, id);
     expect([await level(onOpen, w.lena), await level(onClosed, w.lena), await level(inLibrary, w.lena)]).toEqual(["EDIT", "NONE", "EDIT"]);

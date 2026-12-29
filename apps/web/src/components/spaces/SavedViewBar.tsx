@@ -20,6 +20,9 @@ import {
   type EntryFilterState,
 } from "../../hooks/useEntryFilters";
 import { offeredViewTypes, typeConfigFor } from "./savedViewTypes";
+import { useFormPublishing } from "../../hooks/usePublishedForms";
+import { useIsGuest, useMe } from "../../hooks/useWorkspace";
+import { errorText } from "../../lib/api-client";
 import { ViewSettingsPanel } from "../base/ViewSettingsPanel";
 
 /**
@@ -138,6 +141,8 @@ type Props = {
   /** 062 FR-008 — the space's content types, so a form view can declare which
    *  kind of entry it files. Forwarded straight to the settings panel. */
   contentTypes?: SpaceContentTypeDTO[];
+  /** Why this person may not make a form of the space public or change a public one. */
+  publishRefusal?: string;
 };
 
 export function SavedViewBar({
@@ -153,6 +158,7 @@ export function SavedViewBar({
   onGroupByFieldIdChange,
   onSelectedViewChange,
   contentTypes,
+  publishRefusal,
 }: Props) {
   // 062 — a space's saved views had no settings affordance at all: the panel
   // existed only on the /data route, so a space manager could create a form
@@ -191,6 +197,13 @@ export function SavedViewBar({
     ? draftType
     : offeredTypes[0] ?? "list";
   const selected = views.find((v) => v.id === selectedViewId) ?? null;
+  const publishing = useFormPublishing(workspaceId, selected?.id, publishRefusal);
+  const isGuest = useIsGuest(workspaceId);
+  const { data: me } = useMe();
+  const maySetPrivacy = selected !== null && selected.createdById === me?.id;
+  const form = selected?.config.typeConfig.type === "form" ? selected.config.typeConfig : null;
+  /** A public form is changed only by somebody who may write into the space. */
+  const updateRefusal = form?.requiresAuth === false ? publishRefusal : undefined;
 
   const currentFilter = buildFilterTree(filterState);
   const currentSort = sortSpecFor(sortKey);
@@ -329,10 +342,12 @@ export function SavedViewBar({
           <button
             type="button"
             onClick={togglePrivacy}
-            disabled={updateView.isPending}
+            disabled={updateView.isPending || !maySetPrivacy}
             className="flex items-center gap-1 text-xs text-text-muted hover:text-text disabled:opacity-50 transition-colors"
             title={
-              selected.privacy === "workspace"
+              !maySetPrivacy
+                ? "Only the person who made this view can share it or make it private"
+                : selected.privacy === "workspace"
                 ? "Shared with the workspace — make it private"
                 : "Private to you — share with the workspace"
             }
@@ -342,7 +357,7 @@ export function SavedViewBar({
           </button>
         )}
 
-        {isNaming ? (
+        {isGuest ? null : isNaming ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -418,7 +433,8 @@ export function SavedViewBar({
             <button
               type="button"
               onClick={handleUpdate}
-              disabled={updateView.isPending}
+              disabled={updateView.isPending || updateRefusal !== undefined}
+              title={updateRefusal}
               className="px-2 py-1 text-xs bg-accent hover:bg-accent-hover text-white rounded disabled:opacity-50 transition-colors"
             >
               {updateView.isPending ? "Updating…" : "Update view"}
@@ -448,7 +464,9 @@ export function SavedViewBar({
         )}
 
         {(createView.isError || updateView.isError) && (
-          <span className="text-xs text-danger">Couldn&apos;t save — try again.</span>
+          <span role="alert" className="text-xs text-danger">
+            {errorText(createView.error ?? updateView.error, "Couldn't save — try again.")}
+          </span>
         )}
       </div>
 
@@ -464,6 +482,7 @@ export function SavedViewBar({
           onSave={async ({ config }) => {
             await updateView.mutateAsync({ viewId: selected.id, patch: { config } });
           }}
+          publishing={publishing}
         />
       )}
     </div>

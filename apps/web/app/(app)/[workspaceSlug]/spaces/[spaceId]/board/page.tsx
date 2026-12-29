@@ -18,6 +18,7 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useQueryClient } from "@tanstack/react-query";
+import { personName } from "../../../../../../src/lib/person-name";
 import { useSpace, useSpaceRights, useSpaceEntries, useUpdateSpace, usePatchSpaceEntry, spaceEntriesQueryKey } from "../../../../../../src/hooks/useSpaces";
 import { useEntryUrlParam } from "../../../../../../src/hooks/useEntryUrlParam";
 import { SpaceEntryEditDialog } from "../../../../../../src/components/spaces/SpaceEntryEditDialog";
@@ -42,7 +43,7 @@ export default function SpaceBoardPage() {
   const { data: members } = useWorkspaceMembers(space?.workspaceId);
   const memberOptions = (members ?? [])
     .filter((m) => m.isActive)
-    .map((m) => ({ id: m.userId, label: m.user.name ?? m.user.email }));
+    .map((m) => ({ id: m.userId, label: personName(m.user) }));
 
   // Same filter state the list page reads from the query string — filters
   // travel across the list <-> board switch with no extra work, so the two

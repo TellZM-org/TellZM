@@ -1,6 +1,7 @@
 "use client";
 
 import { GitCommit } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import type { ProcessChangelogEntry } from "../../hooks/useProcessTemplates";
 
 const FIELD_LABELS: Record<string, string> = {
@@ -31,7 +32,7 @@ export function ProcessChangelogTimeline({ entries }: { entries: ProcessChangelo
   return (
     <ol className="border-l border-border pl-4 space-y-3">
       {entries.map((entry) => {
-        const actor = entry.changedBy.name ?? entry.changedBy.email;
+        const actor = personName(entry.changedBy);
         return (
           <li key={entry.id} className="relative">
             <div className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-accent ring-2 ring-bg" />

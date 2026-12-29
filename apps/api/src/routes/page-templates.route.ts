@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import type { CreatePageTemplateInput } from "@axon/shared-types";
+import { createPageTemplateSchema, updatePageTemplateSchema } from "@axon/shared-types";
 import { success, error } from "../lib/response.js";
+import { validate } from "../lib/validate.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
 import { pageInUrlOpens } from "../services/page/page-permission.service.js";
 import { workspaceGuard, resolvePageTemplate, resolvePage } from "../lib/workspace-guard.js";
@@ -67,7 +68,7 @@ export default async function pageTemplatesRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/page-templates",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const body = request.body as CreatePageTemplateInput;
+      const body = validate(createPageTemplateSchema, request.body);
       const result = await templateService.createFromPage(fastify.prisma, body.sourcePageId, request.user.id, request.params.workspaceId, body);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.status(201).send(success(result.data));
@@ -96,21 +97,22 @@ export default async function pageTemplatesRoute(fastify: FastifyInstance) {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
     const access = await templateService.assertTemplateReadable(fastify.prisma, request.params.templateId, request.user.id);
     if (access) return reply.status(statusFor(access.error)).send(error(access.error, access.message));
-    const result = await templateService.getTemplate(fastify.prisma, request.params.templateId);
+    const result = await templateService.getTemplate(fastify.prisma, request.params.templateId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
 
   fastify.patch<{ Params: { templateId: string } }>("/page-templates/:templateId", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-    const result = await templateService.updateTemplate(fastify.prisma, request.params.templateId, request.body as object);
+    const input = validate(updatePageTemplateSchema, request.body);
+    const result = await templateService.updateTemplate(fastify.prisma, request.params.templateId, request.user.id, input);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
 
   fastify.delete<{ Params: { templateId: string } }>("/page-templates/:templateId", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-    const result = await templateService.deleteTemplate(fastify.prisma, request.params.templateId);
+    const result = await templateService.deleteTemplate(fastify.prisma, request.params.templateId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });
@@ -199,7 +201,7 @@ export default async function pageTemplatesRoute(fastify: FastifyInstance) {
 
   fastify.post<{ Params: { pageId: string } }>("/pages/:pageId/template-instance/dismiss", async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-    const result = await upgradeService.dismissUpgrade(fastify.prisma, request.params.pageId);
+    const result = await upgradeService.dismissUpgrade(fastify.prisma, request.params.pageId, request.user.id);
     if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
     return reply.send(success(result.data));
   });

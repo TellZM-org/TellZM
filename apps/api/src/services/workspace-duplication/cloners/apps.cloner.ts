@@ -64,6 +64,7 @@ const mod: ClonerModule = {
             actionConfig: w.actionConfig as Prisma.InputJsonValue,
             populatesInstancePointer: w.populatesInstancePointer,
             instancePointerField: w.instancePointerField,
+            savedById: req.actorId,
           },
         });
       }

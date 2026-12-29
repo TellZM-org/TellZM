@@ -7,7 +7,7 @@ import type { AppComponent, AppComponentKind, AppSummary } from "@axon/shared-ty
 import { useAppBuilder } from "../../hooks/useAppBuilder";
 import { useAppInstances, useCreateInstance } from "../../hooks/useAppInstances";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
-import { componentText, recordText } from "../../lib/closed-app-parts";
+import { componentText, kindText, recordText } from "../../lib/closed-app-parts";
 
 const KIND_ICON: Record<AppComponentKind, typeof Folder> = {
   FORM: ClipboardList,
@@ -106,7 +106,7 @@ export function AppHomeDashboard({
 
           {primaryAction?.closed ? (
             <p className="mt-5 text-sm text-text-muted">
-              This app starts with a {primaryAction.kind === "PAGE" ? "page" : "project"} you cannot open.
+              This app starts with a {kindText(primaryAction.kind)} you cannot open.
             </p>
           ) : (
             <button
@@ -172,6 +172,7 @@ export function AppHomeDashboard({
                     {i.projectId && <span>· project</span>}
                     {i.processInstanceId && <span>· process</span>}
                     {i.calendarEventIds.length > 0 && <span>· {i.calendarEventIds.length} cal</span>}
+                    {i.closedKinds?.map((kind) => <span key={kind}>· {kindText(kind)} closed to you</span>)}
                   </div>
                 </Link>
               ))}

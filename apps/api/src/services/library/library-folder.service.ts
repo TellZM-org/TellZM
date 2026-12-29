@@ -9,6 +9,7 @@ import {
   isDescendant,
   type FolderKind,
 } from "../../lib/folder-permissions.js";
+import { isAdministrator } from "../administrators.js";
 
 type Ctx = { userId: string };
 
@@ -86,17 +87,8 @@ export async function listFolders(
           orderBy: [{ parentId: "asc" }, { name: "asc" }],
         });
 
-  // Workspace owners/admins always see every folder.
-  const member = await prisma.workspaceMember.findUnique({
-    where: {
-      workspaceId_userId: { workspaceId, userId: ctx.userId },
-      isActive: true,
-      workspace: { deletedAt: null },
-    },
-  });
-  const isAdmin = !!member && (member.role === "OWNER" || member.role === "ADMIN");
-
-  if (isAdmin) {
+  // Administrators always see every folder.
+  if (await isAdministrator(prisma, { workspaceId, userId: ctx.userId })) {
     return { ok: true, data: rows.map((r) => toFolderDto(kind, r)) };
   }
 

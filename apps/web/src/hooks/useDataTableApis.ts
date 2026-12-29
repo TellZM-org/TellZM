@@ -98,6 +98,19 @@ export function usePurgeDataTableApiCache() {
   });
 }
 
+/** An owner or admin becomes the person the endpoint writes for, after its maker lost the right (spec 088). */
+export function useTakeOverDataTableApi() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.post<DataTableApiDTO>(`/data-table-apis/${id}/take-over`),
+    onSuccess: (updated) => {
+      qc.setQueryData(dataTableApiKeys.detail(updated.id), updated);
+      void qc.invalidateQueries({ queryKey: dataTableApiKeys.byTable(updated.tableId) });
+      void qc.invalidateQueries({ queryKey: dataTableApiKeys.byWorkspace(updated.workspaceId) });
+    },
+  });
+}
+
 /** Soft-delete an endpoint (owner or workspace admin). */
 export function useDeleteDataTableApi(tableId?: string) {
   const qc = useQueryClient();

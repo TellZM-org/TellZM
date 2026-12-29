@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { BUILT_IN_ROLE_DEFAULTS, type Capabilities } from "@axon/shared-types";
 import { prisma } from "../../__tests__/setup.js";
 import processTemplatesRoute from "../process-templates.route.js";
 import formsRoute from "../forms.route.js";
@@ -63,6 +64,46 @@ describe("project processes: change and unmark", () => {
     expect(asOwner.statusCode, asOwner.body).toBe(200);
     const del = await app.inject({ method: "DELETE", url: `/process-templates/${id}` });
     expect(del.statusCode, del.body).toBe(200);
+  });
+});
+
+describe("the reach of the rights (spec 088)", () => {
+  async function give(capabilities: Partial<Capabilities>): Promise<void> {
+    const role = await prisma.workspaceRole.create({
+      data: { workspaceId: world.a.workspace.id, name: `Role ${sfx()}`, capabilities: { ...BUILT_IN_ROLE_DEFAULTS.MEMBER.capabilities, ...capabilities } },
+    });
+    await prisma.workspaceMember.updateMany({ where: { workspaceId: world.a.workspace.id, userId: world.a.member.id }, data: { roleId: role.id } });
+  }
+
+  it("unmarking a process asks \"Delete Processes\" too", async () => {
+    const id = await projectProcess([world.a.member.id]);
+    await give({ delete_processes: "none" });
+    setActingUser(world.a.member);
+    const refused = await app.inject({ method: "DELETE", url: `/process-templates/${id}` });
+    expectForbidden(refused);
+    expect(refused.body).toContain("Your role does not include deleting processes");
+    expect(await prisma.processTemplate.count({ where: { id } })).toBe(1);
+    await give({ delete_processes: "own" });
+    expect((await app.inject({ method: "DELETE", url: `/process-templates/${id}` })).statusCode).toBe(200);
+  });
+
+  it("\"Manage Processes: team\" reaches the processes a teammate is responsible for, no other", async () => {
+    const id = await projectProcess();
+    await give({ manage_processes: "team" });
+    setActingUser(world.a.member);
+    const change = () => app.inject({ method: "PATCH", url: `/process-templates/${id}`, payload: { slaHours: 5 } });
+    const mayChange = async () => {
+      const one = (await app.inject({ method: "GET", url: `/process-templates/${id}` })).json() as { data: { mayChange: boolean } };
+      const all = (await app.inject({ method: "GET", url: `/workspaces/${world.a.workspace.id}/process-templates` })).json() as { data: { id: string; mayChange: boolean }[] };
+      return [one.data.mayChange, all.data.find((t) => t.id === id)?.mayChange];
+    };
+    expectForbidden(await change());
+    expect(await mayChange()).toEqual([false, false]);
+
+    const team = await prisma.team.create({ data: { workspaceId: world.a.workspace.id, name: `Team ${sfx()}` } });
+    await prisma.teamMember.createMany({ data: [world.a.owner.id, world.a.member.id].map((userId) => ({ teamId: team.id, userId })) });
+    expect((await change()).statusCode).toBe(200);
+    expect(await mayChange()).toEqual([true, true]);
   });
 });
 

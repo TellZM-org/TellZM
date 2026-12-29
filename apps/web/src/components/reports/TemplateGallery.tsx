@@ -5,7 +5,6 @@ import { LayoutTemplate, Star, Trash2 } from "lucide-react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../../lib/api-client";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
-import { useMe, useWorkspaceMembers } from "../../hooks/useWorkspace";
 
 type Template = {
   id: string;
@@ -21,13 +20,10 @@ export function TemplateGallery({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const qc = useQueryClient();
   // "Use this template" makes a report: it needs the right to create reports, as on the server.
-  // Deleting a workspace template is for an owner or admin with the right to manage reports.
+  // Everybody starts reports from the templates, so deleting one needs the right to manage all reports.
   const caps = useMyCapabilities(workspaceId || undefined);
   const mayUse = caps.hasCapability("create_reports");
-  const { data: me } = useMe();
-  const { data: members } = useWorkspaceMembers(workspaceId || undefined);
-  const myRole = members?.find((m) => m.userId === me?.id)?.role;
-  const mayDelete = caps.hasCapability("manage_reports") && (myRole === "OWNER" || myRole === "ADMIN");
+  const mayDelete = caps.hasScope("manage_reports", "workspace");
 
   const { data: templates, isLoading } = useQuery({
     queryKey: ["reportTemplates", workspaceId],

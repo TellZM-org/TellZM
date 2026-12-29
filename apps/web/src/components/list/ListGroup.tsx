@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { TaskRow, type CustomFieldDef } from './TaskRow';
-import { useViewOnly } from "../access/ViewOnly";
+import { ViewOnly, useRights } from "../access/ViewOnly";
 
 type Member = {
   userId: string;
@@ -59,7 +59,7 @@ export function ListGroup({
   onSectionClick,
   onAddTask,
 }: ListGroupProps) {
-  const isViewOnly = useViewOnly();
+  const rights = useRights();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const groupColor = color ?? 'var(--color-text-muted)';
 
@@ -81,7 +81,7 @@ export function ListGroup({
           )}
         </button>
 
-        {!isViewOnly && (
+        {rights.mayChooseTasks && (
           <input
             type="checkbox"
             checked={allSelected}
@@ -121,8 +121,8 @@ export function ListGroup({
           {tasks.map((task) => {
             const taskId = task['id'] as string;
             return (
+              <ViewOnly key={taskId} reason={rights.mayEditTask(task).reason}>
               <TaskRow
-                key={taskId}
                 task={task}
                 customFields={customFields}
                 visibleColumns={visibleColumns}
@@ -138,6 +138,7 @@ export function ListGroup({
                   onUpdateCustomField(taskId, fieldId, value)
                 }
               />
+              </ViewOnly>
             );
           })}
           {tasks.length === 0 && (

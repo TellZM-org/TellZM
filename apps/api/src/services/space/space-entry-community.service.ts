@@ -14,6 +14,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import type { FieldValue, ProjectedRecord } from "@axon/shared-types";
+import { PERSON } from "../../lib/person-select.js";
 
 /**
  * `__reactionCounts` is a `Record<string, number>` and `__userNames` a
@@ -40,7 +41,7 @@ export type CommunityData = {
   userReactions: string[];
 };
 
-export type AssigneeInfo = { name: string; email: string };
+export type AssigneeInfo = { name: string };
 
 /**
  * The entry card only has room for one assignee chip, so a record with more
@@ -158,11 +159,11 @@ export async function loadEntryPeopleNames(
 
   const users = await prisma.user.findMany({
     where: { id: { in: [...ids] } },
-    select: { id: true, name: true, email: true },
+    select: PERSON,
   });
 
   const names = new Map<string, AssigneeInfo>();
-  for (const u of users) names.set(u.id, { name: u.name ?? u.email, email: u.email });
+  for (const u of users) names.set(u.id, { name: u.name ?? "Somebody" });
   return { names, assigneeFieldId, userFieldIds };
 }
 

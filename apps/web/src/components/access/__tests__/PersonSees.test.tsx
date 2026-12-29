@@ -31,8 +31,10 @@ const PEOPLE = [
 const MEMBERS = PEOPLE.map(({ userId, name }) => ({ userId, name, avatarUrl: null }));
 
 let myRole = "ADMIN";
+let capabilities: Record<string, unknown> = {};
 beforeEach(() => {
   myRole = "ADMIN";
+  capabilities = { manage_members: true };
   Object.values(api).forEach((fn) => fn.mockReset().mockResolvedValue([]));
   api.get.mockImplementation(async (path: string) => {
     if (path === "/users/me") return { id: "me" };
@@ -41,7 +43,7 @@ beforeEach(() => {
       const user = (id: string, name: string) => ({ userId: id, isActive: true, user: { id, name, email: `${id}@example.test` } });
       return [{ ...user("me", "Me"), role: myRole }, ...PEOPLE.map((p) => ({ ...user(p.userId, p.name ?? ""), role: "MEMBER" }))];
     }
-    if (path.endsWith("/my-capabilities")) return { capabilities: {} };
+    if (path.endsWith("/my-capabilities")) return { capabilities };
     return [];
   });
 });
@@ -82,8 +84,9 @@ describe("choosing an assignee", () => {
     expect(screen.queryByRole("button", { name: "Add Nils to the project" })).toBeNull();
   });
 
-  it.each(["MEMBER", "GUEST"])("offers it only to people who may manage the project's members (%s)", async (role) => {
+  it.each(["ADMIN", "MEMBER", "GUEST"])("offers it only to people who may manage the project's members (%s)", async (role) => {
     myRole = role;
+    capabilities = {};
     picker();
     await screen.findByText("Will see only this task");
     await waitFor(() => expect(api.get).toHaveBeenCalledWith("/projects/p1/members"));
@@ -99,7 +102,7 @@ describe("choosing an assignee", () => {
   it("works for several tasks at once", async () => {
     const onAssign = vi.fn();
     const members = MEMBERS.map(({ userId, name }) => ({ userId, user: { id: userId, name, email: "" } }));
-    show(<BulkActionBar selectedCount={3} members={members} projectId="p1" workspaceId="w1" onAssign={onAssign} onSetStatus={vi.fn()} onSetPriority={vi.fn()} onDelete={vi.fn()} onClear={vi.fn()} />);
+    show(<BulkActionBar selectedCount={3} members={members} projectId="p1" workspaceId="w1" mayEdit={{ allowed: true }} mayDelete={{ allowed: true }} isRunning={false} onAssign={onAssign} onSetStatus={vi.fn()} onSetPriority={vi.fn()} onDelete={vi.fn()} onClear={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     expect(await screen.findByText("Will see only these tasks")).toBeTruthy();
     fireEvent.click(within(row("Nils")).getByRole("button"));

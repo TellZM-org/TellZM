@@ -123,7 +123,7 @@ Every workflow mutation publishes `workflow:updated { workflowId }` once, after 
   (the API for saves and dry runs, the worker for runs). `registry-loaded.guard.test.ts` fails if one does not.
 - An app wire is denied by default: an action with no row in the wire authority table is refused, at save and at
   run (`wire-authority.default-deny.test.ts`).
-- Task writes outside `services/task.service.ts` are on an allow-list; `services/__tests__/task-writers.guard.test.ts`
+- Task writes outside `services/task.service.ts` are on an allow-list; `services/__tests__/work-writers.guard.test.ts`
   fails on a new write site or a changed count.
 
 ## Tests that hold these rules

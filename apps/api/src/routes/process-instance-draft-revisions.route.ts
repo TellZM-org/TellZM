@@ -11,7 +11,9 @@ import type { FastifyInstance } from "fastify";
 import * as svc from "../services/form-process/draft-revision.service.js";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
-import { GUEST_REFUSED, mayChangeWorkspace } from "../lib/workspace-guard.js";
+import { workspaceGuard } from "../lib/workspace-guard.js";
+import { resolveDraft } from "./process-instance-drafts.route.js";
+import { PERSON } from "../lib/person-select.js";
 
 function statusFor(code: string): number {
   switch (code) {
@@ -23,31 +25,20 @@ function statusFor(code: string): number {
   }
 }
 
-async function assertCallerIsDraftMember(
-  fastify: FastifyInstance,
-  draftId: string,
-  userId: string,
-): Promise<{ ok: true; workspaceId: string } | { ok: false; reason: "NOT_FOUND" }> {
-  const draft = await fastify.prisma.processInstanceDraft.findUnique({
-    where: { id: draftId },
-    select: { workspaceId: true },
-  });
-  if (!draft) return { ok: false, reason: "NOT_FOUND" };
-  const member = await fastify.prisma.workspaceMember.findFirst({
-    where: {
-      workspaceId: draft.workspaceId,
-      userId,
-      isActive: true,
-      workspace: { deletedAt: null },
-      user: { deletedAt: null },
-    },
-    select: { id: true },
-  });
-  if (!member) return { ok: false, reason: "NOT_FOUND" };
-  return { ok: true, workspaceId: draft.workspaceId };
-}
-
 export default async function processInstanceDraftRevisionsRoute(fastify: FastifyInstance) {
+  fastify.addHook(
+    "preHandler",
+    workspaceGuard({
+      resolvers: { draftId: resolveDraft },
+      rights: {
+        "GET /drafts/:draftId/revisions": { capability: "trigger_processes" },
+        "GET /drafts/:draftId/revisions/:version/diff": { capability: "trigger_processes" },
+        "POST /drafts/:draftId/revisions/:version/restore": { capability: "trigger_processes" },
+        "PATCH /drafts/:draftId/revisions/:version/note": { capability: "trigger_processes" },
+      },
+    }),
+  );
+
   // ─── GET revision list ─────────────────────────────────────────────────
 
   fastify.get<{ Params: { draftId: string } }>(
@@ -55,10 +46,6 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { draftId } = request.params;
-      const acl = await assertCallerIsDraftMember(fastify, draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const result = await svc.listRevisions(fastify.prisma, draftId);
       if (isServiceError(result)) {
         return reply.status(statusFor(result.error)).send(error(result.error, result.message));
@@ -77,10 +64,6 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { draftId, version } = request.params;
-      const acl = await assertCallerIsDraftMember(fastify, draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
       const v = Number.parseInt(version, 10);
       if (!Number.isFinite(v) || v <= 0) {
         return reply.status(400).send(error("BAD_REQUEST", "Invalid revision version."));
@@ -108,13 +91,6 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { draftId, version } = request.params;
-      const acl = await assertCallerIsDraftMember(fastify, draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
-      if (!(await mayChangeWorkspace(fastify.prisma, acl.workspaceId, request.user.id))) {
-        return reply.status(403).send(error(GUEST_REFUSED.error, GUEST_REFUSED.message));
-      }
       const v = Number.parseInt(version, 10);
       if (!Number.isFinite(v) || v <= 0) {
         return reply.status(400).send(error("BAD_REQUEST", "Invalid revision version."));
@@ -126,12 +102,12 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
       // Broadcast restored event so co-editors reload.
       const editor = await fastify.prisma.user.findUnique({
         where: { id: request.user.id },
-        select: { id: true, name: true, email: true },
+        select: PERSON,
       });
       fastify.socketService?.emitToDraft(draftId, "draft:revision_restored", {
         draftId,
         restoredFromVersion: result.data.restoredFromVersion,
-        by: { id: request.user.id, name: editor?.name ?? editor?.email ?? null },
+        by: { id: request.user.id, name: editor?.name ?? null },
         savedAt: result.data.newDraftSavedAt,
       });
       // Also emit a draft:updated so the editor surface re-syncs values immediately.
@@ -151,7 +127,7 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
       fastify.socketService?.emitToDraft(draftId, "draft:updated", {
         draftId,
         fieldUpdates: flatUpdates,
-        lastEditedBy: { id: request.user.id, name: editor?.name ?? editor?.email ?? null },
+        lastEditedBy: { id: request.user.id, name: editor?.name ?? null },
         savedAt: result.data.newDraftSavedAt,
       });
       return reply.send(success({
@@ -171,13 +147,6 @@ export default async function processInstanceDraftRevisionsRoute(fastify: Fastif
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { draftId, version } = request.params;
-      const acl = await assertCallerIsDraftMember(fastify, draftId, request.user.id);
-      if (!acl.ok) {
-        return reply.status(404).send(error("NOT_FOUND", "Not found"));
-      }
-      if (!(await mayChangeWorkspace(fastify.prisma, acl.workspaceId, request.user.id))) {
-        return reply.status(403).send(error(GUEST_REFUSED.error, GUEST_REFUSED.message));
-      }
       const v = Number.parseInt(version, 10);
       if (!Number.isFinite(v) || v <= 0) {
         return reply.status(400).send(error("BAD_REQUEST", "Invalid revision version."));

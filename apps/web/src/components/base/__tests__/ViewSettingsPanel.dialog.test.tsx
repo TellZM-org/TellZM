@@ -40,6 +40,7 @@ function Host() {
         View settings
       </button>
       <ViewSettingsPanel
+        publishing={{ publish: vi.fn(), unpublish: vi.fn(), refusal: undefined }}
         view={view}
         fields={fields}
         open={open}

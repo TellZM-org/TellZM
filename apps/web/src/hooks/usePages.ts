@@ -154,6 +154,15 @@ export function useAllPages(workspaceId: string | undefined) {
   );
 }
 
+/** Every page of the workspace that this person may edit; asked for only when it is needed. */
+export function useEditablePages(workspaceId: string | undefined, enabled: boolean) {
+  return usePagedList(
+    [...pageKeys.list(workspaceId ?? ""), "editable"],
+    workspaceId && enabled ? `${apiPath`/workspaces/${workspaceId}/pages`}?limit=200&mayEdit=1` : undefined,
+    isPageRow,
+  );
+}
+
 export function useDuplicatePage(pageId: string) {
   const qc = useQueryClient();
   return useMutation({

@@ -67,7 +67,7 @@ export default async function workspaceDuplicateRoute(fastify: FastifyInstance) 
       if (authz === "forbidden") {
         return reply
           .status(403)
-          .send(error("FORBIDDEN", "Only workspace owners and admins can duplicate a workspace"));
+          .send(error("FORBIDDEN", "Only the owner, or an admin with all rights, can duplicate a workspace"));
       }
       if (authz === "projects_closed") return reply.status(403).send(error("FORBIDDEN", PROJECTS_CLOSED_MESSAGE));
       const reqPayload: DuplicateRequest = {

@@ -394,6 +394,7 @@ export async function installTemplate(
           isPrimaryActionWire: w.isPrimaryActionWire ?? false,
           populatesInstancePointer: w.populatesInstancePointer ?? false,
           instancePointerField: w.instancePointerField ?? null,
+          savedById: caller.userId,
         },
       });
       wireCount++;

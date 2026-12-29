@@ -31,6 +31,7 @@ function readPublicSubmission(values: Record<string, unknown>): { formName: stri
   const formName = (raw as { formName?: unknown }).formName;
   return { formName: typeof formName === "string" ? formName : null };
 }
+import { personName } from "../../../../../src/lib/person-name";
 import {
   useSpace,
   useSpaceRights,
@@ -68,6 +69,7 @@ import { isTiptapDoc, readTiptapDoc, richTextToPlain } from "../../../../../src/
 import { resolveEntryFieldRoles } from "../../../../../src/components/spaces/entryFieldRoles";
 import { useEntryFilters, buildFilterTree } from "../../../../../src/hooks/useEntryFilters";
 import { EntryFilterBar } from "../../../../../src/components/spaces/EntryFilterBar";
+import { NO_CONTRIBUTOR } from "../../../../../src/lib/right-reasons";
 import { SavedViewBar } from "../../../../../src/components/spaces/SavedViewBar";
 import { ViewRenderer } from "../../../../../src/components/base/ViewRenderer";
 
@@ -116,7 +118,7 @@ export default function SpaceDetailPage() {
   const { data: members } = useWorkspaceMembers(space?.workspaceId);
   const memberOptions = (members ?? [])
     .filter((m) => m.isActive)
-    .map((m) => ({ id: m.userId, label: m.user.name ?? m.user.email }));
+    .map((m) => ({ id: m.userId, label: personName(m.user) }));
   const [filterState, setFilterState] = useEntryFilters();
   // Seed the space's configured default filters on a clean open (no filter in
   // the URL yet), once. An explicit deep-link with filters is respected.
@@ -350,6 +352,7 @@ export default function SpaceDetailPage() {
           fields={fields}
           enabledViewTypes={space.behaviour.enabledViewTypes}
           contentTypes={contentTypes}
+          publishRefusal={rights.canContribute ? undefined : NO_CONTRIBUTOR}
           onSelectedViewChange={setSelectedView}
           filterState={filterState}
           onFilterStateChange={setFilterState}

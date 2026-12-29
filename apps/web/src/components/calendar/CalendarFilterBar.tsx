@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { ChevronDown, Filter as FilterIcon, X } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import { useTeams } from "../../hooks/useTeams";
 import { useProjects } from "../../hooks/useProjects";
 import { useBuckets } from "../../hooks/useBuckets";
@@ -36,7 +37,7 @@ export function CalendarFilterBar({ workspaceId, values, onChange }: Props) {
 
   const userOptions = (members ?? [])
     .filter((m) => m.isActive)
-    .map((m) => ({ id: m.user.id, label: m.user.name ?? m.user.email }));
+    .map((m) => ({ id: m.user.id, label: personName(m.user) }));
   const teamOptions = (teams ?? []).map((t) => ({ id: t.id, label: t.name }));
   const projectOptions = (projects ?? []).map((p) => ({ id: p.id, label: p.name }));
   const bucketOptions = (buckets ?? []).map((b) => ({ id: b.id, label: b.name }));

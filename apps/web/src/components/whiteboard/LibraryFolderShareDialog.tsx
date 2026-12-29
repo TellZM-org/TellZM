@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Search, Users, UserPlus, Trash2, Loader2 } from "lucide-react";
+import { personName } from "../../lib/person-name";
 import {
   useFolderPermissions,
   useGrantFolderPermission,
@@ -73,7 +74,7 @@ export function LibraryFolderShareDialog({ workspaceId, kind, folder, open, onCl
   const labelFor = (g: { subjectType: string; subjectId: string }) => {
     if (g.subjectType === "USER") {
       const m = (members ?? []).find((x) => x.userId === g.subjectId);
-      return m ? m.user.name ?? m.user.email : "Somebody";
+      return m ? personName(m.user) : "Somebody";
     }
     if (g.subjectType === "TEAM") {
       const t = (teams ?? []).find((x) => x.id === g.subjectId);
@@ -199,10 +200,10 @@ export function LibraryFolderShareDialog({ workspaceId, kind, folder, open, onCl
                         className="w-full flex items-center gap-2 px-2 py-1.5 text-xs rounded-md hover:bg-surface-2 disabled:opacity-50"
                       >
                         <div className="w-6 h-6 rounded-full bg-accent/20 flex items-center justify-center text-accent text-[10px] font-bold shrink-0">
-                          {(m.user.name ?? m.user.email)[0]?.toUpperCase()}
+                          {personName(m.user)[0]?.toUpperCase()}
                         </div>
                         <div className="flex-1 min-w-0 text-left">
-                          <div className="text-text truncate">{m.user.name ?? m.user.email}</div>
+                          <div className="text-text truncate">{personName(m.user)}</div>
                           {m.user.name && <div className="text-[10px] text-text-muted truncate">{m.user.email}</div>}
                         </div>
                       </button>

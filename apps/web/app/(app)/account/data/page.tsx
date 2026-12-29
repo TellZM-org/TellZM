@@ -15,6 +15,7 @@ import {
   useExportJob,
   useStartExport,
 } from "../../../../src/hooks/useAccount";
+import { useMyCapabilities } from "../../../../src/hooks/useCapabilities";
 import { ApiError } from "../../../../src/lib/api-client";
 import { CloseAccountDialog } from "../../../../src/components/account/CloseAccountDialog";
 import { WorkspaceExportExclusions } from "../../../../src/components/account/WorkspaceExportExclusions";
@@ -41,6 +42,9 @@ export default function AccountDataPage() {
   // keep their own job id, so both can be shown at once.
   const userJob = useExportJob("USER", me?.id);
   const workspaceJob = useExportJob("WORKSPACE", selectedWorkspaceId || undefined);
+
+  // The archive holds everything of the workspace, so it takes all rights.
+  const chosen = useMyCapabilities(selectedWorkspaceId || undefined);
 
   const userJobView = exportStatusView(userJob.data);
   const workspaceJobView = exportStatusView(workspaceJob.data);
@@ -174,8 +178,8 @@ export default function AccountDataPage() {
       <section className="border border-border rounded-xl bg-surface p-4 space-y-3">
         <h2 className="text-sm font-medium text-text">Export this workspace</h2>
         <p className="text-xs text-text-muted">
-          A zip archive of one workspace&apos;s contents. Available to the workspace&apos;s owner
-          or admin.
+          A zip archive of one workspace&apos;s contents. Available to the workspace&apos;s
+          owner, and to admins with all rights.
         </p>
         <WorkspaceExportExclusions />
         <label className="block text-xs text-text-muted" htmlFor="workspace-export-select">
@@ -199,7 +203,10 @@ export default function AccountDataPage() {
           ))}
         </select>
         <JobStatus view={workspaceJobView} preparing={preparing === workspaceJob.data?.id} />
-        {selectedWorkspaceId && canStartExport(workspaceJob.storedJobId, workspaceJob.data) && (
+        {selectedWorkspaceId && chosen.isSuccess && !chosen.fullRights && (
+          <p className="text-xs text-text-muted">Your role in this workspace does not let you export it.</p>
+        )}
+        {selectedWorkspaceId && chosen.fullRights && canStartExport(workspaceJob.storedJobId, workspaceJob.data) && (
           <button
             type="button"
             onClick={startWorkspaceExport}

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Plus, Pencil, Trash2, Power, PowerOff, Sparkles } from "lucide-react";
 import type { AppComponent, AppWire } from "@axon/shared-types";
 import { useDeleteWire, useUpdateWire } from "../../../hooks/useAppBuilder";
+import { errorText } from "../../../lib/api-client";
 import { componentText } from "../../../lib/closed-app-parts";
 import { WireDialog } from "./WireDialog";
 
@@ -25,11 +26,12 @@ export function WireEditor({
   const deleteWire = useDeleteWire(appId);
 
   const componentLabel = (id: string | null) => {
-    if (id === null) return "(any)";
+    if (id === null) return "anything the app's creator may see";
     const component = components.find((c) => c.id === id);
     return component ? componentText(component) : "(unknown)";
   };
 
+  const refusal = updateWire.error ?? deleteWire.error;
   const hasPrimaryAlready = wires.some((w) => w.isPrimaryActionWire);
 
   const openCreate = () => {
@@ -58,6 +60,8 @@ export function WireEditor({
           </button>
         )}
       </div>
+
+      {refusal && <p role="alert" className="px-3 py-2 text-xs text-danger">{errorText(refusal, "That did not work. Try again.")}</p>}
 
       <div className="flex-1 overflow-auto">
         {wires.length === 0 && (
@@ -103,10 +107,12 @@ export function WireEditor({
                   It uses a project or page you cannot open, so you cannot change it.
                 </div>
               )}
+              {w.savedByName && <div className="text-[11px] text-text-muted mt-0.5">Last changed by {w.savedByName}</div>}
+              {w.stopped && <div className="text-[11px] text-danger mt-0.5">Does not run: {w.stopped}.</div>}
             </div>
 
             {canEdit && (
-              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
+              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                 {!w.closed && (
                   <>
                     <button

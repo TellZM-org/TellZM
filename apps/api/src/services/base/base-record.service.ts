@@ -19,6 +19,7 @@ import { compileFilterForCustom } from "./filter.js";
 import { compileSortForCustom } from "./sort.js";
 import { validateValue, fieldFromDb } from "./field-types.js";
 import type { DetailedResult, ServiceResult } from "../../lib/service-result.js";
+import { inverseOf } from "./base-field.service.js";
 import { runRules } from "./base-table-rules.service.js";
 import { touchTableVersion } from "./table-version.js";
 import { openTableIds } from "./table-access.js";
@@ -154,7 +155,7 @@ function validatePayloadSize(values: Record<string, FieldValue>): ServiceResult<
   return { data: true };
 }
 
-async function loadLiveFields(prisma: PrismaClient, tableId: string): Promise<BaseField[]> {
+export async function loadLiveFields(prisma: PrismaClient, tableId: string): Promise<BaseField[]> {
   const rows = await prisma.baseField.findMany({
     where: { tableId, deletedAt: null },
     orderBy: { position: "asc" },
@@ -529,8 +530,6 @@ async function syncInverseRelations(
   for (const field of fields) {
     if (field.type !== "relation" || field.config.type !== "relation") continue;
     const cfg = field.config;
-    const inverseFieldId = (cfg as Record<string, unknown>)["inverseFieldId"] as string | undefined;
-    if (!inverseFieldId) continue;
     if ((cfg as Record<string, unknown>)["targetType"]) continue;
     if (cfg.cardinality === "many_to_many") continue;
 
@@ -543,9 +542,13 @@ async function syncInverseRelations(
 
     const toAdd = newIds.filter((id) => !oldIds.includes(id));
     const toRemove = oldIds.filter((id) => !newIds.includes(id));
+    if (toAdd.length + toRemove.length === 0) continue;
+    const inverse = await inverseOf(prisma, field);
+    if (inverse === null) continue;
+    const { id: inverseFieldId, tableId } = inverse;
 
     for (const targetId of toAdd) {
-      const target = await prisma.baseRecord.findFirst({ where: { id: targetId, deletedAt: null } });
+      const target = await prisma.baseRecord.findFirst({ where: { id: targetId, tableId, deletedAt: null } });
       if (!target) continue;
       const tv = (target.values ?? {}) as Record<string, FieldValue>;
       const current = tv[inverseFieldId];
@@ -560,7 +563,7 @@ async function syncInverseRelations(
     }
 
     for (const targetId of toRemove) {
-      const target = await prisma.baseRecord.findFirst({ where: { id: targetId, deletedAt: null } });
+      const target = await prisma.baseRecord.findFirst({ where: { id: targetId, tableId, deletedAt: null } });
       if (!target) continue;
       const tv = (target.values ?? {}) as Record<string, FieldValue>;
       const current = tv[inverseFieldId];

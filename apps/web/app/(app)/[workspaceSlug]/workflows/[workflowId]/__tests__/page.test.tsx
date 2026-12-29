@@ -116,6 +116,7 @@ function detailOf(overrides: Partial<WorkflowDetailView> = {}): WorkflowDetailVi
     lastEditedBy: null,
     lastEditedAt: null,
     rules: [RULE],
+    waitingAddresses: [],
     approval: { state: "not_needed", elevatedSteps: [] },
     permissions: { canEdit: true, canDelete: true, canApprove: false, canChangeOwner: true },
     ...overrides,

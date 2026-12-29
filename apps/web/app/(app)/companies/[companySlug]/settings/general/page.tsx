@@ -9,6 +9,8 @@ import { useUpdateCompany } from "../../../../../../src/hooks/useCompanies";
 import { useDeleteCompany, exportErrorMessage } from "../../../../../../src/hooks/useAccount";
 import { api, ApiError } from "../../../../../../src/lib/api-client";
 import { useToast } from "../../../../../../src/components/ui/Toast";
+import { useLeavingCompany } from "../../../../../../src/components/access/useLeavingCompany";
+import { changeErrorText } from "../../../../../../src/lib/access-loss";
 import { DeleteCompanyDialog } from "../../../../../../src/components/account/DeleteCompanyDialog";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -22,13 +24,18 @@ export default function CompanyGeneralPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [leavePending, setLeavePending] = useState(false);
+  const { leave, dialog: leavingDialog } = useLeavingCompany({
+    title: "You lose these workspaces too",
+    note: "If you come back to the company, an administrator of each workspace has to let you in again.",
+    confirm: "Leave company",
+  });
 
   const onLeave = async () => {
     if (!company) return;
-    if (!window.confirm(`Leave "${company.name}"? You'll lose access to its workspaces immediately.`)) return;
+    if (!window.confirm(`Leave "${company.name}"?`)) return;
     setLeavePending(true);
     try {
-      await api.post(`/companies/${company.id}/leave`, {});
+      await leave((confirmation) => api.post(`/companies/${company.id}/leave`, confirmation));
       await qc.invalidateQueries({ queryKey: ["companies"] });
       // Workspace visibility follows company membership, so that list is stale too.
       await qc.invalidateQueries({ queryKey: ["workspaces"] });
@@ -36,7 +43,8 @@ export default function CompanyGeneralPage() {
       router.replace("/");
     } catch (err) {
       // Surfaces the server's reason — e.g. last owner must transfer first.
-      toast("error", err instanceof ApiError ? err.message : "Failed to leave company");
+      const text = changeErrorText(err, "Failed to leave company");
+      if (text !== null) toast("error", text);
     } finally {
       setLeavePending(false);
     }
@@ -193,8 +201,9 @@ export default function CompanyGeneralPage() {
         </h2>
         <p className="text-xs text-text-muted">
           You&apos;ll lose access to this company&apos;s workspaces immediately. Anything you
-          created stays where it is, and an admin can add you back.
+          created stays where it is. If you come back later, each workspace has to let you in again.
         </p>
+        {leavingDialog}
         <button
           type="button"
           onClick={() => void onLeave()}

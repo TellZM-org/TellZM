@@ -33,8 +33,9 @@ export async function checkSpaceAccess(
   });
   if (membership && !membership.isActive) return false;
 
-  // The space creator always retains manager-level access.
-  if (space.createdById === userId) return true;
+  // The space creator has manager-level access as long as they are a member. Somebody who was removed has no
+  // membership row, like a helper from outside, and needs a role in the space like one.
+  if (membership && space.createdById === userId) return true;
 
   // Workspace admins/owners always have full access
   if (membership && (membership.role === "OWNER" || membership.role === "ADMIN")) return true;
@@ -84,7 +85,7 @@ export async function getUserRole(
   });
   if (membership && !membership.isActive) return null;
 
-  if (space.createdById === userId) return "manager";
+  if (membership && space.createdById === userId) return "manager";
 
   if (membership && (membership.role === "OWNER" || membership.role === "ADMIN")) return "manager";
 

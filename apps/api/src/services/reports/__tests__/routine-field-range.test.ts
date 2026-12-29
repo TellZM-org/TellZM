@@ -36,6 +36,7 @@ beforeEach(async () => {
   userId = user.id;
   const company = await prisma.company.create({ data: { name: "Range", slug: "range" } });
   ws = await prisma.workspace.create({ data: { name: "Range", slug: "range", companyId: company.id } });
+  await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId, role: "OWNER", isActive: true } });
   const routine = await prisma.routine.create({
     data: {
       workspaceId: ws.id,

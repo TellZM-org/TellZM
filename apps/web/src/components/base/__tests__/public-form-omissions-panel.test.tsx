@@ -47,6 +47,7 @@ describe("public form publisher hints", () => {
   it("names the fields a visitor does not see, with the reason, and no others", () => {
     render(
       <ViewSettingsPanel
+        publishing={{ publish: vi.fn(), unpublish: vi.fn(), refusal: undefined }}
         view={view}
         fields={[personField, relationField]}
         open

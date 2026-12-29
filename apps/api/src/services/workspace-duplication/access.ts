@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { getCompanyRole } from "../../lib/company-access.js";
+import { hasFullRights } from "../administrators.js";
 import { getProjectAccess } from "../project-access/index.js";
 import type { DuplicateRequest } from "./types.js";
 
@@ -23,8 +24,8 @@ export function duplicationJobId(actorId: string, idempotencyKey: string): strin
  * Authorises a workspace duplication request. An outsider (no active
  * membership of the source workspace), a non-admin of the target company and
  * a soft-deleted target company all get "not_found" so the caller cannot
- * confirm those entities exist; only a plain member gets the more precise
- * "forbidden". An owner or admin who does not see every project gets
+ * confirm those entities exist; only a member without all rights gets the more
+ * precise "forbidden". An owner or admin who does not see every project gets
  * "projects_closed": the copy holds all of them and belongs to whoever made it
  * (spec 086, R19).
  */
@@ -39,11 +40,11 @@ export async function authorizeDuplication(
       isActive: true,
       workspace: { deletedAt: null },
     },
-    select: { role: true },
+    select: { id: true },
   });
 
   if (!membership) return "not_found";
-  if (membership.role !== "OWNER" && membership.role !== "ADMIN") return "forbidden";
+  if (!(await hasFullRights(prisma, { workspaceId: params.sourceWorkspaceId, userId: params.actorId }))) return "forbidden";
 
   const targetCompany = await prisma.company.findUnique({
     where: { id: params.targetCompanyId },

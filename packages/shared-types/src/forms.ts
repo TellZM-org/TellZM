@@ -170,4 +170,6 @@ export type FormPublicStateDTO = {
   published: boolean;
   publicUrl: string | null;
   dailySubmissionQuota: number | null;
+  /** After switching it on: what visitors will miss. */
+  warnings?: string[];
 };

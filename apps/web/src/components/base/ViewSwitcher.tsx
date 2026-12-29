@@ -42,6 +42,9 @@ type Props = {
   onDelete: (viewId: string) => void;
   onDuplicate: (viewId: string) => void;
   onTogglePrivacy: (view: BaseView) => void;
+  /** A view is deleted by its maker, an owner or an admin, and shared by its maker alone. */
+  mayDelete: (view: BaseView) => boolean;
+  maySetPrivacy: (view: BaseView) => boolean;
 };
 
 export function ViewSwitcher({
@@ -56,6 +59,8 @@ export function ViewSwitcher({
   onDelete,
   onDuplicate,
   onTogglePrivacy,
+  mayDelete,
+  maySetPrivacy,
 }: Props) {
   const companySlug = useCompanySlug();
   const [adding, setAdding] = useState(false);
@@ -114,7 +119,7 @@ export function ViewSwitcher({
             </Link>
             {isMenuOpen && (
               <div className="absolute top-full left-0 z-20 mt-0.5 bg-surface border border-border rounded-md shadow-lg min-w-[180px] py-1">
-                <button
+                {maySetPrivacy(view) && <button
                   type="button"
                   onClick={() => {
                     setMenuFor(null);
@@ -124,7 +129,7 @@ export function ViewSwitcher({
                 >
                   {view.privacy === "private" ? <Globe size={12} /> : <Lock size={12} />}
                   {view.privacy === "private" ? "Share with workspace" : "Make private"}
-                </button>
+                </button>}
                 <button
                   type="button"
                   onClick={() => {
@@ -135,7 +140,7 @@ export function ViewSwitcher({
                 >
                   <Copy size={12} /> Duplicate
                 </button>
-                <button
+                {mayDelete(view) && <button
                   type="button"
                   onClick={() => {
                     setMenuFor(null);
@@ -144,7 +149,7 @@ export function ViewSwitcher({
                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-danger hover:bg-surface-2 text-left"
                 >
                   <Trash2 size={12} /> Delete
-                </button>
+                </button>}
               </div>
             )}
           </div>

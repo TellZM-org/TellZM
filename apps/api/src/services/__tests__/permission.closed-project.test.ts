@@ -47,3 +47,23 @@ it("a grant is given only for a project the giver can open, and for all projects
   expect(await give(w.lena, w.a.projectId)).toMatchObject({ data: { resource: { name: "ZZOPEN" } } });
   expect(await give(w.olaf, null)).toMatchObject({ data: { resourceId: null } });
 });
+
+it("a guest gives nobody access, whatever their team may do; a lead is who the team names (spec 088)", async () => {
+  const about = { subjectType: "USER", subjectId: w.tarek.id, resourceType: "ROUTINE", resourceId: null, level: "VIEW" } as const;
+  const ask = () => permissions.grantPermission(prisma, w.workspaceId, w.lena.id, about);
+  const member = (data: { role: "GUEST" | "MEMBER" }) => prisma.workspaceMember.updateMany({ where: { userId: w.lena.id }, data });
+  await prisma.workspaceRole.update({ where: { id: w.lena.roleId }, data: { capabilities: { view_projects: "own" } } });
+  const team = await prisma.team.create({ data: { workspaceId: w.workspaceId, name: "Led", leadId: w.lena.id } });
+  await prisma.permission.create({
+    data: { workspaceId: w.workspaceId, subjectType: "TEAM", subjectId: team.id, resourceType: "ROUTINE", level: "MANAGE", grantedBy: w.olaf.id },
+  });
+
+  await member({ role: "GUEST" });
+  expect(await ask()).toEqual({ error: "FORBIDDEN", message: "Guests cannot give access." });
+  await member({ role: "MEMBER" });
+  expect(await ask()).toHaveProperty("data");
+
+  await prisma.team.update({ where: { id: team.id }, data: { leadId: w.olaf.id } });
+  await prisma.teamMember.create({ data: { teamId: team.id, userId: w.lena.id, role: "LEAD" } });
+  expect(await ask()).toMatchObject({ error: "FORBIDDEN" });
+});

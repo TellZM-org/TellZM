@@ -1,11 +1,18 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
+import { getCapabilityScope } from "../permission-resolver.service.js";
+import { PERSON } from "../../lib/person-select.js";
 
 export async function listTemplates(prisma: PrismaClient, workspaceId: string) {
   return prisma.reportTemplate.findMany({
     where: { OR: [{ isSystem: true }, { workspaceId }] },
     orderBy: [{ isSystem: "desc" }, { name: "asc" }],
-    include: { createdBy: { select: { id: true, name: true, email: true } } },
+    include: { createdBy: { select: PERSON } },
   });
+}
+
+/** Everybody starts reports from the templates, so changing them needs the right to manage all reports. */
+async function managesTemplates(prisma: PrismaClient, workspaceId: string, userId: string): Promise<boolean> {
+  return (await getCapabilityScope(prisma, userId, workspaceId, "manage_reports")) === "workspace";
 }
 
 export async function createTemplateFromReport(
@@ -17,11 +24,8 @@ export async function createTemplateFromReport(
   description?: string,
   category?: string,
 ) {
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-  });
-  if (!member || (member.role !== "OWNER" && member.role !== "ADMIN")) {
-    return { error: "FORBIDDEN" as const, message: "Only workspace admins can create templates" };
+  if (!(await managesTemplates(prisma, workspaceId, userId))) {
+    return { error: "FORBIDDEN" as const, message: "Your role does not let you make report templates" };
   }
 
   const report = await prisma.report.findUnique({
@@ -121,8 +125,8 @@ export async function deleteTemplate(
   if (!member) {
     return { error: "NOT_FOUND" as const, message: "Template not found" };
   }
-  if (member.role !== "OWNER" && member.role !== "ADMIN") {
-    return { error: "FORBIDDEN" as const, message: "Only workspace admins can delete templates" };
+  if (!(await managesTemplates(prisma, template.workspaceId, userId))) {
+    return { error: "FORBIDDEN" as const, message: "Your role does not let you delete report templates" };
   }
 
   await prisma.reportTemplate.delete({ where: { id: templateId } });

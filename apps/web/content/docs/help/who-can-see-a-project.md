@@ -63,7 +63,7 @@ A page can belong to one project and one space. You see its places under the tit
 ## What the setting does not do
 
 - It does not hide single tasks or fields inside an open project.
-- It does not limit what somebody may do in an open project. **Edit Projects**, **Delete Projects**, **Delete Tasks** and **Manage Sections** are in the role editor, but do not limit anybody yet.
+- It does not limit what somebody may do in an open project. Other rights of the role do: [What a role allows](/docs/help/what-a-role-allows).
 - **Settings → Permissions** cannot give a team access to all projects yet: the screen does not save that choice. Use the role of the team.
 - It does not open or close forms, reports, processes, routines and formulas themselves. Each has its own setting in the role, such as **View Forms**, and the role **Guest** sees none of them. Only the project content inside them follows **View Projects**.
 - Somebody who has copied the direct address of an uploaded file can still open the file.

@@ -10,7 +10,7 @@ import { validate } from "../lib/validate.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
 import { workspaceGuard, resolveTemplate } from "../lib/workspace-guard.js";
 import * as templateService from "../services/template.service.js";
-import { hasCapability } from "../services/permission-resolver.service.js";
+import { refuseWithoutRight } from "../services/administrators.js";
 import * as instantiationService from "../services/template-instantiation.service.js";
 
 export default async function templatesRoute(fastify: FastifyInstance) {
@@ -60,23 +60,13 @@ export default async function templatesRoute(fastify: FastifyInstance) {
         where: { workspaceId: body.workspaceId, userId: request.user.id, isActive: true, workspace: { deletedAt: null } },
       });
       // A caller who is not an active member of the target workspace gets the
-      // same answer as for a workspace that does not exist; a guest of it may
-      // not create a project.
+      // same answer as for a workspace that does not exist. Importing creates
+      // a project, so it needs the right to create one.
       if (!member) {
         return reply.status(404).send(error("NOT_FOUND", "Workspace not found"));
       }
-      if (member.role === "GUEST") {
-        return reply.status(403).send(error("FORBIDDEN", "Guests cannot create projects"));
-      }
-      // Importing creates a project, so it needs what creating a project
-      // needs: a workspace owner or admin, or the create_projects capability.
-      if (
-        member.role !== "OWNER" &&
-        member.role !== "ADMIN" &&
-        !(await hasCapability(fastify.prisma, request.user.id, body.workspaceId, "create_projects"))
-      ) {
-        return reply.status(403).send(error("FORBIDDEN", "Missing capability: create_projects"));
-      }
+      const refused = await refuseWithoutRight(fastify.prisma, { workspaceId: body.workspaceId, userId: request.user.id }, "create_projects");
+      if (refused) return reply.status(403).send(error(refused.error, refused.message));
 
       // Verify the template is a published global one
       const tpl = await fastify.prisma.template.findFirst({
@@ -104,7 +94,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
         return sendPlanError(reply, result);
       }
       if (isServiceError(result)) {
-        return reply.status(400).send(error(result.error, result.message));
+        return reply.status(result.error === "FORBIDDEN" ? 403 : 400).send(error(result.error, result.message));
       }
       return reply.status(201).send(success(result.data));
     },
@@ -139,7 +129,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
   });
 
   // POST /templates/:templateId/components
-  fastify.post<{ Params: { templateId: string } }>("/templates/:templateId/components", { preHandler: fastify.requirePermission("TEMPLATE", "EDIT", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
+  fastify.post<{ Params: { templateId: string } }>("/templates/:templateId/components", { preHandler: fastify.requirePermission("TEMPLATE", "VIEW", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(CreateComponentSchema, request.body);
@@ -159,7 +149,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
   });
 
   // PATCH /templates/:templateId/components/:componentId
-  fastify.patch<{ Params: { templateId: string; componentId: string } }>("/templates/:templateId/components/:componentId", { preHandler: fastify.requirePermission("TEMPLATE", "EDIT", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
+  fastify.patch<{ Params: { templateId: string; componentId: string } }>("/templates/:templateId/components/:componentId", { preHandler: fastify.requirePermission("TEMPLATE", "VIEW", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(UpdateComponentSchema, request.body);
@@ -179,7 +169,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
   });
 
   // DELETE /templates/:templateId/components/:componentId
-  fastify.delete<{ Params: { templateId: string; componentId: string } }>("/templates/:templateId/components/:componentId", { preHandler: fastify.requirePermission("TEMPLATE", "DELETE", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
+  fastify.delete<{ Params: { templateId: string; componentId: string } }>("/templates/:templateId/components/:componentId", { preHandler: fastify.requirePermission("TEMPLATE", "VIEW", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const result = await templateService.deleteComponent(
@@ -197,7 +187,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
   });
 
   // POST /templates/:templateId/components/reorder
-  fastify.post<{ Params: { templateId: string } }>("/templates/:templateId/components/reorder", { preHandler: fastify.requirePermission("TEMPLATE", "EDIT", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
+  fastify.post<{ Params: { templateId: string } }>("/templates/:templateId/components/reorder", { preHandler: fastify.requirePermission("TEMPLATE", "VIEW", (req) => (req.params as Record<string, string>)["templateId"]) }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
 
     const data = validate(ReorderComponentsSchema, request.body);
@@ -215,11 +205,11 @@ export default async function templatesRoute(fastify: FastifyInstance) {
   // owning workspace (membership floor, no capability right — contract §2a
   // has no row for project templates). The body's TARGET workspaceId is
   // membership-checked in instantiationService.instantiateTemplate, which
-  // the URL guard cannot see.
+  // the URL guard cannot see; there it also needs the right "Create Projects".
   fastify.post<{ Params: { templateId: string } }>("/templates/:templateId/instantiate", {
     preHandler: [
       workspaceGuard({ resolvers: { templateId: resolveTemplate } }),
-      fastify.requirePermission("TEMPLATE", "CREATE", (req) => (req.params as Record<string, string>)["templateId"]),
+      fastify.requirePermission("TEMPLATE", "VIEW", (req) => (req.params as Record<string, string>)["templateId"]),
     ],
   }, async (request, reply) => {
     if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
@@ -231,7 +221,7 @@ export default async function templatesRoute(fastify: FastifyInstance) {
       return sendPlanError(reply, result);
     }
     if (isServiceError(result)) {
-      const status = result.error === "NOT_FOUND" ? 404 : 400;
+      const status = result.error === "NOT_FOUND" ? 404 : result.error === "FORBIDDEN" ? 403 : 400;
       return reply.status(status).send(error(result.error, result.message));
     }
     return reply.status(201).send(success(result.data));

@@ -5,7 +5,7 @@
  *
  * Owner decision 2026-12-13: whoever holds a step in a process (now, or one
  * already done) may open that process and read its attachments. No other
- * process, and no new writes.
+ * process.
  */
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import type { Prisma } from "@prisma/client";
@@ -141,13 +141,19 @@ describe("a guest who holds a step", () => {
     expect(await reads(other)).toEqual([403, 403]);
   });
 
-  it("gets no new writes", async () => {
-    const id = await instance([step(world.a.guest.id)]);
+  // Since spec 088 a note is for whoever may open the run and a file for whoever may fill in the step.
+  it("writes a note and adds a file to their own step, and neither cancels the run nor touches another step", async () => {
+    const id = await instance([step(world.a.guest.id), { ...step(world.a.member.id), ref: "other" }]);
     setActingUser(world.a.guest);
-    for (const what of ["comments", "attachments", "cancel"]) {
-      const res = await app.inject({ method: "POST", url: `/form-process-instances/${id}/${what}`, payload: {} });
-      expect([what, res.statusCode]).toEqual([what, 403]);
-    }
+    const send = async (what: string, payload: Record<string, unknown> = {}) =>
+      (await app.inject({ method: "POST", url: `/form-process-instances/${id}/${what}`, payload })).statusCode;
+    const file = (stageRef: string) => ({
+      stageRef, fieldKey: "title", action: "added", file: { fileId: "f1", fileName: "a.txt", mimeType: "text/plain", size: 4, dataUrl: "data:text/plain;base64,QUFB" },
+    });
+    expect(await send("comments", { content: { type: "doc", content: [] } })).toBe(201);
+    expect(await send("attachments", file("review"))).toBe(201);
+    expect(await send("attachments", file("other"))).toBe(403);
+    expect(await send("cancel")).toBe(403);
   });
 
   it("is refused once deactivated", async () => {

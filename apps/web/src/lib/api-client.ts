@@ -4,6 +4,7 @@ import { sessionOwner } from "./session-owner";
 import { tokenIsFor } from "./token-subject";
 import { ACQUISITION_HEADER, PAGE_FORMAT, PAGE_FORMAT_HEADER } from "@axon/shared-types";
 import { API_URL } from "./api-url";
+import { reportWorkRefusal } from "./work-refusal";
 
 export { API_URL };
 
@@ -140,10 +141,10 @@ export function isSafeApiPath(path: string): boolean {
  * as a 401 `SESSION_CHANGED` without reaching the network. Without credentials
  * it goes as any request does, and the server answers for it.
  */
-type RequestOptions = RequestInit & { owner?: string };
+type RequestOptions = RequestInit & { owner?: string; /** The caller shows a missing right itself, in a sentence of its own. */ showsRefusal?: boolean };
 
 async function requestWithMeta<T>(path: string, requestOptions: RequestOptions = {}): Promise<{ data: T; meta: ResponseMeta }> {
-  const { owner, ...options } = requestOptions;
+  const { owner, showsRefusal, ...options } = requestOptions;
   // Checked before anything else: a refused path sends nothing at all.
   if (!isSafeApiPath(path)) {
     throw new ApiError("INVALID_PATH", "Refused to send a request to an unsafe path", 0);
@@ -218,6 +219,7 @@ async function requestWithMeta<T>(path: string, requestOptions: RequestOptions =
     const err = errorOf(json, resp.status);
     notifyPlanLimitFromApi(err.code, err.message, err.details);
     onPolicyViolation(err);
+    if (!showsRefusal) reportWorkRefusal(err.message);
     throw new ApiError(err.code, err.message, resp.status, err.details);
   }
 
@@ -274,11 +276,12 @@ export const api = {
   /** `signal` cancels the request (the page editor gives up on a read that never answers). */
   get: <T>(path: string, options?: { signal?: AbortSignal }) => request<T>(path, options?.signal ? { signal: options.signal } : {}),
   getWithMeta: <T>(path: string) => requestWithMeta<T>(path),
-  post: <T>(path: string, body?: unknown, options?: { headers?: Record<string, string> }) =>
+  post: <T>(path: string, body?: unknown, options?: { headers?: Record<string, string>; showsRefusal?: boolean }) =>
     request<T>(path, {
       method: "POST",
       body: body ? JSON.stringify(body) : undefined,
       ...(options?.headers ? { headers: options.headers } : {}),
+      ...(options?.showsRefusal ? { showsRefusal: true } : {}),
     }),
   patch: <T>(path: string, body?: unknown) =>
     request<T>(path, {

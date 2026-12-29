@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render as renderBare, screen, fireEvent, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render as renderBare, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const { get } = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ vi.mock("../../../lib/api-client", () => ({
   api: { get },
 }));
 
+import { rightsAnswer } from "../../../__tests__/work-rights";
 import { CommandPalette } from "../CommandPalette";
 
 function render(ui: React.ReactElement) {
@@ -21,6 +22,7 @@ function render(ui: React.ReactElement) {
 }
 
 describe("CommandPalette workspace search", () => {
+  afterEach(cleanup);
   beforeEach(() => {
     get.mockReset();
     get.mockImplementation(async (path: string) => {
@@ -49,5 +51,14 @@ describe("CommandPalette workspace search", () => {
     expect(screen.getByText("Case")).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith(expect.stringContaining("/workspaces/ws-1/tasks"));
     expect(get).toHaveBeenCalledWith(expect.stringContaining("/workspaces/ws-1/projects"));
+  });
+
+  it.each([[false, 0], [true, 1]])("offers a new task when the role allows one: %s (spec 088)", async (may, count) => {
+    const search = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) => (path.endsWith("/my-capabilities") ? rightsAnswer({ create_tasks: may }) : search(path)));
+    render(<CommandPalette workspaceSlug="acme" workspaceId="ws-1" />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.change(await screen.findByPlaceholderText(/search tasks/i), { target: { value: "task" } });
+    await waitFor(() => expect(screen.queryAllByText("Create task")).toHaveLength(count));
   });
 });

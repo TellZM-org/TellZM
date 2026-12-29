@@ -11,6 +11,7 @@ import type {
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { getEffectivePermissions as getEffectivePermsFromCheck } from "./permission-check.js";
 import {
   asMissing,
@@ -23,17 +24,9 @@ import {
   type ClosedByChange,
   type ProjectAccess,
 } from "./project-access/index.js";
+import { getVisiblePeople, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
 
 // ─── Helpers ──────────────────────────────────────────────────
-
-async function verifyAdminOrOwner(prisma: PrismaClient, workspaceId: string, userId: string) {
-  const member = await prisma.workspaceMember.findUnique({
-    where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-  });
-  if (!member) return null;
-  if (member.role !== "OWNER" && member.role !== "ADMIN") return null;
-  return member;
-}
 
 /**
  * Spec 078 T076 (review R3, F1): subject and resource ids arrive in the
@@ -95,7 +88,7 @@ async function refuseProject(
     const access = await getProjectAccess(prisma, userId, workspaceId);
     return access.all ? null : { error: "FORBIDDEN", message: "You can only give access to projects you can open" };
   }
-  const opened = await openProject(prisma, projectId, userId, "change");
+  const opened = await openProject(prisma, projectId, userId, "take_part");
   if ("error" in opened) return asMissing(opened, "Not found");
   return opened.project.workspaceId === workspaceId ? null : { error: "NOT_FOUND", message: "Not found" };
 }
@@ -120,6 +113,7 @@ async function resolveSubjectName(
   workspaceId: string,
   subjectType: PermissionSubjectType,
   subjectId: string,
+  visible: VisiblePeople,
 ): Promise<{ id: string; name: string; type: "team" | "user" }> {
   if (subjectType === "TEAM") {
     const team = await prisma.team.findFirst({
@@ -132,7 +126,8 @@ async function resolveSubjectName(
     where: { id: subjectId },
     select: { id: true, name: true, email: true },
   });
-  return { id: subjectId, name: user?.name ?? user?.email ?? "Unknown User", type: "user" };
+  const shown = user && withoutAddress(visible, user);
+  return { id: subjectId, name: shown?.name ?? shown?.email ?? "Unknown User", type: "user" };
 }
 
 async function resolveResourceName(
@@ -249,8 +244,8 @@ export async function listPermissions(
   userId: string,
   filters?: { subjectType?: PermissionSubjectType; resourceType?: PermissionResourceType },
 ): Promise<ServiceResult<PermissionDTO[]>> {
-  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
-  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view permissions" };
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_members");
+  if (refused) return refused;
 
   const where: Record<string, unknown> = { workspaceId };
   if (filters?.subjectType) where["subjectType"] = filters.subjectType;
@@ -262,11 +257,12 @@ export async function listPermissions(
   });
 
   const access = await accessOfReader(prisma, workspaceId, userId);
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
   const result: PermissionDTO[] = [];
   for (const perm of permissions) {
     const closed = isClosed(access, perm.resourceType, perm.resourceId);
     const resourceId = closed ? null : perm.resourceId;
-    const subject = await resolveSubjectName(prisma, workspaceId, perm.subjectType as PermissionSubjectType, perm.subjectId);
+    const subject = await resolveSubjectName(prisma, workspaceId, perm.subjectType as PermissionSubjectType, perm.subjectId, visible);
     const resource = await resolveResourceName(prisma, workspaceId, perm.resourceType as PermissionResourceType, resourceId);
     result.push({
       id: perm.id,
@@ -291,22 +287,20 @@ export async function grantPermission(
   data: GrantPermissionInput,
   confirmed?: string,
 ): Promise<ServiceResult<PermissionDTO> | AccessLossRefusal> {
-  // Verify admin/owner or team lead with manage on resource
+  // The right to manage members, or the lead of a team that manages the resource
   const member = await prisma.workspaceMember.findUnique({
     where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
   });
   if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
+  if (member.role === "GUEST") return { error: "FORBIDDEN", message: "Guests cannot give access." };
 
-  let authorized = member.role === "OWNER" || member.role === "ADMIN";
+  let authorized = (await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_members")) === null;
 
   if (!authorized) {
     // Check if user is a team lead with MANAGE on the resource
-    const teamMemberships = await prisma.teamMember.findMany({
-      where: { userId, team: { workspaceId }, role: "LEAD" },
-      select: { teamId: true },
-    });
-    if (teamMemberships.length > 0) {
-      const teamIds = teamMemberships.map((tm) => tm.teamId);
+    const ledTeams = await prisma.team.findMany({ where: { workspaceId, leadId: userId }, select: { id: true } });
+    if (ledTeams.length > 0) {
+      const teamIds = ledTeams.map((team) => team.id);
       const managePerms = await prisma.permission.findMany({
         where: {
           workspaceId,
@@ -379,7 +373,7 @@ export async function grantPermission(
     closed: saved.closed,
   });
 
-  const subject = await resolveSubjectName(prisma, workspaceId, data.subjectType, data.subjectId);
+  const subject = await resolveSubjectName(prisma, workspaceId, data.subjectType, data.subjectId, await getVisiblePeople(prisma, userId, workspaceId));
   const resource = await resolveResourceName(prisma, workspaceId, data.resourceType, permission.resourceId);
 
   return {
@@ -403,8 +397,8 @@ export async function revokePermission(
   userId: string,
   confirmed?: string,
 ): Promise<ServiceResult<{ deleted: true }> | AccessLossRefusal> {
-  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
-  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can revoke permissions" };
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_members");
+  if (refused) return refused;
 
   const permission = await prisma.permission.findFirst({
     where: { id: permissionId, workspaceId },
@@ -438,8 +432,8 @@ export async function getEffectivePermissions(
   targetUserId: string,
   userId: string,
 ): Promise<ServiceResult<EffectivePermissionsDTO>> {
-  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
-  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view effective permissions" };
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "manage_members");
+  if (refused) return refused;
 
   const [result, access] = await Promise.all([
     getEffectivePermsFromCheck(prisma, targetUserId, workspaceId),
@@ -463,8 +457,8 @@ export async function listAuditLog(
   userId: string,
   filters?: { subjectId?: string; resourceType?: PermissionResourceType; page?: number; limit?: number },
 ): Promise<ServiceResult<{ items: PermissionAuditLogDTO[]; meta: { page: number; pageSize: number; total: number } }>> {
-  const member = await verifyAdminOrOwner(prisma, workspaceId, userId);
-  if (!member) return { error: "FORBIDDEN", message: "Only admins or owners can view audit logs" };
+  const refused = await refuseWithoutRight(prisma, { workspaceId, userId }, "view_audit_log");
+  if (refused) return refused;
 
   const page = filters?.page ?? 1;
   const limit = filters?.limit ?? 50;
@@ -485,14 +479,16 @@ export async function listAuditLog(
   ]);
 
   const access = await accessOfReader(prisma, workspaceId, userId);
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
   const items: PermissionAuditLogDTO[] = [];
   for (const log of logs) {
     const closed = isClosed(access, log.resourceType, log.resourceId);
     const actor = await prisma.user.findUnique({
       where: { id: log.actorId },
-      select: { name: true, email: true },
+      select: { id: true, name: true, email: true },
     });
-    const subject = await resolveSubjectName(prisma, workspaceId, log.subjectType as PermissionSubjectType, log.subjectId);
+    const shownActor = actor && withoutAddress(visible, actor);
+    const subject = await resolveSubjectName(prisma, workspaceId, log.subjectType as PermissionSubjectType, log.subjectId, visible);
     items.push({
       id: log.id,
       actorId: log.actorId,
@@ -504,7 +500,7 @@ export async function listAuditLog(
       oldLevel: (log.oldLevel as PermissionLevel) ?? null,
       newLevel: (log.newLevel as PermissionLevel) ?? null,
       createdAt: log.createdAt.toISOString(),
-      actor: { name: actor?.name ?? null, email: actor?.email ?? "unknown" },
+      actor: { name: shownActor?.name ?? null, email: shownActor?.email ?? "unknown" },
       subject,
       ...(closed ? { closed: true as const } : {}),
     });

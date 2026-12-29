@@ -6,6 +6,7 @@
 // same response bodies, and DELETE still only ever removes an event
 // SUBSCRIPTION row of the connection's own workspace.
 
+import { hasCapability } from "./permission-resolver.service.js";
 import type { PrismaClient } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import {
@@ -108,11 +109,13 @@ export async function createWebhookSubscription(
  * Delete an event subscription by id. Only a subscription of the connection's
  * own workspace can be deleted — never an inbound endpoint or a workflow
  * endpoint — and a foreign or non-subscription id answers NOT_FOUND exactly
- * like a missing one.
+ * like a missing one. The person who made it deletes it, or somebody with
+ * "Manage Integrations" (spec 088).
  */
 export async function deleteWebhookSubscription(
   prisma: PrismaClient,
   connWorkspaceId: string,
+  userId: string,
   endpointId: string,
 ): Promise<DetailedResult<{ deleted: true }>> {
   const ep = await prisma.webhookEndpoint.findFirst({
@@ -121,10 +124,16 @@ export async function deleteWebhookSubscription(
       workspaceId: connWorkspaceId,
       subscriptionEventType: { not: null },
     },
-    select: { id: true },
+    select: { id: true, createdById: true },
   });
   if (!ep) {
     return { error: "NOT_FOUND", message: "Subscription not found" };
+  }
+  if (ep.createdById !== userId && !(await hasCapability(prisma, userId, connWorkspaceId, "manage_integrations"))) {
+    return {
+      error: "FORBIDDEN",
+      message: 'Only the person who made this subscription, or somebody with "Manage Integrations", can delete it.',
+    };
   }
 
   // deleteMany: a second, concurrent delete of the same id removes

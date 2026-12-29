@@ -5,14 +5,15 @@ import type {
   UpdateProcessTemplateInput,
 } from "@axon/shared-types";
 import { assertCanCreate } from "../../edition/entitlements.js";
-import { hasCapability } from "../permission-resolver.service.js";
-import { canEditProcessTemplate, isWorkspaceAdmin } from "./permissions.js";
+import { decideScopedAccess, getCapabilityScope, hasCapability } from "../permission-resolver.service.js";
+import { canEditProcessTemplate } from "./permissions.js";
 import { insertTaskRow } from "../task.service.js";
 import { publishTaskChanges, type TaskChange } from "../task-events.js";
-import { createProjectWithOwner } from "../project-create.js";
+import { createProjectWithOwner, refuseNewProject } from "../project-create.js";
 import { publishProjectsCreated } from "../project-events.js";
 import { asMissing, getProjectAccess, openProject, projectWhere, taskWhere } from "../project-access/index.js";
 import { openProcess } from "./open-process.js";
+import { PERSON } from "../../lib/person-select.js";
 
 async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, userId: string) {
   return prisma.workspaceMember.findUnique({
@@ -21,20 +22,17 @@ async function verifyWorkspaceMember(prisma: PrismaClient, workspaceId: string, 
 }
 
 /**
- * Whether this person may change, archive or unmark every process of the workspace: the right to
- * manage processes or a workspace admin. Otherwise only the processes of their owner teams
- * (the rule of updateTemplate and deleteTemplate). A guest never may.
+ * Whether this person may change, archive or unmark one process: the right to manage processes reaches the person
+ * responsible for it, or they are in its owner team.
  */
-async function mayChangeAllProcesses(
+async function mayChangeProcess(
   prisma: PrismaClient,
-  member: { role: string },
-  workspaceId: string,
+  process: { id: string; workspaceId: string; responsibleUserId: string },
   userId: string,
 ): Promise<boolean> {
-  if (member.role === "GUEST") return false;
   return (
-    (await hasCapability(prisma, userId, workspaceId, "manage_processes")) ||
-    (await isWorkspaceAdmin(prisma, workspaceId, userId))
+    (await decideScopedAccess(prisma, userId, process.workspaceId, "manage_processes", [process.responsibleUserId])) === "allowed" ||
+    (await canEditProcessTemplate(prisma, process.id, userId))
   );
 }
 
@@ -48,7 +46,7 @@ async function verifyResponsibleInTeam(prisma: PrismaClient, teamId: string, use
 const TEMPLATE_INCLUDE = {
   project: { select: { id: true, name: true, slug: true } },
   ownerTeam: { select: { id: true, name: true, color: true } },
-  responsibleUser: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  responsibleUser: { select: PERSON },
 } satisfies Prisma.ProcessTemplateInclude;
 
 export async function createTemplate(
@@ -66,7 +64,7 @@ export async function createTemplate(
   }
 
   const missing = { error: "NOT_FOUND" as const, message: "Project not found in workspace" };
-  const opened = await openProject(prisma, data.projectId, userId, "change");
+  const opened = await openProject(prisma, data.projectId, userId, "take_part");
   if ("error" in opened) return asMissing(opened, missing.message);
   if (opened.project.workspaceId !== workspaceId) return missing;
   const project = await prisma.project.findUnique({ where: { id: data.projectId }, select: { processTemplateId: true } });
@@ -145,13 +143,7 @@ export async function getTemplate(prisma: PrismaClient, id: string, userId: stri
   const template = await prisma.processTemplate.findUnique({ where: { id }, include: TEMPLATE_INCLUDE });
   if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
 
-  const mayChange =
-    (await mayChangeAllProcesses(prisma, member, template.workspaceId, userId)) ||
-    (member.role !== "GUEST" &&
-      !!(await prisma.teamMember.findUnique({
-        where: { teamId_userId: { teamId: template.ownerTeamId, userId } },
-        select: { teamId: true },
-      })));
+  const mayChange = member.role !== "GUEST" && (await mayChangeProcess(prisma, template, userId));
   return { data: { ...template, mayChange } };
 }
 
@@ -192,18 +184,7 @@ export async function listTemplates(
     orderBy,
   });
 
-  // Whether this person may change or unmark each process: the rule of updateTemplate and
-  // deleteTemplate (the right to manage processes, a workspace admin, or the owner team), so the
-  // screen offers only what the server allows. A guest never may.
-  const mayChangeAll = await mayChangeAllProcesses(prisma, member, workspaceId, userId);
-  const myTeamIds = mayChangeAll || member.role === "GUEST"
-    ? new Set<string>()
-    : new Set(
-        (await prisma.teamMember.findMany({
-          where: { userId, team: { workspaceId } },
-          select: { teamId: true },
-        })).map((t) => t.teamId),
-      );
+  const changesAll = member.role !== "GUEST" && (await getCapabilityScope(prisma, userId, workspaceId, "manage_processes")) === "workspace";
 
   // Compute health % per template (% of tasks with at least one form of guidance)
   // Done in a single query per template to keep this simple. For large workspaces,
@@ -241,7 +222,8 @@ export async function listTemplates(
 
       return {
         ...row,
-        mayChange: mayChangeAll || myTeamIds.has(row.ownerTeamId),
+        // The rule of updateTemplate and deleteTemplate, so the screen offers only what the server allows.
+        mayChange: changesAll || (member.role !== "GUEST" && (await mayChangeProcess(prisma, row, userId))),
         healthPct,
         errorRate30d,
         activeInstanceCount,
@@ -260,15 +242,10 @@ export async function updateTemplate(
   userId: string,
   data: UpdateProcessTemplateInput,
 ) {
-  const opened = await openProcess(prisma, id, userId, "change");
+  const opened = await openProcess(prisma, id, userId, "take_part");
   if ("error" in opened) return opened;
   const existing = opened.process;
-  // Changing or unmarking a process: the "manage processes" right, or a workspace admin or a member of
-  // the process's owner team (canEditProcessTemplate), for every way in.
-  if (
-    !(await hasCapability(prisma, userId, existing.workspaceId, "manage_processes")) &&
-    !(await canEditProcessTemplate(prisma, id, userId))
-  ) {
+  if (!(await mayChangeProcess(prisma, existing, userId))) {
     return { error: "FORBIDDEN" as const, message: "Your role does not let you change processes" };
   }
 
@@ -363,16 +340,15 @@ export async function updateTemplate(
 }
 
 export async function deleteTemplate(prisma: PrismaClient, id: string, userId: string) {
-  const opened = await openProcess(prisma, id, userId, "change");
+  const opened = await openProcess(prisma, id, userId, "take_part");
   if ("error" in opened) return opened;
   const existing = opened.process;
-  // Changing or unmarking a process: the "manage processes" right, or a workspace admin or a member of
-  // the process's owner team (canEditProcessTemplate), for every way in.
-  if (
-    !(await hasCapability(prisma, userId, existing.workspaceId, "manage_processes")) &&
-    !(await canEditProcessTemplate(prisma, id, userId))
-  ) {
+  if (!(await mayChangeProcess(prisma, existing, userId))) {
     return { error: "FORBIDDEN" as const, message: "Your role does not let you change processes" };
+  }
+
+  if (!(await hasCapability(prisma, userId, existing.workspaceId, "delete_processes"))) {
+    return { error: "FORBIDDEN" as const, message: "Your role does not include deleting processes" };
   }
 
   // Unlink the template's own project before deletion (so the project survives)
@@ -404,7 +380,7 @@ export async function listOwnerHistory(prisma: PrismaClient, id: string, userId:
     where: { processTemplateId: id },
     orderBy: { changedAt: "desc" },
     include: {
-      changedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+      changedBy: { select: PERSON },
     },
   });
 
@@ -427,7 +403,7 @@ export async function listOwnerHistory(prisma: PrismaClient, id: string, userId:
     userIds.size > 0
       ? prisma.user.findMany({
           where: { id: { in: Array.from(userIds) } },
-          select: { id: true, name: true, email: true, avatarUrl: true },
+          select: PERSON,
         })
       : Promise.resolve([]),
   ]);
@@ -459,7 +435,7 @@ export async function listChangelog(
   if ("error" in opened) return opened;
   const rows = await prisma.processChangelog.findMany({
     where: { processTemplateId: id },
-    include: { changedBy: { select: { id: true, name: true, email: true, avatarUrl: true } } },
+    include: { changedBy: { select: PERSON } },
     orderBy: { createdAt: "desc" },
     take: page.limit,
     skip: page.offset,
@@ -473,7 +449,7 @@ export async function cloneTemplate(
   userId: string,
   name?: string,
 ) {
-  const opened = await openProcess(prisma, id, userId, "change");
+  const opened = await openProcess(prisma, id, userId, "take_part");
   if ("error" in opened) return opened;
   const template = await prisma.processTemplate.findUnique({
     where: { id },
@@ -490,6 +466,8 @@ export async function cloneTemplate(
     },
   });
   if (!template) return { error: "NOT_FOUND" as const, message: "Process template not found" };
+  const mayNot = await refuseNewProject(prisma, template.workspaceId, userId);
+  if (mayNot) return mayNot;
 
   const gate = await assertCanCreate(prisma, { workspaceId: template.workspaceId }, "project", { actorUserId: userId });
   if (!gate.ok) return gate.error;

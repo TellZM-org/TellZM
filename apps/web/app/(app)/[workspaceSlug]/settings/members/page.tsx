@@ -15,6 +15,7 @@ import {
   UserCog,
   Crown,
 } from "lucide-react";
+import { personName } from "../../../../../src/lib/person-name";
 import { GuestProjectPicker, invitedProjectsText } from "../../../../../src/components/members/GuestProjects";
 import { EditMemberProfileDialog } from "../../../../../src/components/members/EditMemberProfileDialog";
 import { TransferOwnershipConfirmDialog } from "../../../../../src/components/members/TransferOwnershipConfirmDialog";
@@ -27,8 +28,9 @@ import {
 import { api, ApiError } from "../../../../../src/lib/api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import RoleAssigner from "../../../../../src/components/roles/RoleAssigner";
+import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
 import { useAssignMemberRole, useRoles } from "../../../../../src/hooks/useRoles";
-import { changeErrorText } from "../../../../../src/lib/access-loss";
+import { AccessLossCancelled, changeErrorText, confirmAccessLoss, withConfirmation } from "../../../../../src/lib/access-loss";
 import { useCompany } from "../../../../../src/hooks/useCompanies";
 import {
   SeatNotice,
@@ -82,6 +84,8 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
   deactivated: "Deactivated",
 };
 
+const TYPE_NAME: Record<string, string> = { ADMIN: "Admin", MEMBER: "Member", GUEST: "Guest" };
+
 // Spec 078 T145: pending rows show when their invite stops working; expired
 // rows show when it stopped.
 function formatInviteExpiry(iso: string | null): string | null {
@@ -126,6 +130,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
   // A guest who becomes a member adds a billable seat, too.
   const [roleCharge, setRoleCharge] = useState<{ memberId: string; roleId: string | null; details: SeatChargeDetails } | null>(null);
   const [roleChargeError, setRoleChargeError] = useState<string | null>(null);
+  const [roleNotice, setRoleNotice] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [transferTarget, setTransferTarget] = useState<Member | null>(null);
@@ -141,6 +146,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
   const { data: members, isLoading: membersLoading } =
     useWorkspaceMembers(workspaceId);
   const transferOwnership = useTransferWorkspaceOwnership(workspaceId);
+  const { hasCapability, isSuccess: isRightsKnown } = useMyCapabilities(workspaceId);
+  const mayManageMembers = hasCapability("manage_members");
+  const mayInviteMembers = hasCapability("invite_members");
 
   const isLoading = wsLoading || membersLoading;
 
@@ -156,12 +164,19 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
     allowed: roles?.find((role) => role.isBuiltIn && role.name === name)?.mayGive !== false,
   }));
   const mayInvite = inviteOptions.some(({ value, allowed }) => value === inviteRole && allowed);
+  /** The type of a membership follows its role (spec 088), so the role is what is shown. */
+  const roleName = (m: Member) => (m.role === "OWNER" ? "Owner" : (roles?.find((role) => role.id === m.roleId)?.name ?? TYPE_NAME[m.role] ?? m.role));
   const handleAssignRole = (memberId: string, roleId: string | null) => {
     if (!workspaceId) return;
     setActionError(null);
+    setRoleNotice(null);
+    const before = (members as Member[] | undefined)?.find((m) => m.id === memberId);
     assignRole.mutate(
       { memberId, roleId },
       {
+        onSuccess: () => {
+          if (before?.role === "ADMIN" && roleId !== before.roleId) setRoleNotice(`${personName(before.user)} is no longer an admin.`);
+        },
         onError: (err) => {
           const details =
             err instanceof ApiError && err.code === SEAT_CHARGE_CONFIRMATION_REQUIRED ? parseSeatChargeDetails(err.details) : null;
@@ -303,13 +318,13 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           await api.delete(`${base}/invite`);
           break;
         case "deactivate":
-          await api.post(`${base}/deactivate`);
+          await confirmAccessLoss((confirmation) => api.post(`${base}/deactivate`, confirmation));
           break;
         case "reactivate":
           await api.post(`${base}/reactivate`);
           break;
         case "delete":
-          await api.delete(base);
+          await confirmAccessLoss((confirmation) => api.delete(withConfirmation(base, confirmation)));
           break;
       }
       void refetch();
@@ -331,6 +346,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           return;
         }
       }
+      if (err instanceof AccessLossCancelled) return;
       if (err instanceof ApiError) {
         setActionError(
           action === "resend" && err.code === "RATE_LIMIT_EXCEEDED"
@@ -414,7 +430,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
         <Users size={20} /> Members
       </h1>
 
-      <div data-guide="invite" className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 mb-6">
+      {mayInviteMembers && <div data-guide="invite" className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-6 mb-6">
         <h2 className="text-sm font-medium text-[var(--color-text)] mb-3">
           Invite a member
         </h2>
@@ -493,12 +509,17 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
             {inviteSuccessMessage}
           </p>
         )}
-      </div>
+      </div>}
 
       {actionError && (
         <div className="mb-4 px-3 py-2 rounded-md border border-[var(--color-danger)]/50 bg-[var(--color-danger)]/10 text-xs text-[var(--color-danger)]">
           {actionError}
         </div>
+      )}
+      {roleNotice && (
+        <p role="status" className="mb-4 text-xs text-[var(--color-text-muted)]">
+          {roleNotice}
+        </p>
       )}
 
       <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]">
@@ -507,6 +528,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
             {memberList.length}{" "}
             {memberList.length === 1 ? "member" : "members"}
           </p>
+          {isRightsKnown && !hasCapability("view_members") && (
+            <p role="note" className="text-xs text-[var(--color-text-muted)]">You can see names only. Your role does not include &quot;View Members&quot;.</p>
+          )}
         </div>
 
         {memberList.length === 0 ? (
@@ -517,6 +541,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
           memberList.map((m) => {
             const isBusy = pendingAction?.startsWith(m.id) ?? false;
             const menuOpen = openMenuId === m.id;
+            const isInvitation = m.status === "pending" || m.status === "expired";
+            const mayTransfer = isCurrentUserOwner && me !== undefined && m.userId !== me.id && m.status === "active";
+            const hasMenu = mayManageMembers || mayTransfer || (mayInviteMembers && isInvitation);
             return (
               <div
                 key={m.id}
@@ -532,12 +559,12 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                     />
                   ) : (
                     <div className="h-8 w-8 rounded-full bg-[var(--color-surface-2)] flex items-center justify-center text-xs font-medium text-[var(--color-text-muted)] flex-shrink-0">
-                      {(m.user.name ?? m.user.email).charAt(0).toUpperCase()}
+                      {personName(m.user).charAt(0).toUpperCase()}
                     </div>
                   )}
                   <div className="min-w-0">
                     <p className="text-sm text-[var(--color-text)] truncate">
-                      {m.user.name ?? m.user.email}
+                      {personName(m.user)}
                     </p>
                     <p className="text-xs text-[var(--color-text-muted)] truncate">
                       {m.user.email}
@@ -567,15 +594,15 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                       )}
                   </span>
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--color-surface-2)] text-[var(--color-text-muted)]">
-                    {m.role}
+                    {roleName(m)}
                   </span>
 
                   {/* An owner's role changes only with the ownership. */}
-                  {workspaceId && m.role !== "OWNER" && (
+                  {workspaceId && mayManageMembers && m.role !== "OWNER" && (
                     <RoleAssigner
                       workspaceId={workspaceId}
                       currentRoleId={m.roleId}
-                      ariaLabel={`Role of ${m.user.name ?? m.user.email}`}
+                      ariaLabel={`Role of ${personName(m.user)}`}
                       // Only the latest change gets its answer (React Query). The select in use keeps the focus.
                       disabled={assignRole.isPending && assignRole.variables.memberId !== m.id}
                       onAssign={(roleId) =>
@@ -584,13 +611,13 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                     />
                   )}
 
-                  <div className="relative">
+                  {hasMenu && <div className="relative">
                     <button
                       type="button"
                       onClick={() => setOpenMenuId(menuOpen ? null : m.id)}
                       disabled={isBusy}
                       className="p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                      aria-label={`Member actions for ${m.user.name ?? m.user.email}`}
+                      aria-label={`Member actions for ${personName(m.user)}`}
                     >
                       {isBusy ? (
                         <Loader2 size={14} className="animate-spin" />
@@ -604,9 +631,9 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                         ref={menuRef}
                         className="absolute right-0 top-full mt-1 z-10 w-52 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] shadow-lg py-1"
                       >
-                        {(m.status === "pending" || m.status === "expired") && (
+                        {isInvitation && (
                           <>
-                            {m.status === "pending" && (
+                            {m.status === "pending" && mayManageMembers && (
                               <MenuItem
                                 icon={UserCog}
                                 label="Edit profile"
@@ -637,15 +664,17 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                         )}
                         {m.status === "active" && (
                           <>
-                            <MenuItem
-                              icon={UserCog}
-                              label="Edit profile"
-                              onClick={() => {
-                                setEditingMember(m);
-                                setOpenMenuId(null);
-                              }}
-                            />
-                            {isCurrentUserOwner && me && m.userId !== me.id && (
+                            {mayManageMembers && (
+                              <MenuItem
+                                icon={UserCog}
+                                label="Edit profile"
+                                onClick={() => {
+                                  setEditingMember(m);
+                                  setOpenMenuId(null);
+                                }}
+                              />
+                            )}
+                            {mayTransfer && (
                               <MenuItem
                                 icon={Crown}
                                 label="Transfer ownership"
@@ -655,18 +684,18 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                                 }}
                               />
                             )}
-                            <MenuItem
+                            {mayManageMembers && <MenuItem
                               icon={PauseCircle}
                               label="Deactivate"
                               onClick={() =>
                                 void runAction(
                                   m.id,
                                   "deactivate",
-                                  `Deactivate ${m.user.name ?? m.user.email}? They will lose access to the workspace immediately. You can reactivate them later.`,
+                                  `Deactivate ${personName(m.user)}? They will lose access to the workspace immediately. You can reactivate them later.`,
                                 )
                               }
-                            />
-                            <MenuItem
+                            />}
+                            {mayManageMembers && <MenuItem
                               icon={Trash2}
                               label="Remove from workspace"
                               variant="danger"
@@ -674,13 +703,13 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                                 void runAction(
                                   m.id,
                                   "delete",
-                                  removeQuestion(m.user.name ?? m.user.email, workspace.name),
+                                  removeQuestion(personName(m.user), workspace.name),
                                 )
                               }
-                            />
+                            />}
                           </>
                         )}
-                        {m.status === "deactivated" && (
+                        {m.status === "deactivated" && mayManageMembers && (
                           <>
                             <MenuItem
                               icon={PlayCircle}
@@ -697,7 +726,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                                 void runAction(
                                   m.id,
                                   "delete",
-                                  removeQuestion(m.user.name ?? m.user.email, workspace.name),
+                                  removeQuestion(personName(m.user), workspace.name),
                                 )
                               }
                             />
@@ -705,7 +734,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
                         )}
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </div>
               </div>
             );
@@ -725,7 +754,7 @@ export default function MembersPage(props: { params: Promise<{ workspaceSlug: st
 
       <TransferOwnershipConfirmDialog
         targetName={
-          transferTarget ? transferTarget.user.name ?? transferTarget.user.email : null
+          transferTarget ? personName(transferTarget.user) : null
         }
         pending={transferOwnership.isPending}
         error={transferError}

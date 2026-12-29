@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import * as service from "../services/process-attachment.service.js";
-import { requireInstanceReader } from "../services/form-process/engine.service.js";
+import { requireInstanceReader, requireStageActor } from "../services/form-process/engine.service.js";
 import { success, error } from "../lib/response.js";
 import { isServiceError } from "../lib/service-result.js";
 import { workspaceGuard, resolveFormProcessInstance } from "../lib/workspace-guard.js";
@@ -25,13 +25,11 @@ export default async function processAttachmentsRoutes(fastify: FastifyInstance)
   //
   // Attachment events belong to a form-process instance; without this guard a
   // signed-in stranger could read another workspace's attachment audit log and
-  // append events to it. Read = view_processes or a step held in the instance
-  // (checked in the handler, T251); write = edit_processes (§2a).
+  // append events to it. Both rights are asked in the handler: read =
+  // view_processes or a step held in the instance (T251); write = whoever may
+  // fill in the step the file belongs to (spec 088).
   fastify.addHook("preHandler", workspaceGuard({
     resolvers: { instanceId: resolveFormProcessInstance },
-    rights: {
-      "POST /form-process-instances/:instanceId/attachments": { capability: "edit_processes" },
-    },
   }));
 
   // List the full audit log for an instance — added/removed/replaced events
@@ -78,6 +76,8 @@ export default async function processAttachmentsRoutes(fastify: FastifyInstance)
       if (body.file.dataUrl && body.file.dataUrl.length > MAX_INLINE_BYTES) {
         return reply.status(400).send(error("VALIDATION", `Inline file too large (max ${MAX_INLINE_BYTES} bytes; switch to storageUrl for larger files)`));
       }
+      const refusal = await requireStageActor(fastify.prisma, request.params.instanceId, [body.stageRef], request.user.id);
+      if (refusal) return reply.status(statusFor(refusal.error)).send(error(refusal.error, refusal.message));
       const result = await service.recordAttachmentEvent(fastify.prisma, {
         instanceId: request.params.instanceId,
         stageRef: body.stageRef,

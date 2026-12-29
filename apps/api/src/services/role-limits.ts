@@ -17,15 +17,8 @@ import { getEffectiveCapabilities } from "./permission-resolver.service.js";
 
 type StoredRole = Pick<WorkspaceRole, "name" | "isBuiltIn"> & { capabilities: unknown };
 type Rights = Record<Capability, CapabilityScope>;
-type Refusal = { error: "FORBIDDEN"; message: string };
+export type Refusal = { error: "FORBIDDEN"; message: string };
 type Actor = { workspaceId: string; actorId: string };
-
-/**
- * No code asks for these, and the editor does not show them (`manage_billing` only where there are paid plans), so whether
- * somebody has them says nothing about what they may give. A right that starts to count leaves this list.
- */
-const UNUSED: ReadonlySet<Capability> = new Set<Capability>(["manage_companies", "manage_assignments", "manage_billing"]);
-const COMPARED = CAPABILITY_NAMES.filter((capability) => !UNUSED.has(capability));
 
 const forbidden = (message: string): Refusal => ({ error: "FORBIDDEN", message });
 
@@ -54,7 +47,7 @@ export async function rightsOfPerson(prisma: PrismaClient, { workspaceId, actorI
 
 /** The first right of `wanted` that goes further than `held`. */
 export function rightBeyond(held: Rights, wanted: Rights): Capability | null {
-  return COMPARED.find((name) => SCOPE_ORDER[wanted[name]] > SCOPE_ORDER[held[name]]) ?? null;
+  return CAPABILITY_NAMES.find((name) => SCOPE_ORDER[wanted[name]] > SCOPE_ORDER[held[name]]) ?? null;
 }
 
 /** As the role editor writes it. */
@@ -104,7 +97,7 @@ export async function refuseRoleChange(
   capabilities: unknown,
 ): Promise<Refusal | null> {
   const [old, wanted] = [rightsOfRole(before), rightsOfRole({ capabilities })];
-  const changed = COMPARED.filter((name) => old[name] !== wanted[name]);
+  const changed = CAPABILITY_NAMES.filter((name) => old[name] !== wanted[name]);
   if (changed.length === 0 || (await isWorkspaceOwner(prisma, actor))) return null;
   if (isAdminRole(before)) return forbidden("Only an owner can change the rights of the role Admin.");
 

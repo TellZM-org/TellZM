@@ -371,7 +371,7 @@ async function recreateAAutomation(world: TwoWorkspaceWorld, rows: PageToolRows)
 }
 
 /** Recreate A's schedule (DELETE consumes it) under the same id. */
-async function recreateASchedule(world: TwoWorkspaceWorld, rows: PageToolRows): Promise<void> {
+async function recreateASchedule(world: TwoWorkspaceWorld, rows: PageToolRows, createdById = world.a.owner.id): Promise<void> {
   await prisma.pageSchedule.deleteMany({ where: { id: rows.aScheduleId } });
   await prisma.pageSchedule.create({
     data: {
@@ -382,7 +382,7 @@ async function recreateASchedule(world: TwoWorkspaceWorld, rows: PageToolRows): 
       cronExpression: "0 9 * * 1",
       timezone: "UTC",
       variableExpressions: {} as Prisma.InputJsonValue,
-      createdById: world.a.owner.id,
+      createdById,
     },
   });
 }
@@ -831,6 +831,14 @@ describe("page-templates.route.ts — cross-workspace access control", () => {
   });
 
   describe("controls", () => {
+    /** Only its maker, an owner or an admin changes a template. */
+    const madeBy = ({ id }: { id: string }) => prisma.pageTemplate.update({ where: { id: rows.aTemplateId }, data: { authorId: id, deletedAt: null } });
+
+    // Every member reads this page; changing something of it needs the right to edit.
+    beforeEach(async () => {
+      await prisma.pagePermission.create({ data: { pageId: rows.aPageId, subjectType: "user", subjectId: world.a.member.id, level: "edit", grantedById: world.a.owner.id } });
+    });
+
     it("[page-templates.route.ts] POST /workspaces/:workspaceId/page-templates — controls: A's owner and member keep access", async () => {
       await runControls("create page template", world, () =>
         inject({ method: "POST", url: aWsUrl(), payload: { sourcePageId: rows.aPageId, name: "control template" } }),
@@ -856,18 +864,19 @@ describe("page-templates.route.ts — cross-workspace access control", () => {
     });
 
     it("[page-templates.route.ts] PATCH /page-templates/:templateId — controls: A's owner and member keep access", async () => {
-      await runControls("update page template", world, () =>
-        inject({ method: "PATCH", url: `/page-templates/${rows.aTemplateId}`, payload: { description: "control edit" } }),
-      );
+      await runControls("update page template", world, async (actor) => {
+        await madeBy(actor);
+        return inject({ method: "PATCH", url: `/page-templates/${rows.aTemplateId}`, payload: { description: "control edit" } });
+      });
       const template = await prisma.pageTemplate.findUniqueOrThrow({ where: { id: rows.aTemplateId } });
       expect(template.description).toBe("control edit");
     });
 
     it("[page-templates.route.ts] DELETE /page-templates/:templateId — controls: A's owner and member keep access", async () => {
-      await runControls("delete page template", world, async () => {
+      await runControls("delete page template", world, async (actor) => {
         // Each fire consumes the template (soft delete); restore it first —
         // the repair is part of the control, not the guard.
-        await prisma.pageTemplate.update({ where: { id: rows.aTemplateId }, data: { deletedAt: null } });
+        await madeBy(actor);
         return inject({ method: "DELETE", url: `/page-templates/${rows.aTemplateId}` });
       });
       const template = await prisma.pageTemplate.findUniqueOrThrow({ where: { id: rows.aTemplateId } });
@@ -875,13 +884,14 @@ describe("page-templates.route.ts — cross-workspace access control", () => {
     });
 
     it("[page-templates.route.ts] POST /page-templates/:templateId/versions — controls: A's owner and member keep access", async () => {
-      await runControls("publish template version", world, () =>
-        inject({
+      await runControls("publish template version", world, async (actor) => {
+        await madeBy(actor);
+        return inject({
           method: "POST",
           url: `/page-templates/${rows.aTemplateId}/versions`,
           payload: { blocks: [], variables: [], actions: [], conditions: [], changelog: "control" },
-        }),
-      );
+        });
+      });
       expect(await prisma.pageTemplateVersion.count({ where: { templateId: rows.aTemplateId } })).toBe(4);
     });
 
@@ -1210,6 +1220,11 @@ describe("page-automations.route.ts — cross-workspace access control", () => {
   });
 
   describe("controls", () => {
+    // Every member reads this page; changing something of it needs the right to edit.
+    beforeEach(async () => {
+      await prisma.pagePermission.create({ data: { pageId: rows.aPageId, subjectType: "user", subjectId: world.a.member.id, level: "edit", grantedById: world.a.owner.id } });
+    });
+
     it("[page-automations.route.ts] POST /pages/:pageId/automations — controls: A's owner and member keep access", async () => {
       await runControls("create page automation", world, () =>
         inject({
@@ -1511,16 +1526,17 @@ describe("page-schedules.route.ts — cross-workspace access control", () => {
     });
 
     it("[page-schedules.route.ts] PATCH /page-schedules/:scheduleId — controls: A's owner and member keep access", async () => {
-      await runControls("update page schedule", world, () =>
-        inject({ method: "PATCH", url: `/page-schedules/${rows.aScheduleId}`, payload: { isActive: false } }),
-      );
+      await runControls("update page schedule", world, async (actor) => {
+        await recreateASchedule(world, rows, actor.id); // only its maker, an owner or an admin changes one
+        return inject({ method: "PATCH", url: `/page-schedules/${rows.aScheduleId}`, payload: { isActive: false } });
+      });
       const schedule = await prisma.pageSchedule.findUniqueOrThrow({ where: { id: rows.aScheduleId } });
       expect(schedule.isActive).toBe(false);
     });
 
     it("[page-schedules.route.ts] DELETE /page-schedules/:scheduleId — controls: A's owner and member keep access", async () => {
-      await runControls("delete page schedule", world, async () => {
-        await recreateASchedule(world, rows); // each fire consumes the schedule
+      await runControls("delete page schedule", world, async (actor) => {
+        await recreateASchedule(world, rows, actor.id); // each fire consumes the schedule
         return inject({ method: "DELETE", url: `/page-schedules/${rows.aScheduleId}` });
       });
       expect(await prisma.pageSchedule.count({ where: { id: rows.aScheduleId } })).toBe(0);

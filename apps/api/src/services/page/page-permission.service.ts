@@ -1,7 +1,7 @@
-import type { PrismaClient, Prisma } from "@prisma/client";
+import type { MemberRole, PrismaClient, Prisma } from "@prisma/client";
 import type { ServiceResult } from "../../lib/service-result.js";
 import type { PagePermissionDTO } from "@axon/shared-types";
-import { factsOf, loadAccessSnapshot, opensProject } from "../project-access/index.js";
+import { factsOf, loadAccessSnapshot, opensProject, type PageAccess } from "../project-access/index.js";
 import { notifyPageAccessChanged } from "./live/access-notify.js";
 
 const LEVEL_HIERARCHY: Record<string, number> = {
@@ -69,11 +69,11 @@ async function pageLevels(
 
   for (const userId of new Set(userIds)) {
     const facts = factsOf(snapshot, userId);
-    const type = snapshot.people.get(userId)?.type;
-    if (facts === null || type === undefined) continue;
+    const person = snapshot.people.get(userId);
+    if (facts === null || person === undefined) continue;
     let level = NO_ACCESS;
     if (page.projectId === null || opensProject(facts, page.projectId)) {
-      level = page.ownerId === userId || type === "OWNER" || type === "ADMIN" ? LEVEL_HIERARCHY["full"]! : LEVEL_HIERARCHY["view"]!;
+      level = page.ownerId === userId || person.administrator ? LEVEL_HIERARCHY["full"]! : LEVEL_HIERARCHY["view"]!;
     }
     for (const share of shares) {
       const reaches =
@@ -99,6 +99,35 @@ export async function checkPageAccess(
   // keeps the deletedAt:null filter so every existing caller is unchanged.
   const levels = await pageLevels(prisma, pageId, [userId], opts?.allowDeleted ? {} : { deletedAt: null });
   return (levels.get(userId) ?? NO_ACCESS) >= LEVEL_HIERARCHY[minLevel]!;
+}
+
+/** The condition for the pages `checkPageAccess` lets this member edit; `access` is their own. */
+export async function editablePageWhere(prisma: PrismaClient, access: PageAccess, member: { userId: string; role: MemberRole }): Promise<Prisma.PageWhereInput> {
+  const { userId, role } = member;
+  const anyMaker = role === "OWNER" || role === "ADMIN";
+  // Prisma drops an empty condition inside OR, so "every page" has to be said here.
+  if (anyMaker && access.all) return {};
+  const teams = await prisma.teamMember.findMany({ where: { userId, team: { workspaceId: access.workspaceId } }, select: { teamId: true } });
+  const own: Prisma.PageWhereInput = anyMaker ? {} : { ownerId: userId };
+  if (!access.all) own.OR = [{ projectId: null }, { projectId: { in: access.projectIds } }];
+  const levels = Object.keys(LEVEL_HIERARCHY).filter((level) => LEVEL_HIERARCHY[level]! >= LEVEL_HIERARCHY["edit"]!);
+  return {
+    OR: [
+      own,
+      {
+        permissions: {
+          some: {
+            level: { in: levels },
+            OR: [
+              { subjectType: "user", subjectId: userId },
+              { subjectType: "workspace", subjectId: access.workspaceId },
+              { subjectType: "team", subjectId: { in: teams.map((row) => row.teamId) } },
+            ],
+          },
+        },
+      },
+    ],
+  };
 }
 
 /** Which of these people can read the page: for messages about it. */

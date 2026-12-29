@@ -3,6 +3,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useDataTableApi } from "../../hooks/useDataTableApis";
+import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useMe } from "../../hooks/useWorkspace";
 import { ApiManagePanel } from "./ApiManagePanel";
 
@@ -21,6 +22,8 @@ type ManageApiDialogProps = {
 export function ManageApiDialog({ apiId, onOpenChange }: ManageApiDialogProps) {
   const { data: api, isLoading, isError } = useDataTableApi(apiId ?? undefined);
   const { data: me } = useMe();
+  const { administrator } = useMyCapabilities(api?.workspaceId);
+  const mayManage = administrator || me === undefined || me.id === api?.createdBy.id;
 
   return (
     <Dialog.Root open={apiId != null} onOpenChange={onOpenChange}>
@@ -49,6 +52,8 @@ export function ManageApiDialog({ apiId, onOpenChange }: ManageApiDialogProps) {
             <ApiManagePanel
               api={api}
               currentUserId={me?.id}
+              refusal={mayManage ? undefined : "Only the person who made it, an owner or an admin can change it."}
+              mayTakeOver={administrator && me?.id !== api.createdBy.id}
               onDeleted={() => onOpenChange(false)}
             />
           )}

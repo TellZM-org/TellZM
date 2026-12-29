@@ -38,6 +38,7 @@ const project = (id: string, name: string, canManageMembers: boolean) => ({ id, 
 beforeEach(() => {
   api.post.mockReset().mockResolvedValue({ emailSent: true });
   api.get.mockReset().mockImplementation(async (path: string) => {
+    if (path === "/workspaces/w1/my-capabilities") return { capabilities: { invite_members: true, manage_members: true } };
     if (path === "/users/me") return { id: "me" };
     if (path === "/workspaces") return [{ id: "w1", slug: "main", name: "Main", companyId: null }];
     if (path === "/workspaces/w1/projects") return [project("a", "Website", true), project("b", "Shop", true), project("c", "Budget", false)];

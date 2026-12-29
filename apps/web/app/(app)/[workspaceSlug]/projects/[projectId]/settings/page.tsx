@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, use } from "react";
+import { useCallback, useState, useEffect, use } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,7 +19,8 @@ import {
   Shield,
   User,
 } from "lucide-react";
-import { api } from "../../../../../../src/lib/api-client";
+import { personName } from "../../../../../../src/lib/person-name";
+import { ApiError, api, errorText } from "../../../../../../src/lib/api-client";
 import { changeErrorText, confirmAccessLoss, withConfirmation } from "../../../../../../src/lib/access-loss";
 import { TeamPicker } from "../../../../../../src/components/teams/TeamPicker";
 import { BucketPicker } from "../../../../../../src/components/buckets/BucketPicker";
@@ -29,10 +30,13 @@ import { EntityCalendarLinker } from "../../../../../../src/components/calendar/
 import { ProjectDocumentEditor } from "../../../../../../src/components/projects/ProjectDocumentEditor";
 import { AssignedToCard } from "../../../../../../src/components/assignments/AssignedToCard";
 import { useWorkspaceBySlug } from "../../../../../../src/hooks/useWorkspace";
-import { useViewOnly } from "../../../../../../src/components/access/ViewOnly";
+import { ViewOnly, useRights } from "../../../../../../src/components/access/ViewOnly";
+import { useToast } from "../../../../../../src/components/ui/Toast";
+import { Markdown } from "../../../../../../src/components/ui/Markdown";
+import { ProjectDocumentSections } from "../../../../../../src/components/projects/ProjectDocumentSections";
 import { EmptyState } from "../../../../../../src/components/ui/EmptyState";
 import { AlsoSeeProject } from "../../../../../../src/components/access/AlsoSeeProject";
-import { useAddProjectMember, useMayManageProjectMembers, useProjectMembers, useProjectPeople } from "../../../../../../src/hooks/useProjectPeople";
+import { useAddProjectMember, useMayChangeProjectOwner, useMayManageProjectMembers, useMayOpenProjectSettings, useProjectMembers, useProjectPeople } from "../../../../../../src/hooks/useProjectPeople";
 import { useCompanySlug } from "../../../../../../src/hooks/useCompanySlug";
 
 type Project = {
@@ -81,25 +85,47 @@ const ROLES = [
   { value: "GUEST", label: "Guest", icon: User, color: "text-text-muted" },
 ];
 
+const OWNER_OUT_OF_REACH = "Only an owner of the project, or somebody who manages members, can change its owner.";
+
 type PageProps = { params: Promise<{ workspaceSlug: string; projectId: string }> };
 
 export default function ProjectSettingsPage(props: PageProps) {
-  return useViewOnly() ? (
+  const { projectId } = use(props.params);
+  const rights = useRights();
+  const { data: project } = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => api.get<Project>(`/projects/${projectId}`),
+  });
+  const mayOpen = useMayOpenProjectSettings(projectId, project);
+  if (mayOpen === undefined) return <Loading />;
+  return mayOpen ? (
+    <ProjectSettings {...props} />
+  ) : (
     <EmptyState
       icon={<Settings size={40} strokeWidth={1.5} aria-hidden />}
       title="You can view this project"
-      description="Guests cannot change a project or its settings."
+      description={rights.isGuest ? "Guests cannot change a project or its settings." : rights.mayEditProject(projectId).reason ?? ""}
     />
-  ) : (
-    <ProjectSettings {...props} />
   );
 }
 
+function Loading() {
+  return (
+    <div className="flex items-center justify-center h-full">
+      <Loader2 size={24} className="animate-spin text-text-muted" />
+    </div>
+  );
+}
+
+/** Each card asks its own right: somebody who only manages the members reads the rest. */
 function ProjectSettings(props: PageProps) {
   const params = use(props.params);
   const companySlug = useCompanySlug();
   const router = useRouter();
   const qc = useQueryClient();
+  const { toast } = useToast();
+  const rights = useRights();
+  const mayEdit = rights.mayEditProject(params.projectId);
   const { data: workspace } = useWorkspaceBySlug(params.workspaceSlug);
 
   const { data: project, isLoading } = useQuery({
@@ -109,8 +135,11 @@ function ProjectSettings(props: PageProps) {
 
   const { data: projectMembers = [] } = useProjectMembers(params.projectId);
   const canManageMembers = useMayManageProjectMembers(params.projectId, project?.workspaceId);
+  const mayChangeOwner = useMayChangeProjectOwner(params.projectId, project?.workspaceId);
   const sees = useProjectPeople(canManageMembers ? params.projectId : undefined);
   const refetchMembers = () => {
+    // Whose project it is decides about "own" and "team".
+    void qc.invalidateQueries({ queryKey: ["myCapabilities"] });
     void qc.invalidateQueries({ queryKey: ["projectMembers", params.projectId] });
     void qc.invalidateQueries({ queryKey: ["projectPeople", params.projectId] });
   };
@@ -148,7 +177,7 @@ function ProjectSettings(props: PageProps) {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
 
-  useEffect(() => {
+  const showStored = useCallback(() => {
     if (project) {
       setName(project.name);
       setDescription(project.description ?? "");
@@ -157,6 +186,7 @@ function ProjectSettings(props: PageProps) {
       setDeadline(project.endDate ? project.endDate.slice(0, 10) : "");
     }
   }, [project]);
+  useEffect(showStored, [showStored]);
 
   const updateMutation = useMutation({
     mutationFn: (data: Record<string, unknown>) =>
@@ -175,6 +205,7 @@ function ProjectSettings(props: PageProps) {
       void qc.invalidateQueries({ queryKey: ["projects"] });
       router.push(`${companySlug ? `/${companySlug}` : ""}/${params.workspaceSlug}/projects`);
     },
+    onError: (err) => toast("error", errorText(err, "The project could not be deleted.")),
   });
 
   const addMemberMutation = useAddProjectMember(params.projectId);
@@ -204,6 +235,10 @@ function ProjectSettings(props: PageProps) {
         // Send explicit null to clear, ISO date string when set.
         endDate: deadline ? new Date(deadline + "T00:00:00.000Z").toISOString() : null,
       });
+    } catch (err) {
+      // Refused: the stored values stand there again. After another failure the text stays, to save it once more.
+      if (err instanceof ApiError && err.status === 403) showStored();
+      toast("error", errorText(err, "The project could not be saved."));
     } finally {
       setSaving(false);
     }
@@ -217,13 +252,7 @@ function ProjectSettings(props: PageProps) {
     "Could not update project members.",
   );
 
-  if (isLoading || !project) {
-    return (
-      <div className="flex items-center justify-center h-full">
-        <Loader2 size={24} className="animate-spin text-text-muted" />
-      </div>
-    );
-  }
+  if (isLoading || !project) return <Loading />;
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -244,6 +273,7 @@ function ProjectSettings(props: PageProps) {
         <section className="rounded-lg border border-border bg-surface">
           <div className="px-5 py-4 border-b border-border">
             <h2 className="text-sm font-medium text-text">General</h2>
+            {mayEdit.reason && <p className="text-xs text-text-muted mt-1">{mayEdit.reason}</p>}
           </div>
           <div className="p-5 space-y-4">
             <div>
@@ -253,6 +283,7 @@ function ProjectSettings(props: PageProps) {
               <input
                 type="text"
                 value={name}
+                readOnly={!mayEdit.allowed}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
               />
@@ -262,12 +293,16 @@ function ProjectSettings(props: PageProps) {
               <label className="text-xs font-medium text-text-muted uppercase tracking-wider mb-1.5 block">
                 Description
               </label>
-              <MarkdownField
-                value={description}
-                onChange={setDescription}
-                placeholder="What is this project about? Markdown supported — headings, lists, **bold**, [links](https://…), tables …"
-                rows={3}
-              />
+              {mayEdit.allowed ? (
+                <MarkdownField
+                  value={description}
+                  onChange={setDescription}
+                  placeholder="What is this project about? Markdown supported — headings, lists, **bold**, [links](https://…), tables …"
+                  rows={3}
+                />
+              ) : (
+                <div className="text-sm text-text">{description ? <Markdown source={description} /> : "No description"}</div>
+              )}
             </div>
 
             <div>
@@ -280,6 +315,8 @@ function ProjectSettings(props: PageProps) {
                   <button
                     key={c}
                     type="button"
+                    disabled={!mayEdit.allowed}
+                    aria-label={`Color ${c}`}
                     onClick={() => setColor(c)}
                     className={`w-7 h-7 rounded-md border-2 transition-all ${
                       color === c ? "border-white scale-110" : "border-transparent hover:scale-105"
@@ -290,6 +327,7 @@ function ProjectSettings(props: PageProps) {
                 <input
                   type="color"
                   value={color}
+                  disabled={!mayEdit.allowed}
                   onChange={(e) => setColor(e.target.value)}
                   className="w-7 h-7 rounded-md border border-border cursor-pointer bg-transparent"
                   title="Custom color"
@@ -304,6 +342,7 @@ function ProjectSettings(props: PageProps) {
               </label>
               <select
                 value={defaultView}
+                disabled={!mayEdit.allowed}
                 onChange={(e) => setDefaultView(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
               >
@@ -324,6 +363,7 @@ function ProjectSettings(props: PageProps) {
                 <input
                   type="date"
                   value={deadline}
+                  disabled={!mayEdit.allowed}
                   onChange={(e) => setDeadline(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-surface-2 border border-border rounded-md text-text outline-none focus:border-accent"
                 />
@@ -367,6 +407,7 @@ function ProjectSettings(props: PageProps) {
                   entityType="project"
                   entityId={project.id}
                   currentTeamId={(project as Record<string, unknown>)["teamId"] as string ?? null}
+                  viewOnlyReason={mayEdit.reason}
                 />
               )}
             </div>
@@ -388,12 +429,12 @@ function ProjectSettings(props: PageProps) {
                   workspaceId={project.workspaceId}
                   entityType="PROJECT"
                   entityId={project.id}
-                  canEdit
+                  canEdit={mayEdit.allowed}
                 />
               </div>
             )}
 
-            <div className="flex items-center gap-3 pt-2">
+            {mayEdit.allowed && <div className="flex items-center gap-3 pt-2">
               <button
                 onClick={handleSave}
                 disabled={saving || !name.trim()}
@@ -403,7 +444,7 @@ function ProjectSettings(props: PageProps) {
                 Save Changes
               </button>
               {saved && <span className="text-xs text-success">Saved!</span>}
-            </div>
+            </div>}
           </div>
         </section>
 
@@ -461,11 +502,11 @@ function ProjectSettings(props: PageProps) {
                         <img src={m.user.avatarUrl} alt="" className="w-7 h-7 rounded-full" />
                       ) : (
                         <div className="w-7 h-7 rounded-full bg-surface-2 flex items-center justify-center text-xs font-medium text-text-muted">
-                          {(m.user.name ?? m.user.email)?.[0]?.toUpperCase() ?? "?"}
+                          {personName(m.user)[0]?.toUpperCase()}
                         </div>
                       )}
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm text-text truncate">{m.user.name ?? m.user.email}</div>
+                        <div className="text-sm text-text truncate">{personName(m.user)}</div>
                         <div className="text-xs text-text-muted">{m.user.email}</div>
                       </div>
                       <span className="text-xs text-accent">+ Add</span>
@@ -481,17 +522,18 @@ function ProjectSettings(props: PageProps) {
             {projectMembers.map((m) => {
               const roleCfg = ROLES.find((r) => r.value === m.role) ?? ROLES[2]!;
               const RoleIcon = roleCfg.icon;
+              const ownerOutOfReach = m.role === "OWNER" && !mayChangeOwner;
               return (
                 <div key={m.id} className="flex items-center gap-3 px-5 py-3">
                   {m.user.avatarUrl ? (
                     <img src={m.user.avatarUrl} alt="" className="w-8 h-8 rounded-full" />
                   ) : (
                     <div className="w-8 h-8 rounded-full bg-surface-2 flex items-center justify-center text-xs font-medium text-text-muted">
-                      {(m.user.name ?? m.user.email)?.[0]?.toUpperCase() ?? "?"}
+                      {personName(m.user)[0]?.toUpperCase()}
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm text-text truncate">{m.user.name ?? m.user.email}</div>
+                    <div className="text-sm text-text truncate">{personName(m.user)}</div>
                     <div className="text-xs text-text-muted">{m.user.email}</div>
                     {sees.has(m.userId) && sees.get(m.userId)?.sees !== "project" && (
                       <div className="text-xs text-warning">Cannot open this project, because their role shows no projects.</div>
@@ -503,13 +545,14 @@ function ProjectSettings(props: PageProps) {
                       {/* Role selector */}
                       <select
                         value={m.role}
-                        aria-label={`Role for ${m.user.name ?? m.user.email}`}
-                        disabled={updateRoleMutation.isPending}
+                        aria-label={`Role for ${personName(m.user)}`}
+                        disabled={updateRoleMutation.isPending || ownerOutOfReach}
+                        title={ownerOutOfReach ? OWNER_OUT_OF_REACH : undefined}
                         onChange={(e) => updateRoleMutation.mutate({ memberId: m.id, role: e.target.value })}
                         className="px-2 py-1 text-xs bg-surface-2 border border-border rounded text-text outline-none focus:border-accent disabled:opacity-50"
                       >
                         {ROLES.map((r) => (
-                          <option key={r.value} value={r.value}>{r.label}</option>
+                          <option key={r.value} value={r.value} disabled={r.value === "OWNER" && !mayChangeOwner}>{r.label}</option>
                         ))}
                       </select>
 
@@ -517,10 +560,10 @@ function ProjectSettings(props: PageProps) {
                       <button
                         type="button"
                         onClick={() => removeMemberMutation.mutate(m.id)}
-                        disabled={removeMemberMutation.isPending}
+                        disabled={removeMemberMutation.isPending || ownerOutOfReach}
                         className="p-1 text-text-muted hover:text-danger rounded transition-colors disabled:opacity-50"
-                        title="Remove from project"
-                        aria-label={`Remove ${m.user.name ?? m.user.email} from project`}
+                        title={ownerOutOfReach ? OWNER_OUT_OF_REACH : "Remove from project"}
+                        aria-label={`Remove ${personName(m.user)} from project`}
                       >
                         <X size={14} />
                       </button>
@@ -556,7 +599,7 @@ function ProjectSettings(props: PageProps) {
             </p>
           </div>
           <div className="p-5">
-            <ProjectDocumentEditor projectId={params.projectId} />
+            {mayEdit.allowed ? <ProjectDocumentEditor projectId={params.projectId} /> : <ProjectDocumentSections projectId={params.projectId} />}
           </div>
         </section>
 
@@ -565,6 +608,7 @@ function ProjectSettings(props: PageProps) {
           <AssignedToCard
             workspaceCompanyId={workspace?.companyId ?? null}
             value={project.assignedToCompanyId}
+            disabled={!mayEdit.allowed}
             onSave={async (next) => {
               await updateMutation.mutateAsync({ assignedToCompanyId: next });
             }}
@@ -576,21 +620,23 @@ function ProjectSettings(props: PageProps) {
           <section className="space-y-3">
             <h2 className="text-sm font-medium text-text">Linked Data</h2>
             {crossEntityFields.map((f) => (
-              <CrossEntityRelations
-                key={f.id}
-                entityType="project"
-                entityId={params.projectId}
-                workspaceId={project!.workspaceId}
-                fieldId={f.config.inverseFieldId ?? f.id}
-                fieldName={f.name}
-                sourceTableId={f.config.targetTableId}
-                sourceTableName={f.name}
-              />
+              <ViewOnly key={f.id} reason={mayEdit.reason}>
+                <CrossEntityRelations
+                  entityType="project"
+                  entityId={params.projectId}
+                  workspaceId={project!.workspaceId}
+                  fieldId={f.config.inverseFieldId ?? f.id}
+                  fieldName={f.name}
+                  sourceTableId={f.config.targetTableId}
+                  sourceTableName={f.name}
+                />
+              </ViewOnly>
             ))}
           </section>
         )}
 
         {/* Danger Zone */}
+        {rights.mayDeleteProject(params.projectId).allowed && (
         <section className="rounded-lg border border-danger/30 bg-danger/5">
           <div className="px-5 py-4 border-b border-danger/20">
             <h2 className="text-sm font-medium text-danger flex items-center gap-2">
@@ -630,6 +676,7 @@ function ProjectSettings(props: PageProps) {
             )}
           </div>
         </section>
+        )}
       </div>
     </div>
   );

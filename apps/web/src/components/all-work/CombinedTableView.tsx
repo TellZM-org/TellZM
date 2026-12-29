@@ -9,9 +9,12 @@ import { projectTree, filterAndSortRows } from "./tree-projection";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useTaskPanel } from "../../hooks/useTaskPanel";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
 import { useInvalidateAllWork } from "../../hooks/useAllWork";
-import { useIsGuest, useWorkspaceBySlug } from "../../hooks/useWorkspace";
+import { useWorkspaceBySlug } from "../../hooks/useWorkspace";
+import { useWorkRights } from "../../hooks/useWorkRights";
+import { Refused } from "../access/ViewOnly";
+import { useToast } from "../ui/Toast";
 import { NoProjects } from "../access/NoProjects";
 
 const DEFAULT_COLUMNS = [
@@ -37,7 +40,8 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
   const router = useRouter();
   const companySlug = useCompanySlug();
   const { hasOpenProjects } = useMyCapabilities(workspace?.id);
-  const isGuest = useIsGuest(workspace?.id);
+  const rights = useWorkRights(workspace?.id);
+  const { toast } = useToast();
   const invalidate = useInvalidateAllWork(workspace?.id);
   const [editingCell, setEditingCell] = useState<{ taskId: string; field: string } | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -65,7 +69,6 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
   }, [tree, store]);
 
   const startEdit = (taskId: string, field: string, currentValue: string) => {
-    if (isGuest) return;
     setEditingCell({ taskId, field });
     setEditValue(currentValue);
   };
@@ -81,10 +84,12 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
       try {
         await api.patch(`/tasks/${editingCell.taskId}`, patch);
         invalidate();
-      } catch { /* silently fail — user sees old value on next refresh */ }
+      } catch (err) {
+        toast("error", errorText(err, "The task could not be changed."));
+      }
     }
     setEditingCell(null);
-  }, [editingCell, editValue, invalidate]);
+  }, [editingCell, editValue, invalidate, toast]);
 
   const sortByColumn = (field: string) => {
     const sortField = field === "assignee" ? "assigneeName" : field === "project" ? "projectName" : field;
@@ -158,6 +163,8 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
             }
 
             const t = row.node;
+            const { allowed: mayEdit, reason } = rights.mayEditTask(t);
+            const valueCell = `px-3 py-1.5 text-xs ${mayEdit ? "cursor-pointer" : ""}`;
             const isEditing = (field: string) =>
               editingCell?.taskId === t.id && editingCell.field === field;
 
@@ -177,8 +184,8 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
                 </td>
                 {/* Status — click to inline-edit */}
                 <td
-                  className="px-3 py-1.5 text-xs cursor-pointer"
-                  onClick={() => startEdit(t.id, "status", t.status)}
+                  className={valueCell}
+                  onClick={mayEdit ? () => startEdit(t.id, "status", t.status) : undefined}
                 >
                   {isEditing("status") ? (
                     <select
@@ -193,15 +200,17 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
                       ))}
                     </select>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded-full bg-surface-2 text-text-muted">
-                      {t.status.replace("_", " ")}
-                    </span>
+                    <Refused reason={reason}>
+                      <span className="px-1.5 py-0.5 rounded-full bg-surface-2 text-text-muted">
+                        {t.status.replace("_", " ")}
+                      </span>
+                    </Refused>
                   )}
                 </td>
                 {/* Priority */}
                 <td
-                  className="px-3 py-1.5 text-xs cursor-pointer"
-                  onClick={() => startEdit(t.id, "priority", t.priority)}
+                  className={valueCell}
+                  onClick={mayEdit ? () => startEdit(t.id, "priority", t.priority) : undefined}
                 >
                   {isEditing("priority") ? (
                     <select
@@ -216,7 +225,9 @@ export function CombinedTableView({ workspaceSlug, tree, isLoading }: Props) {
                       ))}
                     </select>
                   ) : (
-                    <span className="text-text-muted">{t.priority}</span>
+                    <Refused reason={reason}>
+                      <span className="text-text-muted">{t.priority}</span>
+                    </Refused>
                   )}
                 </td>
                 <td className="px-3 py-1.5 text-xs text-text-muted truncate max-w-[120px]">

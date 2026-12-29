@@ -6,6 +6,7 @@ import { API_URL, getAuthHeader } from "../../lib/api-client";
 import { StoredLink } from "../ui/StoredLink";
 import { safeAttachmentHref } from "../../lib/public-page";
 import { notifyPlanLimitFromApi } from "@edition/client-events";
+import { reportWorkRefusal } from "../../lib/work-refusal";
 import { useViewOnly } from "../access/ViewOnly";
 
 type Attachment = {
@@ -84,6 +85,7 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
         if (!resp.ok || !json.success) {
           if (typeof json?.error?.code === "string" && typeof json?.error?.message === "string") {
             notifyPlanLimitFromApi(json.error.code, json.error.message, json.error.details);
+            reportWorkRefusal(json.error.message);
           }
           setError(json.error?.message ?? "Upload failed");
           return;
@@ -131,6 +133,7 @@ export function AttachmentSection({ taskId, attachments: initialAttachments, onD
       if (resp.ok && json.success) {
         setItems((prev) => prev.filter((a) => a.id !== id));
       } else {
+        reportWorkRefusal(json.error?.message);
         setError(json.error?.message ?? "Delete failed");
       }
     } catch (e) {

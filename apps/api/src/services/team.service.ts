@@ -6,8 +6,8 @@ import type {
 } from "@axon/shared-types";
 import type { ServiceResult } from "../lib/service-result.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { refuseWithoutRight } from "./administrators.js";
 import { changeAccess, getProjectAccess, projectAccessChanged, type AccessLossRefusal, type ProjectAccess } from "./project-access/index.js";
-import { hasCapability } from "./permission-resolver.service.js";
 import { refuseStrongerRole } from "./role-limits.js";
 import { logRoleAudit } from "./role.service.js";
 import { getVisiblePeople, seesPerson, withoutAddress, type VisiblePeople } from "./visible-people.service.js";
@@ -33,9 +33,8 @@ async function verifyTeamAccess(prisma: PrismaClient, teamId: string, userId: st
   return { team, member };
 }
 
-function isAdminOrOwner(role: string): boolean {
-  return role === "OWNER" || role === "ADMIN";
-}
+/** The right that changes every team; the lead changes the own one. */
+const refuseTeams = (prisma: PrismaClient, workspaceId: string, userId: string) => refuseWithoutRight(prisma, { workspaceId, userId }, "manage_teams");
 
 /** A guest changes nothing, also as the lead of a team. */
 function leads({ team, member }: { team: { leadId: string | null }; member: { userId: string; role: string } }): boolean {
@@ -66,6 +65,13 @@ const teamDetailInclude = {
 };
 
 // ─── CRUD ─────────────────────────────────────────────────────
+
+/** Null, or that this team is not one of the workspace. For whatever gives a project or a section to a team. */
+export async function refuseForeignTeam(prisma: PrismaClient, workspaceId: string, teamId: string | null | undefined) {
+  if (!teamId) return null;
+  const team = await prisma.team.findFirst({ where: { id: teamId, workspaceId }, select: { id: true } });
+  return team ? null : { error: "NOT_FOUND" as const, message: "Team not found" };
+}
 
 export async function listTeams(
   prisma: PrismaClient,
@@ -123,7 +129,8 @@ export async function createTeam(
 ): Promise<ServiceResult<unknown>> {
   const member = await verifyWorkspaceMember(prisma, workspaceId, userId);
   if (!member) return { error: "FORBIDDEN", message: "Not a member of this workspace" };
-  if (!isAdminOrOwner(member.role)) return { error: "FORBIDDEN", message: "Only admins and owners can create teams" };
+  const refused = await refuseTeams(prisma, workspaceId, userId);
+  if (refused) return refused;
 
   const team = await prisma.team.create({
     data: {
@@ -147,11 +154,10 @@ export async function updateTeam(
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
-  const { team, member } = access;
+  const { team } = access;
   const isLead = leads(access);
-  if (!isAdminOrOwner(member.role) && !isLead) {
-    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can update this team" };
-  }
+  const refused = await refuseTeams(prisma, team.workspaceId, userId);
+  if (refused && !isLead) return refused;
 
   // A body-borne leadId must be an ACTIVE member of the team's workspace —
   // anything else is "User not found" and nothing is stored (the response
@@ -177,6 +183,14 @@ export async function updateTeam(
     },
     include: teamDetailInclude,
   });
+  if (updated.leadId !== team.leadId) {
+    await logRoleAudit(prisma, team.workspaceId, userId, "team_lead_changed", {
+      targetType: "team",
+      targetId: teamId,
+      before: { leadId: team.leadId },
+      after: { leadId: updated.leadId },
+    });
+  }
 
   return { data: updated };
 }
@@ -196,9 +210,8 @@ export async function deleteTeam(
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
-  if (!isAdminOrOwner(access.member.role)) {
-    return { error: "FORBIDDEN", message: "Only admins and owners can delete teams" };
-  }
+  const refused = await refuseTeams(prisma, access.team.workspaceId, userId);
+  if (refused) return refused;
   const tooWide = await refuseStrongerTeam(prisma, access.team, userId);
   if (tooWide) return tooWide;
 
@@ -236,11 +249,10 @@ export async function addMember(
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
-  const { team, member } = access;
+  const { team } = access;
   const isLead = leads(access);
-  if (!isAdminOrOwner(member.role) && !isLead) {
-    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can add members" };
-  }
+  const refused = await refuseTeams(prisma, team.workspaceId, userId);
+  if (refused && !isLead) return refused;
 
   // Verify target user is a workspace member
   const targetMember = await verifyWorkspaceMember(prisma, team.workspaceId, data.userId);
@@ -256,7 +268,6 @@ export async function addMember(
   const tooWide = await refuseStrongerTeam(prisma, team, userId);
   if (tooWide) return tooWide;
 
-  const mayOpenMore = isAdminOrOwner(member.role) || (await hasCapability(prisma, userId, workspaceId, "manage_teams"));
   const teamMember = await prisma
     .$transaction(async (tx) => {
       const before = await getProjectAccess(tx, userId, workspaceId);
@@ -265,7 +276,7 @@ export async function addMember(
         include: { user: { select: { id: true, name: true, email: true, avatarUrl: true } } },
       });
       // With the setting "team" a lead could open everybody's projects by adding them.
-      if (!mayOpenMore && opensMore(before, await getProjectAccess(tx, userId, workspaceId))) throw new OpensMore();
+      if (refused && opensMore(before, await getProjectAccess(tx, userId, workspaceId))) throw new OpensMore();
       return created;
     })
     .catch((err: unknown) => {
@@ -283,8 +294,9 @@ export async function addMember(
     after: { userId: data.userId },
   });
   // Projects can open to the new member and to the others of the team.
-  await projectAccessChanged({ workspaceId });
-  return { data: teamMember };
+  await projectAccessChanged({ workspaceId, rights: true });
+  const visible = await getVisiblePeople(prisma, userId, workspaceId);
+  return { data: { ...teamMember, user: withoutAddress(visible, teamMember.user) } };
 }
 
 export async function removeMember(
@@ -297,11 +309,10 @@ export async function removeMember(
   const access = await verifyTeamAccess(prisma, teamId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Team not found or access denied" };
 
-  const { team, member } = access;
+  const { team } = access;
   const isLead = leads(access);
-  if (!isAdminOrOwner(member.role) && !isLead) {
-    return { error: "FORBIDDEN", message: "Only admins, owners, or team lead can remove members" };
-  }
+  const refused = await refuseTeams(prisma, team.workspaceId, userId);
+  if (refused && !isLead) return refused;
   // A lead decides who leaves their team, whatever its role is, and everybody may leave themselves.
   const tooWide = isLead || targetUserId === userId ? null : await refuseStrongerTeam(prisma, team, userId);
   if (tooWide) return tooWide;

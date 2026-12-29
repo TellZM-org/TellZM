@@ -12,8 +12,10 @@ import {
   ArrowRightLeft,
   Clock,
 } from "lucide-react";
-import { useMe, useWorkspaceBySlug, useWorkspaceMembers } from "../../../../../src/hooks/useWorkspace";
-import { useMyCapabilities } from "../../../../../src/hooks/useCapabilities";
+import { personName } from "../../../../../src/lib/person-name";
+import { useWorkspaceBySlug, useWorkspaceMembers } from "../../../../../src/hooks/useWorkspace";
+import { useReach } from "../../../../../src/hooks/useCapabilities";
+import { ViewOnlyNotice } from "../../../../../src/components/ui/ViewOnlyNotice";
 import { ApiError } from "../../../../../src/lib/api-client";
 import {
   useChecklistTemplate,
@@ -37,11 +39,8 @@ export default function EditChecklistPage(props: { params: Promise<{ workspaceSl
   const { data: template, isLoading } = useChecklistTemplate(params.templateId);
   const { data: members } = useWorkspaceMembers(workspaceId);
   const update = useUpdateChecklistTemplate(params.templateId);
-  // The server lets a workspace owner or admin with the right change a checklist; others view it.
-  const { hasCapability } = useMyCapabilities(workspaceId);
-  const { data: me } = useMe();
-  const myRole = members?.find((m) => m.userId === me?.id)?.role;
-  const mayManage = hasCapability("edit_processes") && (myRole === "OWNER" || myRole === "ADMIN");
+  const refused = useReach(workspaceId, "edit_processes", "checklists")(template?.createdById);
+  const mayManage = refused === undefined;
   const { data: runs } = useChecklistRuns(workspaceId, params.templateId);
 
   const [name, setName] = useState("");
@@ -198,11 +197,7 @@ export default function EditChecklistPage(props: { params: Promise<{ workspaceSl
           <ArrowLeft size={12} /> All checklists
         </Link>
 
-        {!mayManage && members && (
-          <p className="text-xs text-text-muted border border-border rounded-md px-3 py-2 bg-surface-2">
-            You can view this checklist. A workspace owner or admin changes it.
-          </p>
-        )}
+        {!mayManage && <ViewOnlyNotice what="checklist" reason={refused} />}
         <fieldset disabled={!mayManage} className="min-w-0 border-0 p-0 m-0 space-y-6 disabled:opacity-60">
         <div className="space-y-3">
           <input
@@ -255,7 +250,7 @@ export default function EditChecklistPage(props: { params: Promise<{ workspaceSl
                     <option value="">No assignee</option>
                     {members?.map((m) => (
                       <option key={m.userId} value={m.userId}>
-                        {m.user.name ?? m.user.email}
+                        {personName(m.user)}
                       </option>
                     ))}
                   </select>
@@ -347,7 +342,7 @@ export default function EditChecklistPage(props: { params: Promise<{ workspaceSl
                   className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs hover:bg-surface-2"
                 >
                   <span className="font-medium text-text">{new Date(run.startedAt).toLocaleString()}</span>
-                  <span className="text-text-muted">started by {run.startedBy.name ?? run.startedBy.email}</span>
+                  <span className="text-text-muted">started by {personName(run.startedBy)}</span>
                   <span className="px-1.5 py-0.5 rounded bg-surface-2 text-text-muted capitalize">
                     {run.status.toLowerCase()}
                   </span>

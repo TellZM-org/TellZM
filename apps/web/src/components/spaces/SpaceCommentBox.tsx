@@ -13,6 +13,7 @@
  */
 
 import { useMemo, useRef, useState } from "react";
+import { personName } from "../../lib/person-name";
 import { useWorkspaceMembers } from "../../hooks/useWorkspace";
 
 type Member = {
@@ -70,7 +71,7 @@ export function SpaceCommentBox({ workspaceId, isPending, onSubmit }: Props) {
     return pool.slice(0, 6);
   }, [members, mention]);
 
-  const displayName = (m: Member) => m.user.name ?? m.user.email;
+  const displayName = (m: Member) => personName(m.user);
 
   const insertMention = (m: Member) => {
     if (!mention) return;

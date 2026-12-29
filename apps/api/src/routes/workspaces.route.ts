@@ -26,7 +26,6 @@ import { isServiceError, isPlanError, sendPlanError } from "../lib/service-resul
 import { requireCapability } from "../lib/require-capability.js";
 import * as workspaceService from "../services/workspace.service.js";
 import * as inviteService from "../services/invite.service.js";
-import { refuseStrongerPerson } from "../services/role-limits.js";
 import { updateMemberProfile } from "../services/member-profile.service.js";
 import { queueEmailJob } from "../services/mail/queue.js";
 import { endWorkspaces } from "../services/access-cutoff.service.js";
@@ -280,18 +279,6 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
 
     const data = validate(WorkspaceInviteSchema, request.body);
 
-    // Check requester is admin/owner
-    const requesterMember = await fastify.prisma.workspaceMember.findUnique({
-      where: {
-        workspaceId_userId: { workspaceId, userId: request.user.id },
-        isActive: true,
-        workspace: { deletedAt: null },
-      },
-    });
-    if (!requesterMember || (requesterMember.role !== "OWNER" && requesterMember.role !== "ADMIN")) {
-      return reply.status(403).send(error("FORBIDDEN", "Only admins and owners can invite members"));
-    }
-
     const inviteResult = await workspaceService.inviteWorkspaceMember(
       fastify.prisma,
       workspaceId,
@@ -408,47 +395,19 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
 
   // ─── Member management ───────────────────────────────────
 
-  // Helper: ensure the request user is an owner/admin of the workspace, and may do this with the member in the path:
-  // not with somebody who has more rights, and with an owner only as an owner (spec 088).
-  async function requireAdmin(
-    workspaceId: string,
-    userId: string,
-    memberId: string,
-  ): Promise<{ ok: true; role: "OWNER" | "ADMIN" } | { ok: false; status: number; code: string; message: string }> {
-    const member = await fastify.prisma.workspaceMember.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId }, isActive: true, workspace: { deletedAt: null } },
-    });
-    if (!member) {
-      return { ok: false, status: 404, code: "NOT_FOUND", message: "Workspace not found" };
-    }
-    if (member.role !== "OWNER" && member.role !== "ADMIN") {
-      return {
-        ok: false,
-        status: 403,
-        code: "FORBIDDEN",
-        message: "Only admins and owners can manage members",
-      };
-    }
-    const target = await fastify.prisma.workspaceMember.findFirst({
-      where: { id: memberId, workspaceId },
-      select: { role: true, roleId: true, userId: true },
-    });
-    const refused = target && (await refuseStrongerPerson(fastify.prisma, { workspaceId, actorId: userId }, target));
-    if (refused) return { ok: false, status: 403, code: refused.error, message: refused.message };
-    return { ok: true, role: member.role };
-  }
+  // Who may send an open invitation again or withdraw it: whoever invites people, and whoever manages the members.
+  const INVITATION_RIGHTS = ["invite_members", "manage_members"] as const;
 
   // POST /workspaces/:workspaceId/members/:memberId/resend-invite
   // Spec 078 phase 8: a resend issues a NEW token (the old link dies) and
   // moves the expiry 14 days out. At most 3 a day per target (Redis).
   fastify.post<{ Params: { workspaceId: string; memberId: string } }>(
     "/workspaces/:workspaceId/members/:memberId/resend-invite",
-    { preHandler: [requireCapability("manage_members")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
-      if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
+      const refused = await workspaceService.refuseManagingMember(fastify.prisma, { workspaceId, actorId: request.user.id, memberId }, INVITATION_RIGHTS);
+      if (refused) return reply.status(refused.error === "NOT_FOUND" ? 404 : 403).send(error(refused.error, refused.message));
 
       // At most 3 resends a day per target invite.
       const limitKey = `rl:invite-resend:ws:${memberId}`;
@@ -542,14 +501,13 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
   // BOTH kinds of pending invite (placeholder rows and inactive existing users).
   fastify.delete<{ Params: { workspaceId: string; memberId: string } }>(
     "/workspaces/:workspaceId/members/:memberId/invite",
-    { preHandler: [requireCapability("manage_members")] },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
-      if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
+      const refused = await workspaceService.refuseManagingMember(fastify.prisma, { workspaceId, actorId: request.user.id, memberId }, INVITATION_RIGHTS);
+      if (refused) return reply.status(refused.error === "NOT_FOUND" ? 404 : 403).send(error(refused.error, refused.message));
 
-      const withdrawn = await inviteService.withdrawWorkspaceInvite(fastify.prisma, workspaceId, memberId);
+      const withdrawn = await inviteService.withdrawWorkspaceInvite(fastify.prisma, workspaceId, memberId, request.user.id);
       if ("error" in withdrawn) {
         const status = withdrawn.error === "NOT_FOUND" ? 404 : 400;
         return reply.status(status).send(error(withdrawn.error, withdrawn.message));
@@ -565,8 +523,8 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
-      if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
+      const refused = await workspaceService.refuseManagingMember(fastify.prisma, { workspaceId, actorId: request.user.id, memberId });
+      if (refused) return reply.status(refused.error === "NOT_FOUND" ? 404 : 403).send(error(refused.error, refused.message));
 
       const member = await fastify.prisma.workspaceMember.findFirst({
         where: { id: memberId, workspaceId },
@@ -589,14 +547,18 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
       if (!member.isActive) {
         return reply.send(success({ ok: true, alreadyInState: true }));
       }
-      // Feature 080 (T103): the member's workflows pause and pass to the workspace owner, in the same transaction.
-      const ownerLeft = await workspaceService.deactivateWorkspaceMember(fastify.prisma, {
+      const { confirmAccessLoss: confirmed } = validate(ConfirmAccessLossSchema, request.body ?? {});
+      const result = await workspaceService.deactivateWorkspaceMember(fastify.prisma, {
         workspaceId,
         memberId,
         userId: member.userId,
+        actorId: request.user.id,
+        confirmed,
       });
-      await notifyOwnerLeft(fastify.prisma, ownerLeft);
-      await workspaceService.syncWorkspaceCompanySeats(fastify.prisma, workspaceId);
+      if ("error" in result) {
+        if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
+        return reply.status(result.error === "NOT_FOUND" ? 404 : 400).send(error(result.error, result.message));
+      }
       return reply.send(success({ ok: true }));
     },
   );
@@ -608,8 +570,8 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
-      if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
+      const refused = await workspaceService.refuseManagingMember(fastify.prisma, { workspaceId, actorId: request.user.id, memberId });
+      if (refused) return reply.status(refused.error === "NOT_FOUND" ? 404 : 403).send(error(refused.error, refused.message));
 
       // T229: reactivating a member adds a billable seat; the caller may
       // confirm the charge with confirmSeatCharge in the (optional) body.
@@ -651,8 +613,8 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
       const { workspaceId, memberId } = request.params;
-      const gate = await requireAdmin(workspaceId, request.user.id, memberId);
-      if (!gate.ok) return reply.status(gate.status).send(error(gate.code, gate.message));
+      const refused = await workspaceService.refuseManagingMember(fastify.prisma, { workspaceId, actorId: request.user.id, memberId });
+      if (refused) return reply.status(refused.error === "NOT_FOUND" ? 404 : 403).send(error(refused.error, refused.message));
 
       const member = await fastify.prisma.workspaceMember.findFirst({
         where: { id: memberId, workspaceId },
@@ -664,7 +626,7 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
       // the row goes, the token dies with it, an orphaned placeholder user is
       // removed and seats are re-synced.
       if (inviteService.isPendingInvite(member)) {
-        const withdrawn = await inviteService.withdrawWorkspaceInvite(fastify.prisma, workspaceId, member.id);
+        const withdrawn = await inviteService.withdrawWorkspaceInvite(fastify.prisma, workspaceId, member.id, request.user.id);
         if ("error" in withdrawn) {
           const status = withdrawn.error === "NOT_FOUND" ? 404 : 400;
           return reply.status(status).send(error(withdrawn.error, withdrawn.message));
@@ -675,25 +637,18 @@ export default async function workspacesRoute(fastify: FastifyInstance) {
       if (member.userId === request.user.id) {
         return reply.status(400).send(error("SELF_ACTION", "You can't remove yourself — leave the workspace instead"));
       }
-      if (member.role === "OWNER") {
-        // Must not delete the last owner. One who left stays in the list and does not count.
-        const otherOwners = await fastify.prisma.workspaceMember.count({
-          where: { workspaceId, role: "OWNER", isActive: true, inviteTokenHash: null, id: { not: memberId } },
-        });
-        if (otherOwners === 0) {
-          return reply
-            .status(400)
-            .send(error("LAST_OWNER", "Can't remove the last owner — transfer ownership first"));
-        }
-      }
-      // Spec 080 (T103): the removed member's workflows pause and pass to the workspace owner, in the same transaction.
-      const ownerLeft = await workspaceService.removeWorkspaceMember(fastify.prisma, {
+      const { confirmAccessLoss: confirmed } = validate(ConfirmAccessLossSchema, request.query);
+      const result = await workspaceService.removeWorkspaceMember(fastify.prisma, {
         workspaceId,
         memberId,
         userId: member.userId,
+        actorId: request.user.id,
+        confirmed,
       });
-      await notifyOwnerLeft(fastify.prisma, ownerLeft);
-      await workspaceService.syncWorkspaceCompanySeats(fastify.prisma, workspaceId);
+      if ("error" in result) {
+        if (isAccessLoss(result)) return reply.status(409).send(error(result.error, result.message, result.details));
+        return reply.status(result.error === "NOT_FOUND" ? 404 : 400).send(error(result.error, result.message));
+      }
       return reply.status(204).send();
     },
   );

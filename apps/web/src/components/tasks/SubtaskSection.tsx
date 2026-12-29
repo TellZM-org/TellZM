@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useCreateTask } from "../../hooks/useTasks";
-import { useViewOnly } from "../access/ViewOnly";
+import { useRights } from "../access/ViewOnly";
 
 type SubtaskRecord = Record<string, unknown>;
 
@@ -29,7 +29,8 @@ export function SubtaskSection({
   subtasks,
   onOpenSubtask,
 }: SubtaskSectionProps) {
-  const isViewOnly = useViewOnly();
+  // Adding a step needs no right to edit the task above it.
+  const mayAdd = useRights().mayCreateTask.allowed;
   const [isExpanded, setIsExpanded] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -80,7 +81,7 @@ export function SubtaskSection({
             );
           })}
 
-          {isViewOnly ? null : isAdding ? (
+          {!mayAdd ? null : isAdding ? (
             <input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}

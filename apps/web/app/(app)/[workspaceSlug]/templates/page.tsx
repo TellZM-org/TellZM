@@ -3,9 +3,10 @@
 import { useState, useCallback, use } from "react";
 import Link from "next/link";
 import { Loader2, Plus, FileText, LayoutTemplate, Search, X } from "lucide-react";
-import { useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
+import { useIsGuest, useWorkspaceBySlug } from "../../../../src/hooks/useWorkspace";
 import { usePageTemplates, useCreateTemplate } from "../../../../src/hooks/usePageTemplates";
-import { usePages } from "../../../../src/hooks/usePages";
+import { useEditablePages } from "../../../../src/hooks/usePages";
+import { errorText } from "../../../../src/lib/api-client";
 import { useCompanySlug } from "../../../../src/hooks/useCompanySlug";
 
 type TemplateItem = {
@@ -27,9 +28,10 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
     isLoading: boolean;
   };
   const createTemplate = useCreateTemplate(workspace?.id ?? "");
-  const { data: pages = [] } = usePages(workspace?.id);
+  const isGuest = useIsGuest(workspace?.id);
   const [search, setSearch] = useState("");
   const [showDialog, setShowDialog] = useState(false);
+  const pages = useEditablePages(workspace?.id, showDialog);
   const [newName, setNewName] = useState("");
   const [selectedPageId, setSelectedPageId] = useState("");
 
@@ -38,9 +40,9 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
   );
 
   const handleCreate = useCallback(() => {
-    if (!newName.trim()) return;
+    if (!newName.trim() || !selectedPageId) return;
     createTemplate.mutate(
-      { name: newName.trim(), sourcePageId: selectedPageId || undefined },
+      { name: newName.trim(), sourcePageId: selectedPageId },
       { onSuccess: () => { setShowDialog(false); setNewName(""); setSelectedPageId(""); } },
     );
   }, [createTemplate, newName, selectedPageId]);
@@ -57,15 +59,15 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
             Gallery
           </Link>
         </div>
-        <button
+        {!isGuest && <button
           type="button"
-          onClick={() => setShowDialog(true)}
+          onClick={() => { createTemplate.reset(); setShowDialog(true); }}
           disabled={!workspace?.id}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
           <Plus size={14} />
           New Template
-        </button>
+        </button>}
       </div>
 
       <div className="px-6 pt-4">
@@ -147,8 +149,9 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-text-muted mb-1">Template name</label>
+                <label htmlFor="template-name" className="block text-xs font-medium text-text-muted mb-1">Template name</label>
                 <input
+                  id="template-name"
                   type="text"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
@@ -158,19 +161,30 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-text-muted mb-1">Source page (optional)</label>
+                <label htmlFor="template-page" className="block text-xs font-medium text-text-muted mb-1">Made from page</label>
                 <select
+                  id="template-page"
+                  aria-describedby="template-page-hint"
                   value={selectedPageId}
                   onChange={(e) => setSelectedPageId(e.target.value)}
                   className="w-full px-3 py-2 bg-bg border border-border rounded-md text-sm text-text focus:outline-none focus:border-accent"
                 >
-                  <option value="">None - start blank</option>
-                  {(pages as { id: string; title: string }[]).map((p) => (
+                  <option value="">{pages.isLoading ? "Loading…" : "Select a page…"}</option>
+                  {pages.data?.items.map((p) => (
                     <option key={p.id} value={p.id}>{p.title || "Untitled"}</option>
                   ))}
                 </select>
+                <p id="template-page-hint" className="mt-1.5 text-xs text-text-muted">
+                  {pages.data?.items.length === 0
+                    ? "There is no page here that you may edit. Create one first, then make a template from it."
+                    : "Everybody in the workspace gets its contents, so the list has only pages that you may edit."}
+                </p>
+                {pages.error && <p role="alert" className="mt-1.5 text-xs text-danger">{errorText(pages.error, "The pages could not be loaded. Try again.")}</p>}
               </div>
             </div>
+            {createTemplate.error && (
+              <p role="alert" className="mt-4 text-sm text-danger">{errorText(createTemplate.error, "The template was not created. Try again.")}</p>
+            )}
             <div className="flex items-center justify-end gap-2 mt-6">
               <button type="button" onClick={() => setShowDialog(false)} className="px-3 py-1.5 text-sm text-text-muted hover:text-text">
                 Cancel
@@ -178,7 +192,7 @@ export default function PageTemplatesPage(props: { params: Promise<{ workspaceSl
               <button
                 type="button"
                 onClick={handleCreate}
-                disabled={!newName.trim() || createTemplate.isPending}
+                disabled={!newName.trim() || !selectedPageId || createTemplate.isPending}
                 className="flex items-center gap-1.5 px-4 py-1.5 text-sm bg-accent text-white rounded-lg hover:bg-accent-hover disabled:opacity-50 transition-colors"
               >
                 {createTemplate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}

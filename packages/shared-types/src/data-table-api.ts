@@ -115,6 +115,8 @@ export type DataTableApiDTO = {
   allowlistIps: string[] | null;
   createdBy: { id: string; name: string };
   createdAt: string;
+  /** Why its writes are refused now: the maker may not write into the space of the table any more. Null when they are not. */
+  stopped: { message: string; makerName: string } | null;
 };
 
 /**
@@ -204,6 +206,8 @@ export type DataTableApiSummary = {
   createdAt: string;
   requestCount: number;
   lastAccessedAt?: string | null;
+  /** As in `DataTableApiDTO`. */
+  stopped: { message: string; makerName: string } | null;
 };
 
 /**

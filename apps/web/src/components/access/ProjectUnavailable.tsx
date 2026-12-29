@@ -7,7 +7,7 @@ import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useProject } from "../../hooks/useProjects";
 import { isClosedAnswer } from "../../lib/closed-answer";
 import { EmptyState } from "../ui/EmptyState";
-import { ViewOnly } from "./ViewOnly";
+import { WorkAccess } from "./ViewOnly";
 
 // Spec 086, FR-007: the server gives the same answer for a project that is closed to the person and for one that does
 // not exist, so there is one text for both, and it must not say which of the two it is.
@@ -38,9 +38,9 @@ export function ProjectUnavailable() {
 
 /**
  * Around every page of a project. The page shows at once and loads by itself; only a refusal takes it away, also later,
- * when the project closes while it is open. For a guest the pages below are view only.
+ * when the project closes while it is open. The pages below ask what the person may change (`ViewOnly.tsx`).
  */
 export function ProjectGate({ projectId, children }: { projectId: string; children: React.ReactNode }) {
   const { data: project, error } = useProject(projectId);
-  return isClosedAnswer(error) ? <ProjectUnavailable /> : <ViewOnly workspaceId={project?.workspaceId}>{children}</ViewOnly>;
+  return isClosedAnswer(error) ? <ProjectUnavailable /> : <WorkAccess workspaceId={project?.workspaceId}>{children}</WorkAccess>;
 }

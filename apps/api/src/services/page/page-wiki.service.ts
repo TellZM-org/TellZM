@@ -1,11 +1,25 @@
 import type { PrismaClient, Prisma } from "@prisma/client";
-import type { ServiceResult } from "../../lib/service-result.js";
-import type { WikiDTO, WikiPageDTO, CreateWikiInput, AddWikiPageInput } from "@axon/shared-types";
+import type { ServiceError, ServiceResult } from "../../lib/service-result.js";
+import type { WikiDTO, WikiDetailDTO, WikiPageDTO, CreateWikiInput, AddWikiPageInput } from "@axon/shared-types";
 import { getPageAccess, pageWhere, type PageAccess } from "../project-access/index.js";
+import { refuseNotMaker } from "../administrators.js";
 import { checkPageAccess } from "./page-permission.service.js";
 
 // A wiki belongs to the workspace; its pages follow their projects (spec 086 R15). Each reader gets the pages they may
-// open, and counts of those.
+// open, and counts of those. Changing a wiki, its pages included, is for its maker, an owner or an admin (spec 088).
+
+function refuseWikiChange(prisma: PrismaClient, wiki: { workspaceId: string; createdById: string }, userId: string): Promise<ServiceError | null> {
+  return refuseNotMaker(prisma, { workspaceId: wiki.workspaceId, userId, makerId: wiki.createdById, what: "wiki" });
+}
+
+/** The expert of a page answers for it as if they had made the wiki. */
+function refuseVerifying(
+  prisma: PrismaClient,
+  entry: { wiki: { workspaceId: string; createdById: string }; expertOwnerId: string | null },
+  userId: string,
+): Promise<ServiceError | null> {
+  return refuseWikiChange(prisma, entry.expertOwnerId === userId ? { ...entry.wiki, createdById: userId } : entry.wiki, userId);
+}
 
 const wikiInclude = (access: PageAccess) =>
   ({ _count: { select: { pages: { where: { page: pageWhere(access) } } } } }) satisfies Prisma.WikiInclude;
@@ -94,7 +108,7 @@ export async function getWiki(
   prisma: PrismaClient,
   wikiId: string,
   userId: string,
-): Promise<ServiceResult<WikiDTO & { pages: WikiPageDTO[] }>> {
+): Promise<ServiceResult<WikiDetailDTO>> {
   const wiki = await prisma.wiki.findUnique({ where: { id: wikiId }, select: { workspaceId: true } });
   if (!wiki) return { error: "NOT_FOUND", message: "Wiki not found" };
   const access = await getPageAccess(prisma, userId, wiki.workspaceId);
@@ -110,6 +124,7 @@ export async function getWiki(
   return {
     data: {
       ...shown!,
+      mayChange: (await refuseWikiChange(prisma, row, userId)) === null,
       pages: row.pages.map((p) => wikiPageToDTO(p, row.reviewCadenceDays)),
     },
   };
@@ -137,6 +152,8 @@ export async function updateWiki(
 ): Promise<ServiceResult<WikiDTO>> {
   const existing = await prisma.wiki.findUnique({ where: { id: wikiId } });
   if (!existing) return { error: "NOT_FOUND", message: "Wiki not found" };
+  const refusal = await refuseWikiChange(prisma, existing, userId);
+  if (refusal) return refusal;
 
   const access = await getPageAccess(prisma, userId, existing.workspaceId);
   const row = await prisma.wiki.update({
@@ -156,9 +173,12 @@ export async function updateWiki(
 export async function deleteWiki(
   prisma: PrismaClient,
   wikiId: string,
+  userId: string,
 ): Promise<ServiceResult<{ deleted: true }>> {
   const existing = await prisma.wiki.findUnique({ where: { id: wikiId } });
   if (!existing) return { error: "NOT_FOUND", message: "Wiki not found" };
+  const refusal = await refuseWikiChange(prisma, existing, userId);
+  if (refusal) return refusal;
 
   await prisma.wiki.delete({ where: { id: wikiId } });
   return { data: { deleted: true } };
@@ -172,6 +192,8 @@ export async function addPage(
 ): Promise<ServiceResult<WikiPageDTO>> {
   const wiki = await prisma.wiki.findUnique({ where: { id: wikiId } });
   if (!wiki) return { error: "NOT_FOUND", message: "Wiki not found" };
+  const refusal = await refuseWikiChange(prisma, wiki, userId);
+  if (refusal) return refusal;
 
   const page = await prisma.page.findFirst({
     where: { id: input.pageId, workspaceId: wiki.workspaceId, deletedAt: null },
@@ -245,11 +267,15 @@ export async function removePage(
   prisma: PrismaClient,
   wikiId: string,
   pageId: string,
+  userId: string,
 ): Promise<ServiceResult<{ deleted: true }>> {
   const wp = await prisma.wikiPage.findUnique({
     where: { wikiId_pageId: { wikiId, pageId } },
+    include: { wiki: true },
   });
   if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+  const refusal = await refuseWikiChange(prisma, wp.wiki, userId);
+  if (refusal) return refusal;
 
   await prisma.wikiPage.delete({ where: { id: wp.id } });
   return { data: { deleted: true } };
@@ -265,6 +291,8 @@ export async function verifyPage(
     include: { wiki: true },
   });
   if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+  const refusal = await refuseVerifying(prisma, wp, userId);
+  if (refusal) return refusal;
 
   const row = await prisma.wikiPage.update({
     where: { id: wikiPageId },
@@ -283,12 +311,15 @@ export async function verifyPage(
 export async function unverifyPage(
   prisma: PrismaClient,
   wikiPageId: string,
+  userId: string,
 ): Promise<ServiceResult<WikiPageDTO>> {
   const wp = await prisma.wikiPage.findUnique({
     where: { id: wikiPageId },
     include: { wiki: true },
   });
   if (!wp) return { error: "NOT_FOUND", message: "Wiki page not found" };
+  const refusal = await refuseVerifying(prisma, wp, userId);
+  if (refusal) return refusal;
 
   const row = await prisma.wikiPage.update({
     where: { id: wikiPageId },

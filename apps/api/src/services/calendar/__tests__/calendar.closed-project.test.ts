@@ -1,5 +1,6 @@
 /** Spec 086, T022: the calendar holds the dates of open projects and of assigned tasks; sub-calendars take in open projects. */
 import { beforeEach, describe, expect, it } from "vitest";
+import { BUILT_IN_ROLE_DEFAULTS, type Capabilities } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import { closedProjectWorld, type ClosedProjectWorld } from "../../../routes/__tests__/closed-project-world.js";
 import { queryRange, type QueryRangeInput } from "../master-calendar.service.js";
@@ -67,5 +68,82 @@ describe("the calendars of a project", () => {
     expect(await set(w.a.projectId, w.gina)).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
     expect(await set(w.a.projectId, w.lena)).toMatchObject({ ok: true });
     expect(await read(w.a.projectId, w.gina)).toMatchObject({ ok: true, data: [{ subCalendarId: w.calendarId }] });
+  });
+});
+
+describe("rights to view routines and processes (spec 088)", () => {
+  const setRights = (person: { roleId: string }, more: Partial<Capabilities>) =>
+    prisma.workspaceRole.update({ where: { id: person.roleId }, data: { capabilities: { ...BUILT_IN_ROLE_DEFAULTS.OWNER.capabilities, view_projects: "own", ...more } } });
+
+  async function routine(name: string, over: { deletedAt?: Date } = {}): Promise<string> {
+    const row = await prisma.routine.create({
+      data: { workspaceId: w.workspaceId, creatorId: w.olaf.id, name, startDate: new Date("2027-03-02"), endDate: new Date("2027-03-02"), frequency: "DAILY", ...over },
+    });
+    await prisma.routineRun.create({ data: { routineId: row.id, scheduledAt: new Date("2027-03-02T08:00:00Z") } });
+    return row.id;
+  }
+  async function processRun(assigneeId: string): Promise<string> {
+    const { workspaceId, tableId } = w;
+    const form = await prisma.form.create({
+      data: { workspaceId, slug: `f-${workspaceId}`, name: "Start", tableId, status: "published", fields: [], fieldMappings: [], createdById: w.olaf.id },
+    });
+    const nodes = [{ ref: "check", formId: form.id, label: "Check", ownerResolver: { type: "user", userId: assigneeId } }];
+    const template = await prisma.formProcessTemplate.create({
+      data: { workspaceId, name: "Purchase", status: "PUBLISHED", triggerFormId: form.id, triggerFormRef: "start", masterTableId: tableId, nodes, edges: [], createdById: w.olaf.id },
+    });
+    return (await prisma.formProcessInstance.create({
+      data: {
+        templateId: template.id, workspaceId, masterRecordId: w.recordId, triggeredById: w.olaf.id, status: "ACTIVE", activeNodeRefs: ["check"], completedNodes: [],
+        nodeStates: [{ ref: "check", status: "active", assigneeId, currentRevision: 0, submissions: [] }], transitionLog: [], slaDeadline: new Date("2027-03-05"),
+      },
+    })).id;
+  }
+
+  it("the calendar shows runs only with them, also in the counts, and none of a deleted routine", async () => {
+    await routine("Morning round");
+    await routine("Old round", { deletedAt: new Date() });
+    await processRun(w.olaf.id);
+    const seen = async () => {
+      const { entries, meta } = await march(w.lena, { sources: ["routine_run", "form_instance"] });
+      return { kinds: entries.map((entry) => entry.kind).sort(), routines: meta.counts.routine_run, runs: meta.counts.form_instance, text: JSON.stringify(entries) };
+    };
+    const all = await seen();
+    expect(all).toMatchObject({ kinds: ["form_instance", "routine_run"], routines: 1, runs: 1 });
+    expect(all.text).not.toContain("Old round");
+    await setRights(w.lena, { view_routines: "none" });
+    expect(await seen()).toMatchObject({ kinds: ["form_instance"], routines: 0, runs: 1 });
+    await setRights(w.lena, { view_processes: "none" });
+    expect(await seen()).toMatchObject({ kinds: ["routine_run"], routines: 1, runs: 0 });
+  });
+
+  it("the calendars of a routine or a run open with them, those of a run also for who holds a step", async () => {
+    const [routineId, runId] = [await routine("Morning round"), await processRun(w.olaf.id)];
+    await setRights(w.lena, { view_routines: "none", view_processes: "none" });
+    const missing = { ok: false, error: { code: "NOT_FOUND", message: "Not found" } };
+    for (const [type, id] of [["ROUTINE", routineId], ["PROCESS_INSTANCE", runId]] as const) {
+      expect(await listMembershipsForEntity(prisma, type, id, w.lena.id)).toEqual(missing);
+      expect(await setMembershipsForEntity(prisma, type, id, [w.calendarId], w.lena.id)).toEqual(missing);
+      expect(await setMembershipsForEntity(prisma, type, id, [w.calendarId], w.tarek.id)).toMatchObject({ ok: true });
+    }
+    await prisma.formProcessInstance.update({
+      where: { id: runId }, data: { nodeStates: [{ ref: "check", status: "active", assigneeId: w.lena.id, currentRevision: 0, submissions: [] }] },
+    });
+    expect(await listMembershipsForEntity(prisma, "PROCESS_INSTANCE", runId, w.lena.id)).toMatchObject({ ok: true, data: [{ subCalendarId: w.calendarId }] });
+  });
+
+  it("does not name calendars closed to the person, and saving leaves them alone", async () => {
+    const personal = await prisma.subCalendar.create({
+      data: { workspaceId: w.workspaceId, createdById: w.olaf.id, name: "Private plans", color: "#444444", scope: "PERSONAL" },
+    });
+    const projectId = w.a.projectId;
+    expect(await setMembershipsForEntity(prisma, "PROJECT", projectId, [personal.id, w.calendarId], w.olaf.id)).toMatchObject({ ok: true });
+    const ids = async (person: { id: string }) => {
+      const result = await listMembershipsForEntity(prisma, "PROJECT", projectId, person.id);
+      return result.ok ? result.data.map((row) => row.subCalendarId).sort() : result.error;
+    };
+    expect(await ids(w.lena)).toEqual([w.calendarId]);
+    const saved = await setMembershipsForEntity(prisma, "PROJECT", projectId, [], w.lena.id);
+    expect(saved).toEqual({ ok: true, data: [] });
+    expect(await ids(w.olaf)).toEqual([personal.id]);
   });
 });

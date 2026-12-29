@@ -5,8 +5,9 @@ import { useParams } from "next/navigation";
 import { ArrowLeft, LayoutTemplate } from "lucide-react";
 import { useWorkspaceBySlug } from "../../../../../src/hooks/useWorkspace";
 import { TemplateGallery } from "../../../../../src/components/reports/TemplateGallery";
+import { withAccess } from "../../../../../src/components/access/withAccess";
 
-export default function ReportTemplatesPage() {
+function ReportTemplatesPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const { data: workspace } = useWorkspaceBySlug(params?.workspaceSlug);
 
@@ -30,3 +31,5 @@ export default function ReportTemplatesPage() {
     </div>
   );
 }
+
+export default withAccess({ capability: "view_reports" }, ReportTemplatesPage);

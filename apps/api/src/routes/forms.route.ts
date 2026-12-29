@@ -71,7 +71,7 @@ const FORMS_RIGHTS: Record<string, RouteRight> = {
   "POST /forms/:formId/draft": { capability: "edit_forms", ofOwner: true },
   // Clone needs BOTH edit_forms (here, per the manifest) and create_forms
   // (route-level preHandler kept below, today's right).
-  "POST /forms/:formId/clone": { capability: "edit_forms" },
+  "POST /forms/:formId/clone": { capability: "edit_forms", anyReach: "makes something new; create_forms is asked too" },
   "GET /forms/:formId/public": { capability: "edit_forms", ofOwner: true },
   "POST /forms/:formId/public/enable": { capability: "edit_forms", ofOwner: true },
   "POST /forms/:formId/public/disable": { capability: "edit_forms", ofOwner: true },

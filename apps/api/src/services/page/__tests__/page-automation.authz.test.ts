@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { BUILT_IN_ROLE_DEFAULTS } from "@axon/shared-types";
 import { prisma } from "../../../__tests__/setup.js";
 import { executePageAutomations } from "../page-automation.service.js";
 import { seedTwoWorkspaces } from "../../../routes/__tests__/authz-harness.js";
@@ -37,7 +38,7 @@ async function seed(): Promise<Fx> {
   return { world, aProjectId: aProject.id, bProjectId: bProject.id, bPageId: bPage.id };
 }
 
-async function runWith(fx: Fx, actions: { type: string; config: Record<string, unknown>; order: number }[]) {
+async function runWith(fx: Fx, actions: { type: string; config: Record<string, unknown>; order: number }[], actorId = fx.world.b.owner.id) {
   await prisma.pageAutomation.create({
     data: {
       pageId: fx.bPageId,
@@ -47,7 +48,7 @@ async function runWith(fx: Fx, actions: { type: string; config: Record<string, u
       createdById: fx.world.b.owner.id,
     },
   });
-  await executePageAutomations(prisma, fx.bPageId, "page.updated", { pageId: fx.bPageId }, fx.world.b.owner.id);
+  await executePageAutomations(prisma, fx.bPageId, "page.updated", { pageId: fx.bPageId }, actorId);
   const log = await prisma.pageAutomationLog.findFirstOrThrow({ orderBy: { executedAt: "desc" } });
   return log.results as { type: string; status: string; error?: string }[];
 }
@@ -98,6 +99,17 @@ describe("page automation executor — ids in the action config stay inside the 
     expect(await prisma.task.count({ where: { projectId: fx.bProjectId, title: "ok" } })).toBe(1);
     expect(publishTaskChange).toHaveBeenCalledTimes(1);
     expect(vi.mocked(publishTaskChange).mock.calls[0]?.[1].kind).toBe("created");
+  });
+
+  it("create_task: needs the right to create tasks", async () => {
+    const workspaceId = fx.world.b.workspace.id;
+    const capabilities = { ...BUILT_IN_ROLE_DEFAULTS.MEMBER.capabilities, create_tasks: false };
+    const role = await prisma.workspaceRole.create({ data: { workspaceId, name: "Reader", capabilities } });
+    const reader = await prisma.user.create({ data: { clerkId: `c_${sfx()}`, email: `reader-${sfx()}@example.test`, name: "Rita" } });
+    await prisma.workspaceMember.create({ data: { workspaceId, userId: reader.id, role: "MEMBER", roleId: role.id } });
+    const results = await runWith(fx, [{ type: "create_task", order: 0, config: { title: "no right", projectId: fx.bProjectId } }], reader.id);
+    expect(results).toMatchObject([{ status: "error", error: "Your role does not include adding tasks." }]);
+    expect(await prisma.task.count({ where: { workspaceId } })).toBe(0);
   });
 
   it("create_task: a refused project publishes nothing", async () => {

@@ -26,6 +26,12 @@ describe("RoleEditor scope selects", () => {
     expect(screen.getByRole("combobox", { name: "Edit Formulas scope" })).toBeTruthy();
   });
 
+  it("says below Submit Forms what guests may fill in", () => {
+    render(<RoleEditor workspaceId="ws1" workspaceSlug="main" />);
+    const note = screen.getByRole("combobox", { name: "Submit Forms scope" }).getAttribute("aria-describedby")!;
+    expect(document.getElementById(note)!.textContent).toContain("only the forms that are shared with them");
+  });
+
   it("offers only None and Workspace for the view rights of forms, reports, processes, routines and formulas", () => {
     render(<RoleEditor workspaceId="ws1" workspaceSlug="main" />);
     const options = (name: string) =>

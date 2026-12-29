@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 /** Spec 086 T073, FR-015: what the server refuses for this person is not offered on the screen either. */
+import type { CapabilityValue } from "@axon/shared-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeParams } from "../../../__tests__/route-params";
+import { rightsAnswer } from "../../../__tests__/work-rights";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ workspaceSlug: "main", projectId: "p1" }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/main",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(searchParams),
 }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("../../buckets/BucketPicker", () => ({ BucketPicker: () => null }));
@@ -18,17 +20,20 @@ vi.mock("../../../lib/api-client", async (importOriginal) => ({ ...(await import
 
 import ProjectHomePage from "../../../../app/(app)/[workspaceSlug]/projects/[projectId]/page";
 import TimelinePage from "../../../../app/(app)/[workspaceSlug]/projects/[projectId]/timeline/page";
+import WorkPage from "../../../../app/(app)/[workspaceSlug]/work/page";
 import TasksPage from "../../../../app/(app)/tasks/page";
 import { useMyCapabilities } from "../../../hooks/useCapabilities";
+import { useCreateProject } from "../../../hooks/useProjects";
 import { ApiError } from "../../../lib/api-client";
 import { EmbedEditMode } from "../../pages/embed/EmbedEditMode";
 import TeamList from "../../teams/TeamList";
 import { ToastProvider } from "../../ui/Toast";
 import { ProjectGate } from "../ProjectUnavailable";
 
+let searchParams = "";
 const today = new Date().toISOString();
 let role: "GUEST" | "MEMBER";
-let capabilities: Record<string, unknown>;
+let capabilities: Record<string, CapabilityValue>;
 const listed = (id: string, workspaceId: string) => ({
   id, title: `Task ${id}`, status: "todo", priority: "NONE", dueDate: today, projectId: "p1", projectName: "Launch", projectColor: null,
   workspaceId, workspaceName: workspaceId, workspaceSlug: workspaceId,
@@ -37,13 +42,13 @@ const listed = (id: string, workspaceId: string) => ({
 beforeEach(() => {
   role = "GUEST";
   capabilities = {};
+  searchParams = "";
   Object.values(api).forEach((fn) => fn.mockReset().mockResolvedValue({}));
   api.get.mockImplementation(async (path: string) => {
     if (path === "/users/me") return { id: "me" };
     if (path === "/workspaces") return [{ id: "w1", slug: "main", name: "Main" }];
-    if (path === "/workspaces/w1/members") return [{ id: "m", userId: "me", role }];
-    if (path === "/workspaces/w2/members") return [{ id: "m", userId: "me", role: "MEMBER" }];
-    if (path === "/workspaces/w1/my-capabilities") return { capabilities, personalRole: null, teamRoles: [], hasOpenProjects: true };
+    if (path === "/workspaces/w1/my-capabilities") return rightsAnswer(capabilities, { isGuest: role === "GUEST" });
+    if (path === "/workspaces/w2/my-capabilities") return rightsAnswer();
     if (path === "/workspaces/w1/teams") return [{ id: "t1", name: "Sales", color: null, members: [], _count: { members: 0 } }];
     if (path === "/projects/p1") return { id: "p1", name: "Launch", workspaceId: "w1", endDate: today, forecastDueDate: null, status: "ACTIVE" };
     if (path.startsWith("/projects/p1/tasks")) return [{ id: "a", title: "Plan the launch event", sectionId: null, startDate: today, dueDate: today, priority: "NONE", status: "todo" }];
@@ -68,7 +73,7 @@ describe.each([["GUEST", false], ["MEMBER", true]] as const)("for the type %s", 
   it("the bars of the timeline", async () => {
     await show(<ProjectGate projectId="p1"><TimelinePage params={routeParams({ projectId: "p1" })} /></ProjectGate>);
     const bar = await screen.findByTitle(/^Plan the launch event \|/);
-    await waitFor(() => expect(bar.style.cursor).toBe(may ? "grab" : "default"));
+    await waitFor(() => expect(bar.style.cursor).toBe(may ? "grab" : "pointer"));
     expect(bar.querySelectorAll(".cursor-ew-resize")).toHaveLength(may ? 2 : 0);
     fireEvent.mouseDown(bar, { clientX: 0 });
     fireEvent.mouseMove(window, { clientX: 300 });
@@ -89,7 +94,7 @@ describe.each([["GUEST", false], ["MEMBER", true]] as const)("for the type %s", 
   it.each(["project", "base_table"])("an embedded %s that the page lets people edit", async (sourceType) => {
     await show(<EditMode sourceType={sourceType} setting="editable" />);
     // Read only is also what stands there before anything is known, so the answer about the person comes first.
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/workspaces/w1/members"));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/workspaces/w1/my-capabilities"));
     await act(async () => { await Promise.all(api.get.mock.results.map((result) => result.value)); });
     await waitFor(() => expect(screen.getByText(/^mode/).textContent).toBe(may ? "mode editable" : "mode readonly"));
   });
@@ -125,7 +130,40 @@ it("the list of all tasks asks for each workspace, and says when a task was not 
   expect(api.patch).toHaveBeenCalledWith("/tasks/two", { status: "done" });
 });
 
-it.each([["none", false], ["own", true], ["workspace", true]])("a role that shows projects: %s, may create them: %s", async (scope, may) => {
+it("a role that changes no tasks completes none: list of all tasks and My Work (spec 088)", async () => {
+  role = "MEMBER";
+  capabilities = { edit_tasks: "none" };
+  await show(<TasksPage />);
+  expect(await screen.findByText("Task one")).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Complete task" })).toHaveLength(1));
+  cleanup();
+
+  const answers = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (path: string) =>
+    path === "/workspaces/w1/work-feed"
+      ? { items: [{ id: "a", type: "task", title: "Plan", parentName: "Launch", parentHref: "", status: "ready", dueAt: null, priority: "NONE", completeAction: "/tasks/a" }] }
+      : answers(path),
+  );
+  searchParams = "tab=items";
+  await show(<WorkPage params={routeParams({ workspaceSlug: "main" })} />);
+  expect(await screen.findByRole("link", { name: "Open" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Complete" })).toBeNull();
+});
+
+it("a new project of mine is mine at once", async () => {
+  function Creates() {
+    useMyCapabilities("w1");
+    const create = useCreateProject("w1");
+    return <button onClick={() => create.mutate({ name: "New" })}>Make</button>;
+  }
+  await show(<Creates />);
+  const asked = () => api.get.mock.calls.filter(([path]) => path === "/workspaces/w1/my-capabilities").length;
+  await waitFor(() => expect(asked()).toBe(1));
+  fireEvent.click(screen.getByText("Make"));
+  await waitFor(() => expect(asked()).toBe(2));
+});
+
+it.each([["none", false], ["own", true], ["workspace", true]] as const)("a role that shows projects: %s, may create them: %s", async (scope, may) => {
   capabilities = { create_projects: true, view_projects: scope };
   function Asks() {
     const caps = useMyCapabilities("w1");
@@ -136,6 +174,8 @@ it.each([["none", false], ["own", true], ["workspace", true]])("a role that show
 });
 
 it("a double click deletes a team once", async () => {
+  role = "MEMBER";
+  capabilities = { manage_teams: true };
   api.delete.mockReturnValue(new Promise(() => {}));
   await show(<TeamList workspaceId="w1" workspaceSlug="main" />);
   const card = (await screen.findByText("Sales")).closest(".group")!;

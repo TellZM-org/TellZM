@@ -1,14 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import { success, error } from "../lib/response.js";
 import { isServiceError, isPlanError, sendPlanError } from "../lib/service-result.js";
-import type { CreatePageScheduleInput } from "@axon/shared-types";
+import { createPageScheduleSchema, updatePageScheduleSchema } from "@axon/shared-types";
+import { validate } from "../lib/validate.js";
 import { workspaceGuard, resolvePageSchedule } from "../lib/workspace-guard.js";
 import * as scheduleService from "../services/page/page-schedule.service.js";
 
 function statusFor(code: string): number {
   if (code === "NOT_FOUND") return 404;
   if (code === "FORBIDDEN") return 403;
-  if (code === "VALIDATION") return 400;
+  if (code === "CONFLICT") return 409;
   return 400;
 }
 
@@ -21,13 +22,14 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
   // member of workspace B could trigger a schedule that instantiates ANOTHER
   // workspace's template into that other workspace. The lookup itself lives in
   // the schedule service; routes must not call Prisma. Writes are §2a "member
-  // other than guest" (minRole MEMBER); reading the list stays on the
+  // other than guest" (minRole MEMBER), and the service lets only its maker, an
+  // owner or an admin change or delete one (spec 088); reading the list stays on the
   // active-member floor. The body's templateId on create is a destination id
   // the guard cannot see — createSchedule verifies it in the service.
   //
   // DELETE /page-schedules/:scheduleId is in `except` with its own route-level
   // guard (the restore-route pattern): a schedule must stay deletable by its
-  // own members even when its template row is missing or belongs to another
+  // maker and by owners even when its template row is missing or belongs to another
   // workspace — deleting a bad schedule harms nobody and is how such data gets
   // cleaned up, and `belongs` cannot see the method.
   fastify.addHook(
@@ -52,7 +54,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     "/workspaces/:workspaceId/page-schedules",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await scheduleService.createSchedule(fastify.prisma, request.params.workspaceId, request.user.id, request.body as CreatePageScheduleInput);
+      const result = await scheduleService.createSchedule(fastify.prisma, request.params.workspaceId, request.user.id, validate(createPageScheduleSchema, request.body));
       if (isServiceError(result)) {
         // Spec 078 R25/T165 — the pageAutomations plan refusal answers 403
         // through the standard envelope, never the generic 400 mapping.
@@ -77,7 +79,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     "/page-schedules/:scheduleId",
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await scheduleService.updateSchedule(fastify.prisma, request.params.scheduleId, request.body as Record<string, unknown>);
+      const result = await scheduleService.updateSchedule(fastify.prisma, request.params.scheduleId, request.user.id, validate(updatePageScheduleSchema, request.body));
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
@@ -88,7 +90,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     {
       // Route-level guard (the plugin guard's except skips this route):
       // membership, an open destination and the §2a write right — no belongs, so a schedule
-      // whose template is missing or foreign stays deletable by its members.
+      // whose template is missing or foreign stays deletable.
       preHandler: workspaceGuard({
         resolvers: { scheduleId: resolvePageSchedule },
         opens: scheduleService.scheduleInUrlOpens,
@@ -97,7 +99,7 @@ export default async function pageSchedulesRoute(fastify: FastifyInstance) {
     },
     async (request, reply) => {
       if (!request.user) return reply.status(401).send(error("UNAUTHORIZED", "Not authenticated"));
-      const result = await scheduleService.deleteSchedule(fastify.prisma, request.params.scheduleId);
+      const result = await scheduleService.deleteSchedule(fastify.prisma, request.params.scheduleId, request.user.id);
       if (isServiceError(result)) return reply.status(statusFor(result.error)).send(error(result.error, result.message));
       return reply.send(success(result.data));
     },
