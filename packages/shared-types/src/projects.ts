@@ -59,6 +59,7 @@ export type CreateProjectInput = z.infer<typeof CreateProjectSchema>;
 export const UpdateProjectSchema = updateOf(CreateProjectSchema).extend({
   // Optional Company assignment (filter tag, not access gate) — see spec §6
   assignedToCompanyId: z.string().nullable().optional(),
+  teamId: z.string().nullable().optional(),
 });
 
 export type UpdateProjectInput = z.infer<typeof UpdateProjectSchema>;

@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient, Task } from "@prisma/client";
 import { ASSIGNEE_CANNOT_SEE, type MoveTaskInput, type UpdateTaskInput } from "@axon/shared-types";
-import { assigneeRefusal, insertTaskRow, moveTask, updateTask } from "../../../services/task.service.js";
+import { assigneeRefusal, insertTaskRow, moveTask, sectionPlace, updateTask } from "../../../services/task.service.js";
 import { publishTaskChange } from "../../../services/task-events.js";
 import { reportError } from "../../instrument.js";
 import { openProject, openTask } from "../../../services/project-access/index.js";
@@ -163,7 +163,10 @@ export async function appendSortOrder(
   prisma: PrismaClient,
   where: { projectId: string; sectionId: string | null },
 ): Promise<number> {
-  const max = await prisma.task.aggregate({ where, _max: { sortOrder: true } });
+  const { projectId, sectionId } = where;
+  // The section can be a milestone: its tasks name it beside the section above it.
+  const inside = sectionId === null ? { sectionId } : { OR: [{ sectionId }, { subSectionId: sectionId }] };
+  const max = await prisma.task.aggregate({ where: { projectId, ...inside }, _max: { sortOrder: true } });
   return computeAppendSortOrder(max._max.sortOrder);
 }
 
@@ -250,6 +253,8 @@ export async function createOnce(
       ? await openProject(ctx.prisma, input.projectId, ctx.ownerId, unlessApproved("create_tasks", ctx.approvedAuthority))
       : await openTask(ctx.prisma, input.parentTaskId, ctx.ownerId, unlessApproved("create_tasks", ctx.approvedAuthority));
   if ("error" in access) return failed(CANNOT_CREATE_HERE);
+  const place = await sectionPlace(ctx.prisma, input.projectId, { sectionId: input.sectionId }, null);
+  if ("error" in place) return failed("That section is not in that project");
   if (dry) return dryRunOutcome(details);
 
   const sortOrder = await appendSortOrder(ctx.prisma, {
@@ -267,7 +272,7 @@ export async function createOnce(
       {
         projectId: input.projectId,
         workspaceId: ctx.workspaceId,
-        sectionId: input.sectionId ?? null,
+        ...place,
         parentTaskId: input.parentTaskId ?? null,
         title: input.title,
         description: input.description,

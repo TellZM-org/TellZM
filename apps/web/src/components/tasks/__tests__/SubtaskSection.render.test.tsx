@@ -30,4 +30,13 @@ describe("SubtaskSection", () => {
       sectionId: "sec-9",
     });
   });
+
+  it("sends no section for a task that is in none", () => {
+    render(<SubtaskSection taskId="parent-2" projectId="proj-1" parentSectionId={null} subtasks={[]} onOpenSubtask={() => {}} />);
+    fireEvent.click(screen.getAllByText(/Add subtask/i).at(-1)!);
+    const input = screen.getAllByPlaceholderText(/Subtask title/i).at(-1)!;
+    fireEvent.change(input, { target: { value: "Free" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(mutate).toHaveBeenLastCalledWith({ title: "Free", status: "todo", parentTaskId: "parent-2", sectionId: undefined });
+  });
 });

@@ -855,10 +855,18 @@ export default function TableView(props: { params: Promise<{ workspaceSlug: stri
       patch[field] = value ? new Date(value as string).toISOString() : null;
     } else if (field === "assigneeId") {
       patch[field] = value === "" ? null : value;
+    } else if (field === "sectionId" || field === "subSectionId") {
+      // The two belong together: a milestone brings its section, and another section leaves the milestone.
+      const task = tasks.find((t) => t.id === taskId);
+      if ((task?.[field] ?? null) !== value) {
+        const above = field === "subSectionId" ? sections.find((s) => s.id === value)?.parentSectionId : undefined;
+        if (field === "sectionId") Object.assign(patch, { sectionId: value, subSectionId: null });
+        else Object.assign(patch, { subSectionId: value, ...(above ? { sectionId: above } : {}) });
+      }
     } else {
       patch[field] = value;
     }
-    updateTask.mutate({ taskId, data: patch });
+    if (Object.keys(patch).length > 0) updateTask.mutate({ taskId, data: patch });
     setEditingCell(null);
   };
 

@@ -5,7 +5,7 @@
  * space's workspace, and the entry must be a row of that space's table.
  */
 import type { PrismaClient } from "@prisma/client";
-import { insertTaskRow, type TaskRow } from "../task.service.js";
+import { insertTaskRow, sectionPlace, type TaskRow } from "../task.service.js";
 import { publishTaskChange } from "../task-events.js";
 import { openProject } from "../project-access/index.js";
 
@@ -62,13 +62,8 @@ export async function convertEntryToTask(
   const opened = await openProject(prisma, input.projectId, input.userId, "create_tasks");
   if ("error" in opened) return opened;
   if (opened.project.workspaceId !== space.workspaceId) return { error: "NOT_FOUND", message: "Project not found" };
-  if (input.sectionId) {
-    const section = await prisma.section.findFirst({
-      where: { id: input.sectionId, projectId: input.projectId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!section) return { error: "NOT_FOUND", message: "Section not found" };
-  }
+  const place = await sectionPlace(prisma, input.projectId, { sectionId: input.sectionId || null }, null);
+  if ("error" in place) return { error: "NOT_FOUND", message: "Section not found" };
 
   // Create the task. It is published as soon as it exists: the link below is a
   // separate record, and a task that exists must not go unpublished.
@@ -78,7 +73,7 @@ export async function convertEntryToTask(
       title,
       description: descriptionText ? descriptionText : undefined,
       projectId: input.projectId,
-      sectionId: input.sectionId ?? null,
+      ...place,
       workspaceId: space.workspaceId,
       creatorId: input.userId,
       priority: "NONE",

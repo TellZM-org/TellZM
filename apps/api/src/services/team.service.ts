@@ -173,15 +173,22 @@ export async function updateTeam(
     if (tooWide) return tooWide;
   }
 
-  const updated = await prisma.team.update({
-    where: { id: teamId },
-    data: {
-      ...(data.name !== undefined && { name: data.name }),
-      ...(data.description !== undefined && { description: data.description }),
-      ...(data.color !== undefined && { color: data.color }),
-      ...(data.leadId !== undefined && { leadId: data.leadId }),
-    },
-    include: teamDetailInclude,
+  const updated = await prisma.$transaction(async (tx) => {
+    // The list of the members shows who leads: it says the same as the team.
+    if (data.leadId !== undefined) {
+      await tx.teamMember.updateMany({ where: { teamId, role: "LEAD" }, data: { role: "MEMBER" } });
+      if (data.leadId !== null) await tx.teamMember.updateMany({ where: { teamId, userId: data.leadId }, data: { role: "LEAD" } });
+    }
+    return tx.team.update({
+      where: { id: teamId },
+      data: {
+        ...(data.name !== undefined && { name: data.name }),
+        ...(data.description !== undefined && { description: data.description }),
+        ...(data.color !== undefined && { color: data.color }),
+        ...(data.leadId !== undefined && { leadId: data.leadId }),
+      },
+      include: teamDetailInclude,
+    });
   });
   if (updated.leadId !== team.leadId) {
     await logRoleAudit(prisma, team.workspaceId, userId, "team_lead_changed", {

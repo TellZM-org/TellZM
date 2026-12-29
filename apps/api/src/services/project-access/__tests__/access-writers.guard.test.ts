@@ -39,7 +39,7 @@ const WRITERS: Record<string, readonly [sites: number, how: string]> = {
   "services/project-member.service.ts": [3, CALLS],
   "services/project-owner-backfill.service.ts": [1, "before the program serves anybody"],
   "services/role.service.ts": [11, "calls it, or through changeAccess"],
-  "services/team.service.ts": [5, "calls it, or through changeAccess; a new team is empty, its name and lead decide nothing"],
+  "services/team.service.ts": [7, "calls it, or through changeAccess; a new team is empty, its name and who leads it decide nothing"],
   "services/workspace-duplication/cloners/members.cloner.ts": [4, NEW],
   "services/workspace-duplication/cloners/roles.cloner.ts": [1, NEW],
   "services/workspace-duplication/cloners/teams.cloner.ts": [2, NEW],

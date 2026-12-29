@@ -2,8 +2,11 @@ import { z } from "zod";
 
 export const CreateTaskSchema = z.object({
   projectId: z.string(),
+  /** Can name a milestone, too: the task then goes into it and into the section above it. */
   sectionId: z.string().optional(),
+  subSectionId: z.string().optional(),
   parentTaskId: z.string().optional(),
+  teamId: z.string().optional(),
   title: z.string().min(1).max(500),
   description: z.unknown().optional(),
   status: z.string().min(1).default("todo"),
@@ -29,6 +32,7 @@ export const UpdateTaskSchema = z.object({
   estimateMinutes: z.number().positive().nullable().optional(),
   sectionId: z.string().nullable().optional(),
   subSectionId: z.string().nullable().optional(),
+  teamId: z.string().nullable().optional(),
 });
 
 export type UpdateTaskInput = z.infer<typeof UpdateTaskSchema>;

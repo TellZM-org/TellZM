@@ -11,6 +11,7 @@ import type {
 import type { ServiceResult } from "../lib/service-result.js";
 import type { WorkspaceResolver, BelongsFn } from "../lib/workspace-guard.js";
 import { isActiveWorkspaceMember } from "../lib/workspace-guard.js";
+import { hasCapability } from "./permission-resolver.service.js";
 import { createNotification } from "./notification.service.js";
 import { PERSON } from "../lib/person-select.js";
 
@@ -399,6 +400,13 @@ export async function updateRoutine(
   const access = await verifyRoutineAccess(prisma, routineId, userId);
   if (!access) return { error: "NOT_FOUND", message: "Routine not found or access denied" };
 
+  if (data.ownerId !== undefined && data.ownerId !== access.creatorId) {
+    if (!(await isActiveWorkspaceMember(prisma, access.workspaceId, data.ownerId))) return { error: "NOT_FOUND", message: "User not found" };
+    if (!(await hasCapability(prisma, data.ownerId, access.workspaceId, "view_routines"))) {
+      return { error: "FORBIDDEN", message: "The role of this person does not show routines, so they cannot be given one." };
+    }
+  }
+
   // Recompute the display-only nextRunAt when any scheduling field that feeds
   // it changes, merging incoming values with the routine's current ones.
   let nextRunAt: Date | undefined;
@@ -431,6 +439,7 @@ export async function updateRoutine(
       ...(data.runHour !== undefined && { runHour: data.runHour }),
       ...(data.runMinute !== undefined && { runMinute: data.runMinute }),
       ...(data.color !== undefined && { color: data.color }),
+      ...(data.ownerId !== undefined && { creatorId: data.ownerId }),
       ...(nextRunAt !== undefined && { nextRunAt }),
     },
     include: routineInclude,

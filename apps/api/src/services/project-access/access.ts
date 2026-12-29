@@ -338,6 +338,7 @@ const TASK_SELECT = {
   projectId: true,
   workspaceId: true,
   sectionId: true,
+  subSectionId: true,
   parentTaskId: true,
   assigneeId: true,
   creatorId: true,
@@ -353,6 +354,7 @@ export type OpenedTask = {
     projectId: string;
     workspaceId: string;
     sectionId: string | null;
+    subSectionId: string | null;
     parentTaskId: string | null;
     assigneeId: string | null;
     creatorId: string;

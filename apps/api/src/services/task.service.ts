@@ -19,6 +19,7 @@ import {
 import { notifyTaskAssigned, notifyTaskWatchers, watchedChangesOf } from "./task-watcher.service.js";
 import { linksOf } from "./task-link.service.js";
 import { listProjectStatuses } from "./project.service.js";
+import { refuseForeignTeam } from "./team.service.js";
 import { PERSON } from "../lib/person-select.js";
 
 const TASK_INCLUDE = {
@@ -115,27 +116,58 @@ const LIGHT_TASK_SELECT = {
  * A bulk request's shared state (spec 080, T034). Each task is written light, and the project
  * completion check runs once per project at the end of the request, not once per task.
  */
-type BulkScope = { projects: Set<string>; /** The project they all move to, asked once; the refusal is kept, too. */ target?: OpenedProject | AccessRefusal };
+type BulkScope = { projects: Set<string>; /** The project they all move to, asked once; the refusal is kept, too. */ target?: OpenedProject | AccessRefusal; /** The section they all move to. */ place?: SectionPlace };
 type OneOfMany = { scope: BulkScope; opened: OpenedTask };
 
 // ─── Where a task may be, and whose it may be (spec 086) ─────────────────────
 
-/** Section, sub-section and parent have to be in the project of the task. Null when they are. */
-async function misplaced(
+type SectionPlace = { sectionId?: string | null; subSectionId?: string | null };
+
+const NO_SECTION: AccessRefusal = { error: "NOT_FOUND", message: "Section not found" };
+
+/**
+ * Where a task goes. A task in a milestone names both, the section and in `subSectionId` the milestone, so the two are
+ * decided together: whoever names a milestone alone, in either field, gets the section above it as well, and a task that
+ * leaves its section leaves the milestone. Both have to be in the project. A place that does not change is not asked
+ * about, also when it lies in the bin. `now`: where the task is, null for a new one or another project. The answer names
+ * only what changes.
+ */
+export async function sectionPlace(
   prisma: PrismaClient,
   projectId: string,
-  place: { sectionId?: string | null; subSectionId?: string | null; parentTaskId?: string | null },
-): Promise<AccessRefusal | null> {
-  const sectionIds = [...new Set([place.sectionId, place.subSectionId].filter((id): id is string => typeof id === "string"))];
-  if (sectionIds.length > 0) {
-    const found = await prisma.section.count({ where: { id: { in: sectionIds }, projectId, deletedAt: null } });
-    if (found < sectionIds.length) return { error: "NOT_FOUND", message: "Section not found" };
+  asked: SectionPlace,
+  now: { sectionId: string | null; subSectionId: string | null } | null,
+): Promise<SectionPlace | AccessRefusal> {
+  const at = now ?? { sectionId: null, subSectionId: null };
+  let sectionId = asked.sectionId === undefined ? at.sectionId : asked.sectionId;
+  let subSectionId = asked.subSectionId === undefined ? (sectionId === at.sectionId ? at.subSectionId : null) : asked.subSectionId;
+  if (sectionId !== at.sectionId || subSectionId !== at.subSectionId) {
+    const ids = [...new Set([sectionId, subSectionId].filter((id): id is string => id !== null))];
+    const rows = ids.length === 0 ? [] : await prisma.section.findMany({ where: { id: { in: ids }, projectId }, select: { id: true, parentSectionId: true, deletedAt: true } });
+    const above = new Map(rows.filter((row) => row.deletedAt === null || row.id === at.sectionId || row.id === at.subSectionId).map((row) => [row.id, row.parentSectionId]));
+    if (above.size < ids.length) return NO_SECTION;
+    const aboveSection = sectionId === null || sectionId === at.sectionId ? null : (above.get(sectionId) ?? null);
+    if (aboveSection !== null) {
+      if (subSectionId !== null && subSectionId !== sectionId) return NO_SECTION;
+      subSectionId = sectionId;
+      sectionId = aboveSection;
+    } else if (subSectionId !== null) {
+      const aboveMilestone = above.get(subSectionId) ?? null;
+      if (aboveMilestone === null || (asked.sectionId !== undefined && aboveMilestone !== sectionId)) return NO_SECTION;
+      sectionId = aboveMilestone;
+    }
   }
-  if (typeof place.parentTaskId === "string") {
-    const found = await prisma.task.count({ where: { id: place.parentTaskId, projectId, deletedAt: null } });
-    if (found === 0) return { error: "NOT_FOUND", message: "Parent task not found" };
-  }
-  return null;
+  return {
+    ...(sectionId === at.sectionId ? {} : { sectionId }),
+    ...(subSectionId === at.subSectionId ? {} : { subSectionId }),
+  };
+}
+
+/** A parent task has to be in the project of the task. Null when it is. */
+async function misplacedBelow(prisma: PrismaClient, projectId: string, parentTaskId: string | null | undefined): Promise<AccessRefusal | null> {
+  if (typeof parentTaskId !== "string") return null;
+  const found = await prisma.task.count({ where: { id: parentTaskId, projectId, deletedAt: null } });
+  return found === 0 ? { error: "NOT_FOUND", message: "Parent task not found" } : null;
 }
 
 /** A task goes only to somebody who can open it then. The assignment itself opens it, but not under "None". */
@@ -164,24 +196,29 @@ function needsProject(opened: OpenedTask): AccessRefusal | null {
 async function placeForNewTask(
   prisma: PrismaClient,
   userId: string,
-  data: Pick<CreateTaskInput, "projectId" | "sectionId" | "parentTaskId">,
-): Promise<{ workspaceId: string } | AccessRefusal> {
+  data: Pick<CreateTaskInput, "projectId" | "sectionId" | "subSectionId" | "parentTaskId">,
+): Promise<{ workspaceId: string; section: SectionPlace } | AccessRefusal> {
   let workspaceId: string;
+  let asked: SectionPlace = { sectionId: data.sectionId, subSectionId: data.subSectionId };
   if (data.parentTaskId) {
     const parent = await openTask(prisma, data.parentTaskId, userId, "create_tasks");
     if ("error" in parent) return asMissing(parent, "Parent task not found");
     if (parent.task.projectId !== data.projectId) return { error: "NOT_FOUND", message: "Parent task not found" };
     workspaceId = parent.task.workspaceId;
+    const { sectionId, subSectionId } = parent.task;
     if (parent.via === "assignment") {
-      if (data.sectionId && data.sectionId !== parent.task.sectionId) return { error: "NOT_FOUND", message: "Section not found" };
-      return { workspaceId };
+      const elsewhere = (data.sectionId && data.sectionId !== sectionId) || (data.subSectionId && data.subSectionId !== subSectionId);
+      return elsewhere ? NO_SECTION : { workspaceId, section: data.sectionId || data.subSectionId ? { sectionId, subSectionId } : {} };
     }
+    // Beside its parent, so also in the milestone of the parent.
+    if (data.sectionId && data.sectionId === sectionId && data.subSectionId === undefined) asked = { sectionId, subSectionId };
   } else {
     const opened = await openProject(prisma, data.projectId, userId, "create_tasks");
     if ("error" in opened) return opened;
     workspaceId = opened.project.workspaceId;
   }
-  return (await misplaced(prisma, data.projectId, { sectionId: data.sectionId })) ?? { workspaceId };
+  const section = await sectionPlace(prisma, data.projectId, asked, null);
+  return "error" in section ? section : { workspaceId, section };
 }
 
 export async function createTask(
@@ -196,11 +233,13 @@ export async function createTask(
     const refusal = await assigneeRefusal(prisma, place.workspaceId, data.assigneeId);
     if (refusal) return refusal;
   }
+  const foreignTeam: AccessRefusal | null = await refuseForeignTeam(prisma, place.workspaceId, data.teamId);
+  if (foreignTeam) return foreignTeam;
 
   let sortOrder = data.sortOrder;
   if (sortOrder === undefined) {
     const maxTask = await prisma.task.aggregate({
-      where: { projectId: data.projectId, sectionId: data.sectionId ?? null },
+      where: { projectId: data.projectId, sectionId: place.section.sectionId ?? null },
       _max: { sortOrder: true },
     });
     sortOrder = computeAppendSortOrder(maxTask._max.sortOrder);
@@ -210,8 +249,9 @@ export async function createTask(
     data: {
       projectId: data.projectId,
       workspaceId: place.workspaceId,
-      sectionId: data.sectionId,
+      ...place.section,
       parentTaskId: data.parentTaskId,
+      teamId: data.teamId,
       title: data.title,
       description: data.description as Prisma.InputJsonValue | undefined,
       status: data.status,
@@ -373,6 +413,7 @@ const UPDATE_FIELDS = [
   "estimateMinutes",
   "sectionId",
   "subSectionId",
+  "teamId",
 ] as const;
 
 /** The fields a move can change, as the publisher reads them. */
@@ -479,7 +520,7 @@ async function applyTaskUpdate(
   prisma: PrismaClient,
   taskId: string,
   userId: string,
-  data: UpdateTaskInput,
+  asked: UpdateTaskInput,
   opts: TaskWriteOptions,
   bulk?: OneOfMany,
 ) {
@@ -489,6 +530,14 @@ async function applyTaskUpdate(
   // A task in the trash is not there to change: a stale tab must not change it or fire workflows on it.
   const current = await prisma.task.findUnique({ where: { id: taskId } });
   if (!current || current.deletedAt) return { error: "NOT_FOUND" as const, message: "Task not found" };
+
+  let data = asked;
+  if (["sectionId", "subSectionId"].some((field) => changedFields(current as Record<string, unknown>, asked).includes(field))) {
+    const place = needsProject(access) ?? (await sectionPlace(prisma, current.projectId, asked, current));
+    if ("error" in place) return place;
+    const { sectionId: _section, subSectionId: _milestone, ...others } = asked;
+    data = { ...others, ...place };
+  }
 
   // Mandatory-checklist enforcement (feature 031, FR-003): if this update transitions
   // the task into a terminal status, every mandatory checklist item MUST be checked.
@@ -521,11 +570,8 @@ async function applyTaskUpdate(
     const refusal = await assigneeRefusal(prisma, current.workspaceId, data.assigneeId);
     if (refusal) return refusal;
   }
-  if (changed.includes("sectionId") || changed.includes("subSectionId")) {
-    const refusal = needsProject(access) ?? (await misplaced(prisma, current.projectId, {
-      sectionId: changed.includes("sectionId") ? data.sectionId : null,
-      subSectionId: changed.includes("subSectionId") ? data.subSectionId : null,
-    }));
+  if (changed.includes("teamId")) {
+    const refusal: AccessRefusal | null = await refuseForeignTeam(prisma, current.workspaceId, data.teamId);
     if (refusal) return refusal;
   }
 
@@ -560,6 +606,7 @@ async function applyTaskUpdate(
   if (data.estimateMinutes !== undefined) updateData.estimateMinutes = data.estimateMinutes;
   if (data.sectionId !== undefined) updateData.section = data.sectionId ? { connect: { id: data.sectionId } } : { disconnect: true };
   if (data.subSectionId !== undefined) updateData.subSection = data.subSectionId ? { connect: { id: data.subSectionId } } : { disconnect: true };
+  if (data.teamId !== undefined) updateData.team = data.teamId ? { connect: { id: data.teamId } } : { disconnect: true };
 
   // A bulk write reads back the light snapshot; a single write keeps the full include its route returns.
   const update = bulk
@@ -861,18 +908,16 @@ async function applyMove(
       return { error: "NOT_FOUND" as const, message: "Project not found" };
     }
   }
-  // Within its project a task keeps the section it has, also one that lies in the bin.
-  const place = { ...data };
-  if (!crossProject && place.sectionId === currentTask.sectionId) delete place.sectionId;
-  if (!crossProject && place.subSectionId === currentTask.subSectionId) delete place.subSectionId;
-  const refusal = await misplaced(prisma, targetProjectId, place);
+  const place = await sectionPlace(prisma, targetProjectId, data, crossProject ? null : currentTask);
+  if ("error" in place) return place;
+  const refusal = await misplacedBelow(prisma, targetProjectId, data.parentTaskId);
   if (refusal) return refusal;
 
   // Section and parent stay in the old project unless the request names new ones.
   const unnamed = crossProject ? null : undefined;
 
   // Check if rebalancing needed
-  const sectionId = data.sectionId !== undefined ? data.sectionId : crossProject ? null : currentTask.sectionId;
+  const sectionId = place.sectionId !== undefined ? place.sectionId : crossProject ? null : currentTask.sectionId;
   const sectionTasks = await prisma.task.findMany({
     where: { projectId: targetProjectId, sectionId },
     select: { id: true, sortOrder: true },
@@ -900,8 +945,8 @@ async function applyMove(
   ops.push(prisma.task.update({
     where: { id: taskId },
     data: {
-      sectionId: data.sectionId !== undefined ? data.sectionId : unnamed,
-      subSectionId: data.subSectionId !== undefined ? data.subSectionId : unnamed,
+      sectionId: place.sectionId !== undefined ? place.sectionId : unnamed,
+      subSectionId: place.subSectionId !== undefined ? place.subSectionId : unnamed,
       projectId: targetProjectId,
       sortOrder: beside?.sortOrder ?? data.sortOrder,
       parentTaskId: data.parentTaskId !== undefined ? data.parentTaskId : unnamed,
@@ -929,7 +974,7 @@ async function applyMove(
         ...activitySource(opts),
       },
     }));
-  } else if (data.sectionId !== undefined && data.sectionId !== currentTask.sectionId) {
+  } else if (place.sectionId !== undefined) {
     // A section change in the same project (a board drag, a bulk move, a workflow's move step): logged as
     // "moved", which the activity tab shows as "moved to a new section", with the workflow as source (080 walk D1).
     ops.push(prisma.activityLog.create({
@@ -938,7 +983,7 @@ async function applyMove(
         actorId: userId,
         type: "moved",
         before: JSON.parse(JSON.stringify(currentTask.sectionId)),
-        after: JSON.parse(JSON.stringify(data.sectionId)),
+        after: JSON.parse(JSON.stringify(place.sectionId)),
         ...activitySource(opts),
       },
     }));
@@ -1009,6 +1054,7 @@ async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: stri
       projectId: original.projectId,
       workspaceId: original.workspaceId,
       sectionId: original.sectionId,
+      subSectionId: original.subSectionId,
       title: `${original.title} (copy)`,
       description: original.description ?? undefined,
       status: original.status,
@@ -1024,6 +1070,7 @@ async function applyDuplicate(prisma: PrismaClient, taskId: string, userId: stri
           projectId: original.projectId,
           workspaceId: original.workspaceId,
           sectionId: original.sectionId,
+          subSectionId: original.subSectionId,
           title: st.title,
           description: st.description ?? undefined,
           status: st.status,
@@ -1092,6 +1139,12 @@ function updateStep(applied: Awaited<ReturnType<typeof applyTaskUpdate>>): BulkS
   return { changes: [applied.change], activity: [] };
 }
 
+/** A section as the whole place: its own list, in none of its milestones. A milestone needs nothing beside it. */
+async function wholePlace(prisma: PrismaClient, sectionId: string): Promise<SectionPlace> {
+  const milestone = await prisma.section.count({ where: { id: sectionId, parentSectionId: { not: null } } });
+  return milestone > 0 ? { sectionId } : { sectionId, subSectionId: null };
+}
+
 /** Runs one task of a bulk action through the same code the single-task functions use. */
 async function bulkOne(
   prisma: PrismaClient,
@@ -1121,7 +1174,8 @@ async function bulkOne(
       const projectId = payload["projectId"];
       const applied = await applyMove(prisma, taskId, userId, {
         sortOrder: current.sortOrder,
-        sectionId: typeof sectionId === "string" ? sectionId : undefined,
+        // Into the section itself, also from one of its milestones.
+        ...(typeof sectionId === "string" ? (bulk.scope.place ??= await wholePlace(prisma, sectionId)) : {}),
         projectId: typeof projectId === "string" ? projectId : undefined,
       }, opts, bulk);
       if (isFailure(applied)) return { error: applied.error, message: applied.message };
@@ -1306,6 +1360,8 @@ export async function reorderProjectTasks(
       }
       if (it.subSectionId !== undefined) {
         data.subSectionId = it.subSectionId;
+      } else if (it.sectionId !== undefined && it.sectionId !== before.get(it.id)?.sectionId) {
+        data.subSectionId = null;
       }
       await tx.task.update({
         where: { id: it.id },
@@ -1334,7 +1390,7 @@ export async function reorderProjectTasks(
         kind: "moved",
         task,
         before: move.prev,
-        changed: ["sectionId"],
+        changed: task.subSectionId === move.prev.subSectionId ? ["sectionId"] : ["sectionId", "subSectionId"],
         sortOrder: move.sortOrder,
         actorId: userId,
       });

@@ -53,7 +53,8 @@ export default function TeamDetail({
   const changeError =
     changeErrorText(assignRoleMutation.error, "The role could not be changed.") ??
     changeErrorText(removeMemberMutation.error, "The person could not be removed.") ??
-    changeErrorText(addMemberMutation.error, "The team could not be changed.");
+    changeErrorText(addMemberMutation.error, "The team could not be changed.") ??
+    changeErrorText(updateMutation.error, "The team could not be changed.");
 
   const [editingName, setEditingName] = useState(false);
   const [editingDesc, setEditingDesc] = useState(false);
@@ -96,7 +97,7 @@ export default function TeamDetail({
   };
 
   const handleSetLead = (userId: string) => {
-    addMemberMutation.mutate({ userId, role: "LEAD" });
+    updateMutation.mutate({ leadId: userId });
   };
 
   if (isLoading) {
@@ -307,11 +308,12 @@ export default function TeamDetail({
 
                 {/* Actions */}
                 {mayChangeTeam && <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  {member.role !== "LEAD" && (
+                  {member.userId !== team.lead?.id && (
                     <button
                       onClick={() => handleSetLead(member.userId)}
                       className="px-2 py-1 text-[10px] text-warning hover:bg-warning/10 rounded transition-colors"
                       title="Set as Lead"
+                      aria-label={`Set ${personName(member.user)} as lead`}
                     >
                       <Crown size={12} />
                     </button>

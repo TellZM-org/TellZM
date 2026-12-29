@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { Plus, Inbox, Archive, UserPlus, X, AlertTriangle, Calendar, Clock, Folder } from "lucide-react";
 import { personName } from "../../lib/person-name";
@@ -320,6 +321,7 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
   const { data: members } = useWorkspaceMembers(workspaceId);
 
   // Bulk selection state
+  const queryClient = useQueryClient();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -397,22 +399,21 @@ export function RadarView({ workspaceId, workspaceSlug }: Props) {
     async (userId: string) => {
       setBulkLoading(true);
       setBulkError(null);
-      try {
-        await Promise.all(
-          Array.from(selectedIds).map((id) =>
-            api.patch(`/routines/${id}`, { ownerId: userId }),
-          ),
-        );
-        clearSelection();
-        setShowReassignModal(false);
-        window.location.reload();
-      } catch (err) {
-        setBulkError(errorText(err, "The routines could not be reassigned. Try again."));
-      } finally {
-        setBulkLoading(false);
+      const ids = Array.from(selectedIds);
+      const answers = await Promise.allSettled(ids.map((id) => api.patch(`/routines/${id}`, { ownerId: userId })));
+      // Those that were refused stay selected, with the reason.
+      const refused = ids.filter((_, i) => answers[i]?.status === "rejected");
+      const why = answers.find((one) => one.status === "rejected");
+      setSelectedIds(new Set(refused));
+      setShowReassignModal(false);
+      setBulkLoading(false);
+      if (why) {
+        const reason = errorText(why.reason, "Try again.");
+        setBulkError(refused.length === ids.length ? reason : `${refused.length} of ${ids.length} could not be reassigned. ${reason}`);
       }
+      await queryClient.invalidateQueries({ queryKey: ["radar"] });
     },
-    [selectedIds, clearSelection],
+    [selectedIds, queryClient],
   );
 
   // Filter data client-side

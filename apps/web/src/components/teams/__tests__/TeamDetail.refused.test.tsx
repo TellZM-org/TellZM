@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useParams: () => ({}) }));
 vi.mock("../../../hooks/useCompanySlug", () => ({ useCompanySlug: () => "" }));
 vi.mock("../../../lib/api-client", async (importOriginal) => ({
@@ -55,4 +55,19 @@ it("the lead changes the own team, but not its role; others change nothing", asy
   show();
   await screen.findByText("Design");
   expect(screen.queryByRole("button", { name: /add member/i })).toBeNull();
+});
+
+it("somebody in the team becomes its lead, or the reason why not is shown", async () => {
+  const person = (id: string, name: string, role: string) => ({ id: `m-${id}`, userId: id, role, user: { id, name, email: `${id}@example.test`, avatarUrl: null } });
+  api.get.mockImplementation(async (path: string) => {
+    if (path === "/teams/t1") return { ...TEAM, lead: { id: "u1", name: "Lena", email: "u1@example.test" }, members: [person("u1", "Lena", "LEAD"), person("u2", "Hugo", "MEMBER")] };
+    return path.endsWith("/my-capabilities") ? { capabilities: { manage_teams: true } } : [];
+  });
+  api.patch.mockRejectedValue(new ApiError("FORBIDDEN", "You cannot give this role.", 403));
+  show();
+  const button = await screen.findByRole("button", { name: "Set Hugo as lead" });
+  expect(screen.queryByRole("button", { name: "Set Lena as lead" })).toBeNull();
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toBe("You cannot give this role.");
+  expect(api.patch).toHaveBeenCalledWith("/teams/t1", { leadId: "u2" });
 });

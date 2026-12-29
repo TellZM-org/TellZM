@@ -177,6 +177,31 @@ it("table: a new task and a new milestone go into the section of the row", async
   expect(mocks.post).toHaveBeenCalledWith("/projects/p1/sections", expect.objectContaining({ parentSectionId: "s1" }));
 });
 
+it("table: another section leaves the milestone, a milestone brings its section, and closing the cell changes nothing", async () => {
+  rights = {};
+  const base = mocks.get.getMockImplementation()!;
+  const more = [{ ...SECTION, id: "s2", name: "Later" }, { ...SECTION, id: "m1", name: "First", parentSectionId: "s1" }, { ...SECTION, id: "m2", name: "Second", parentSectionId: "s2" }];
+  mocks.get.mockImplementation(async (path) => {
+    if (path.startsWith("/projects/p1/sections")) return [SECTION, ...more];
+    if (path.startsWith("/projects/p1/tasks")) return [task("t2", "My task", { subSectionId: "m1" })];
+    return base(path);
+  });
+  await show(<TableView params={params} />);
+  const row = (await screen.findByText("My task")).closest("tr")!;
+  const open = async (shown: string) => {
+    fireEvent.click(within(row).getByText(shown));
+    return within(row).findByRole<HTMLSelectElement>("combobox");
+  };
+  fireEvent.blur(await open("Doing"));
+  await waitFor(() => expect(within(row).queryByRole("combobox")).toBeNull());
+  expect(mocks.patch).not.toHaveBeenCalled();
+  fireEvent.change(await open("Doing"), { target: { value: "s2" } });
+  await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("/tasks/t2", { sectionId: "s2", subSectionId: null }));
+  await waitFor(() => expect(within(row).queryByText("First")).toBeTruthy());
+  fireEvent.change(await open("First"), { target: { value: "m2" } });
+  await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("/tasks/t2", { subSectionId: "m2", sectionId: "s2" }));
+});
+
 it("timeline: a colleague's bar has no handles and opens the task; refused dates go back to the stored ones", async () => {
   await show(<TimelinePage params={params} />);
   const bar = (title: string) => document.querySelector<HTMLElement>(`[title^="${title} |"], [title^="${title} →"]`)!;

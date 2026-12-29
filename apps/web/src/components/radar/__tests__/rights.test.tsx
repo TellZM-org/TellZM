@@ -72,3 +72,29 @@ it("a refused bulk change is shown", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Archive \(1\)/ }));
   expect((await screen.findByRole("alert")).textContent).toBe(REASON);
 });
+
+it("several routines go to somebody else; those that were refused stay selected, with the reason", async () => {
+  capabilities.manage_routines = "workspace";
+  const base = api.get.getMockImplementation()!;
+  api.get.mockImplementation(async (path: string) =>
+    path === "/workspaces/w1/members" ? [{ id: "m2", userId: "u2", role: "MEMBER", user: { id: "u2", name: "Ada", email: "ada@example.test" } }] : base(path));
+  api.patch.mockImplementation(async (path: string) => {
+    if (path === "/routines/d3") throw new ApiError("FORBIDDEN", "Not this one.", 403);
+    return {};
+  });
+  show();
+  for (const name of ["Select Mine", "Select Joined"]) {
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("checkbox", { name }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Reassign" }));
+  const dialog = screen.getByText("Reassign 2 routines").closest<HTMLElement>(".bg-surface")!;
+  fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "u2" } });
+  const loads = () => api.get.mock.calls.filter(([path]) => String(path).startsWith("/workspaces/w1/radar")).length;
+  const before = loads();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reassign" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("1 of 2 could not be reassigned. Not this one.");
+  expect(api.patch.mock.calls).toEqual([["/routines/d1", { ownerId: "u2" }], ["/routines/d3", { ownerId: "u2" }]]);
+  expect(screen.getByText("1 selected")).toBeTruthy();
+  await waitFor(() => expect(loads()).toBeGreaterThan(before));
+});

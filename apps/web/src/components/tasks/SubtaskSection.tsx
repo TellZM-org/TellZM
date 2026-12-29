@@ -42,7 +42,7 @@ export function SubtaskSection({
       title: newTitle.trim(),
       status: "todo",
       parentTaskId: taskId,
-      sectionId: parentSectionId,
+      sectionId: parentSectionId ?? undefined,
     });
     setNewTitle("");
     setIsAdding(false);

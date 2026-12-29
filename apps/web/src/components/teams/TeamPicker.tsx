@@ -2,7 +2,8 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
-import { api } from "../../lib/api-client";
+import { api, errorText } from "../../lib/api-client";
+import { useToast } from "../ui/Toast";
 import { Refused } from "../access/ViewOnly";
 
 type Team = { id: string; name: string; color: string | null };
@@ -26,6 +27,7 @@ const ENDPOINTS: Record<string, string> = {
 
 export function TeamPicker({ workspaceId, entityType, entityId, currentTeamId, compact, viewOnlyReason }: Props) {
   const qc = useQueryClient();
+  const { toast } = useToast();
 
   const { data: teams = [] } = useQuery({
     queryKey: ["teams", workspaceId],
@@ -41,6 +43,7 @@ export function TeamPicker({ workspaceId, entityType, entityId, currentTeamId, c
       if (entityType === "section") void qc.invalidateQueries({ queryKey: ["sections"] });
       void qc.invalidateQueries({ queryKey: ["all-work"] });
     },
+    onError: (err) => toast("error", errorText(err, "The team could not be saved.")),
   });
 
   const currentTeam = teams.find((t) => t.id === currentTeamId);

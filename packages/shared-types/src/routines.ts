@@ -64,6 +64,8 @@ export const UpdateRoutineSchema = z.object({
   runHour: z.number().int().min(0).max(23).nullable().optional(),
   runMinute: z.number().int().min(0).max(59).nullable().optional(),
   color: z.string().max(20).nullable().optional(),
+  /** Hands the routine to somebody else. */
+  ownerId: z.string().min(1).optional(),
 });
 
 export type UpdateRoutineInput = z.output<typeof UpdateRoutineSchema>;

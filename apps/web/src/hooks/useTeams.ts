@@ -68,7 +68,7 @@ export function useCreateTeam(workspaceId: string) {
 export function useUpdateTeam(teamId: string, workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name?: string; description?: string; color?: string }) =>
+    mutationFn: (data: { name?: string; description?: string; color?: string; leadId?: string }) =>
       api.patch<Team>(`/teams/${teamId}`, data),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.team(teamId) });
