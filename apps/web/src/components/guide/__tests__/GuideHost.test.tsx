@@ -98,10 +98,37 @@ it("welcomes somebody new, and never again after \"Not now\"", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("welcomes the visitor of each new run of the demo", async () => {
+  world.me["isDemoUser"] = true;
+  show();
+  await screen.findByRole("dialog", { name: "Welcome to TellZM" });
+  press("Not now");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  cleanup();
+
+  // The next run, in the same tab: another visitor, who has answered nothing yet.
+  Object.assign(world, { progress: null, me: { ...world.me, id: "u2" } });
+  show();
+  await screen.findByRole("dialog", { name: "Welcome to TellZM" });
+});
+
+it("points at Help while it welcomes, and not when somebody opens the list", async () => {
+  const at = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 700, 200, 32));
+  const client = show();
+  await screen.findByRole("dialog", { name: "Welcome to TellZM" });
+  expect(screen.getByTestId("guide-spotlight").style.top).toBe("696px");
+  press("Not now");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await settled(client);
+  act(() => useGuideStore.getState().openList());
+  await screen.findByRole("dialog", { name: "Show me around" });
+  expect(screen.queryByTestId("guide-spotlight")).toBeNull();
+  at.mockRestore();
+});
+
 it.each<[string, () => void]>([
   ["has seen it", () => { world.progress = { welcomed: true, done: [] }; }],
   ["has had an account for long", () => { world.me["createdAt"] = new Date(Date.now() - 40 * DAY).toISOString(); }],
-  ["only visits the demo", () => { world.me["isDemoUser"] = true; }],
   ["is not in a workspace, but in their account", () => { world.path = "/account/data"; }],
   ["draws in full screen", () => useLayoutStore.getState().setFullScreen(true)],
   ["may have seen it, the answer is missing", () => { world.progressFails = true; }],

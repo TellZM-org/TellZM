@@ -107,4 +107,15 @@ describe("T177 — Sidebar Help menu", () => {
     expect(trigger).toBeInTheDocument();
     expect(trigger.getAttribute("aria-label")).toBe("Help");
   });
+
+  it.each(["false", "true"])("always shows Help in the accent colour (menu folded: %s)", (isFolded) => {
+    localStorage.setItem("sidebar:collapsed", isFolded);
+    localStorage.setItem("sidebar:userToggled", "1");
+
+    render(<Sidebar />);
+
+    expect(screen.getByRole("button", { name: "Help" }).className.split(" ")).toEqual(
+      expect.arrayContaining(["text-accent", "bg-accent/10"]),
+    );
+  });
 });

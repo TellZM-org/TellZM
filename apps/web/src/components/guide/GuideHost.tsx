@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { GUIDE_PREFERENCE_KEY, type GuidePreference } from "@axon/shared-types";
@@ -69,10 +69,10 @@ export function GuideHost() {
   const chapter = view.kind === "chapter" ? chapters.find(({ id }) => id === view.id) : undefined;
   const step = view.kind === "chapter" ? chapter?.steps[view.step] : undefined;
 
-  // The first time somebody new is in a workspace. A visitor of the demo has no account and is not interrupted.
+  // The first time somebody new is in a workspace. Each run of the demo makes a new visitor, so it opens there every time.
   const newcomerId =
     workspaceSlug !== "" && isProgressKnown && progress === null && isRightsKnown && !isFullScreen &&
-    me !== undefined && !me.isDemoUser && isNewAccount(me.createdAt) && me.id !== welcomedUserId
+    me !== undefined && isNewAccount(me.createdAt) && me.id !== welcomedUserId
       ? me.id
       : null;
   useEffect(() => {
@@ -126,24 +126,52 @@ export function GuideHost() {
             }}
           />
         ) : (
-          <>
-            <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-            <DialogContent
-              restoreFocusFallbackRef={helpButton}
-              onOpenAutoFocus={focusMainButton}
-              className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(calc(100%-2rem),34rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-surface shadow-xl focus:outline-none"
-            >
-              <GuideList
-                chapters={chapters}
-                done={done}
-                isWelcome={view.kind === "list" && view.isWelcome}
-                onStart={(target) => void goTo(target, 0).then((isStarted) => isStarted && remember())}
-              />
-            </DialogContent>
-          </>
+          <GuideListView
+            chapters={chapters}
+            done={done}
+            isWelcome={view.kind === "list" && view.isWelcome}
+            onStart={(target) => void goTo(target, 0).then((isStarted) => isStarted && remember())}
+          />
         )}
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** The list of chapters. The welcome also points at Help, where the guide is found again. */
+function GuideListView(props: ComponentProps<typeof GuideList>) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const { box } = useSpotlight(props.isWelcome ? "help" : undefined, cardRef);
+  return (
+    <>
+      <Backdrop box={box} />
+      <DialogContent
+        ref={cardRef}
+        restoreFocusFallbackRef={helpButton}
+        onOpenAutoFocus={focusMainButton}
+        // On a phone it stands at the bottom and leaves the top bar free, where Help is.
+        className="fixed bottom-3 left-1/2 z-50 flex max-h-[calc(100dvh-7rem)] w-[min(calc(100%-2rem),34rem)] -translate-x-1/2 flex-col md:bottom-auto md:top-1/2 md:max-h-[85vh] md:-translate-y-1/2 rounded-xl border border-border bg-surface shadow-xl focus:outline-none"
+      >
+        <GuideList {...props} />
+      </DialogContent>
+    </>
+  );
+}
+
+/** Darkens the screen, except for the element the guide points at. */
+function Backdrop({ box }: { box: Box | null }) {
+  return (
+    <>
+      <Dialog.Overlay className={`fixed inset-0 z-50 ${box ? "" : "bg-black/50"}`} />
+      {box && (
+        <div
+          aria-hidden
+          data-testid="guide-spotlight"
+          className="pointer-events-none fixed z-50 rounded-lg ring-2 ring-accent transition-all duration-200 motion-reduce:transition-none"
+          style={{ ...box, boxShadow: "0 0 0 200vmax rgb(0 0 0 / 0.5)" }}
+        />
+      )}
+    </>
   );
 }
 
@@ -181,15 +209,7 @@ function GuideStepView({ workspace, chapter, step, index, onBack, onNext }: Step
 
   return (
     <>
-      <Dialog.Overlay className={`fixed inset-0 z-50 ${box ? "" : "bg-black/50"}`} />
-      {box && (
-        <div
-          aria-hidden
-          data-testid="guide-spotlight"
-          className="pointer-events-none fixed z-50 rounded-lg ring-2 ring-accent transition-all duration-200 motion-reduce:transition-none"
-          style={{ ...box, boxShadow: "0 0 0 200vmax rgb(0 0 0 / 0.5)" }}
-        />
-      )}
+      <Backdrop box={box} />
       <DialogContent
         ref={cardRef}
         restoreFocusFallbackRef={helpButton}
@@ -206,7 +226,7 @@ function GuideStepView({ workspace, chapter, step, index, onBack, onNext }: Step
 }
 
 /** What stands in the side menu. On a phone the menu is closed: the guide points at the button that opens it. */
-const IN_MENU = /^(workspace|menu|help|quick-gtd|nav-.+)$/;
+const IN_MENU = /^(workspace|menu|quick-gtd|nav-.+)$/;
 
 function elementOf(target: string): Element | null {
   const marked = (name: string) => document.querySelector(`[data-guide="${CSS.escape(name)}"]`);

@@ -3,10 +3,10 @@
 import { useState, useCallback, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useKeyboardShortcut } from "../../hooks/useKeyboardShortcut";
+import { HelpMenu } from "./HelpMenu";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
-import { ChevronRight, ChevronDown, Compass, Plus, Boxes, FileText, LayoutTemplate, BookOpen, UserCircle, PanelLeftClose, PanelLeftOpen, HelpCircle, Mail } from "lucide-react";
+import { ChevronRight, ChevronDown, Plus, Boxes, FileText, LayoutTemplate, BookOpen, UserCircle, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { GtdQuickAdd } from "../gtd/GtdQuickAdd";
 import { useCompanySlug } from "../../hooks/useCompanySlug";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
@@ -16,8 +16,6 @@ import { useIsGuest, useWorkspaces } from "../../hooks/useWorkspace";
 import { parseRoute } from "../../lib/route-segments";
 import { pickDefaultWorkspaceSlug } from "../../lib/last-workspace";
 import { useLayoutStore } from "../../stores/layout.store";
-import { useGuideStore } from "../../stores/guide.store";
-import { HELP_LINKS } from "../../lib/help-links";
 import { isShownTo, NAV_ITEMS } from "../../lib/nav-items";
 import { isFeatureHidden } from "../../lib/hidden-features";
 
@@ -96,7 +94,6 @@ export function Sidebar() {
   const [spacesExpanded, setSpacesExpanded] = useState(true);
   const [pagesExpanded, setPagesExpanded] = useState(true);
   const pathname = usePathname();
-  const openGuide = useGuideStore((state) => state.openList);
 
   const toggle = useCallback(() => {
     // User explicitly chose a state — pin their preference so route changes
@@ -351,68 +348,12 @@ export function Sidebar() {
 
       {/* Footer: Help menu */}
       <div className="p-2 border-t border-border">
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              aria-label="Help"
-              title="Help"
-              data-guide="help"
-              className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-md text-sm text-text-muted hover:text-text hover:bg-surface-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                isCollapsed ? "justify-center" : ""
-              }`}
-            >
-              <HelpCircle size={18} aria-hidden />
-              {!isCollapsed && <span>Help</span>}
-            </button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              side={isCollapsed ? "right" : "top"}
-              align="start"
-              sideOffset={6}
-              className="w-60 rounded-lg border border-border bg-surface p-1 shadow-lg z-50"
-            >
-              <DropdownMenu.Label className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                Help
-              </DropdownMenu.Label>
-              <DropdownMenu.Item
-                onSelect={() => {
-                  setMobileOpen(false);
-                  openGuide();
-                }}
-                className="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-text hover:bg-surface-2 focus:bg-surface-2 cursor-pointer outline-none"
-              >
-                <Compass size={14} className="text-accent shrink-0" aria-hidden />
-                <span className="truncate">Show me around</span>
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator className="h-px bg-border my-1" />
-              {HELP_LINKS.filter((item) => item.kind === "doc").map((item) => (
-                <DropdownMenu.Item key={item.id} asChild>
-                  <Link
-                    href={item.href}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-text hover:bg-surface-2 focus:bg-surface-2 cursor-pointer outline-none no-underline"
-                  >
-                    <BookOpen size={14} className="text-text-muted shrink-0" aria-hidden />
-                    <span className="truncate">{item.title}</span>
-                  </Link>
-                </DropdownMenu.Item>
-              ))}
-              <DropdownMenu.Separator className="h-px bg-border my-1" />
-              {HELP_LINKS.filter((item) => item.kind === "contact").map((item) => (
-                <DropdownMenu.Item key={item.id} asChild>
-                  <Link
-                    href={item.href}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-md text-sm text-text hover:bg-surface-2 focus:bg-surface-2 cursor-pointer outline-none no-underline"
-                  >
-                    <Mail size={14} className="text-text-muted shrink-0" aria-hidden />
-                    <span className="truncate">{item.title}</span>
-                  </Link>
-                </DropdownMenu.Item>
-              ))}
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
+        <HelpMenu
+          look={isCollapsed ? "icon" : "menu"}
+          side={isCollapsed ? "right" : "top"}
+          className="w-full"
+          onGuide={() => setMobileOpen(false)}
+        />
       </div>
     </aside>
   );

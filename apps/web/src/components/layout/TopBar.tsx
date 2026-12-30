@@ -8,6 +8,7 @@ import { Share2, ChevronRight, Menu, Database, LayoutGrid, Plug, Settings, Shiel
 import { useActiveCompany } from "../../hooks/useActiveCompany";
 import { useIsGuest, useWorkspaces } from "../../hooks/useWorkspace";
 import { useMyCapabilities } from "../../hooks/useCapabilities";
+import { HelpMenu } from "./HelpMenu";
 import { NotificationCenter } from "./NotificationCenter";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { api } from "../../lib/api-client";
@@ -551,6 +552,8 @@ export function TopBar() {
             <Share2 size={16} />
           </Link>
         )}
+        {/* On a phone the side menu, with its Help, is closed. */}
+        <HelpMenu look="icon" side="bottom" className="md:hidden" />
         <NotificationCenter />
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>

@@ -26,7 +26,7 @@ export function GuideList({ chapters, done, isWelcome, onStart }: Props) {
           </Dialog.Title>
           <Dialog.Description className="mt-1 text-sm text-text-muted">
             {isWelcome
-              ? "Short chapters show you what is where. Start with the first one, or pick what you need. You find this guide again under Help, at the bottom of the menu."
+              ? "Short chapters show you what is where. Start with the first one, or pick what you need. The highlighted Help button opens this guide again."
               : next
                 ? `${finished} of ${chapters.length} chapters done. Each one opens the real screens and explains them.`
                 : "You have seen every chapter. Open one again whenever you like."}

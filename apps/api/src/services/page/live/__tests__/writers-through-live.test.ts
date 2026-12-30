@@ -374,11 +374,12 @@ describe("synced blocks on live pages", () => {
       throw new Error("database away");
     });
     const result = await syncService.insertSyncRef(prisma, { hostPageId: host.page.id, canonicalBlockId: source.blockIds[0]!, userId: ws.user.id });
-    failing.mockImplementation(transaction);
     expect("error" in result && result.error).toBe(PAGE_WRITE_PENDING);
     const hostBlockId = topLevelBlockIds(opened.live.ydoc).find((id) => id !== null && !host.blockIds.includes(id));
     if (!hostBlockId) throw new Error("expected the host block in the document");
     expect(await prisma.syncedBlockRef.count({ where: { hostBlockId } })).toBe(0);
+    // Only now: a pass that began just before the wait ended would store the block, and the reference with it.
+    failing.mockImplementation(transaction);
 
     await projectNow(kit.deps, opened.live);
     await vi.waitFor(async () => expect(await prisma.syncedBlockRef.count({ where: { hostBlockId, canonicalBlockId: source.blockIds[0]!, hostPageId: host.page.id } })).toBe(1), SOON);

@@ -55,9 +55,7 @@ function openAccountMenu() {
       <TopBar />
     </QueryClientProvider>,
   );
-  const trigger = screen.getAllByRole("button").find((button) => button.getAttribute("aria-haspopup") === "menu");
-  if (!trigger) throw new Error("no account menu");
-  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("button", { name: "Your account" }), { key: "Enter" });
 }
 
 describe("one company", () => {
